@@ -49,11 +49,31 @@ python -m pytest -q tests                # all tests (about 120, a few seconds)
 - **Chartink match** (`python -m ps.chartink_match --days 25`, also the "Chartink match" workflow): each filter's
   stock list against Chartink's own results for today and past days; it also reads Chartink exports you save
   (`--csv folder`, files named `<filter id>_<YYYY-MM-DD>.csv`).
+- **Self-healing benchmark** (`python -m ps.healbench --stocks 40`): one made-up day scanned twice with the same
+  faults (bad prints, stocks that stop updating, a silent stream, a source that drifts 4% away), once with healing
+  off and once on, and both compared with the clean day; fails if healing gives more false signals than no healing.
 - **App:** `flutter analyze` and `flutter test` in `flutter_app/`; `flutter test integration_test -d windows`
   clicks through every section against a running engine.
 - **Windows:** the installer workflow builds the setup, then on Windows Server 2022 and 2025 does a clean install,
   first start, an update from an older version (settings kept) and an uninstall; and opens every Market Lab page
   in Microsoft Edge, failing on script or server errors.
+
+### Self-healing (data only)
+Panchasutra repairs its data, never its own code. With Settings > Health > "Self-healing" on (the default):
+- **Bad prices:** a price that jumps more than 8% from the last one is held until the next price confirms it (a real
+  move) or not (dropped).
+- **Silent or stuck feeds:** no prices from the broker for a minute means its stream is restarted with the same
+  login and Yahoo's 5-minute candles are used until it has been steady for two minutes; a single stock that stops
+  updating while the rest move is refilled from Yahoo.
+- **Gaps:** missing minutes are filled from Yahoo's candles, and the live and Yahoo prices are compared every minute;
+  more than 1.5% apart marks the stock as in doubt for an hour. At end of day, NSE's close is checked against the
+  last 5-minute close.
+- **Signals on doubtful prices** carry a "suspect prices" mark, or are held back if you turn on "Hold back signals".
+- **Model drift:** after each end-of-day run the SHAP model's inputs are compared with what it was trained on; if
+  they have moved (PSI over 0.25) or its accuracy on recent days has dropped, it is retrained and the Health section
+  says which inputs now matter more or less.
+Every event shows in the app's Health section with its time, the stock or source, what went wrong and what was done,
+and is kept in `data/ps/health/<day>.jsonl`.
 
 ### The app (Flutter) and the scanner engine
 The Windows app is a native Flutter app (`flutter_app/`). It starts the scanner, `engine.py`
