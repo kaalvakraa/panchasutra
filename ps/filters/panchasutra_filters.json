@@ -1,0 +1,1225 @@
+[
+ {
+  "id": 1,
+  "name": "panchasutra_01_bullish_dmi_crossover",
+  "title": "Bullish DMI crossover",
+  "bias": "bull",
+  "source": "https://chartink.com/screener/panchasutra-bullish-dmi-crossover",
+  "universe": "fno_stocks",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.pdi14",
+    "op": ">",
+    "ref": "d.mdi14"
+   },
+   {
+    "field": "d.pdi14[-1]",
+    "op": "<=",
+    "ref": "d.mdi14[-1]"
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ },
+ {
+  "id": 2,
+  "name": "panchasutra_02_rsi_bearish_range_shift",
+  "title": "RSI bearish range shift",
+  "bias": "bear",
+  "source": "https://chartink.com/screener/rising-stocks-panchasutra",
+  "universe": "fno_stocks",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.rsi14[-1]",
+    "op": ">",
+    "ref": 60
+   },
+   {
+    "field": "d.rsi14",
+    "op": "<",
+    "ref": 60
+   },
+   {
+    "field": "d.rsi14",
+    "op": ">=",
+    "ref": 58
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ },
+ {
+  "id": 3,
+  "name": "panchasutra_03_rsi_bullish_range_shift",
+  "title": "RSI bullish range shift",
+  "bias": "bull",
+  "source": "https://chartink.com/screener/rsi-bullish-range-shift-panchasutra",
+  "universe": "fno_stocks",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.rsi14[-1]",
+    "op": "<",
+    "ref": 40
+   },
+   {
+    "field": "d.rsi14",
+    "op": ">=",
+    "ref": 40
+   },
+   {
+    "field": "d.rsi14",
+    "op": "<=",
+    "ref": 42
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ },
+ {
+  "id": 4,
+  "name": "panchasutra_04_intraday_bullish_breakout",
+  "title": "Intraday bullish breakout",
+  "bias": "bull",
+  "source": "https://chartink.com/screener/intraday-bullish-breakout-panchasutra",
+  "universe": "fno_stocks",
+  "timeframe": "15m",
+  "market": [],
+  "all": [
+   {
+    "field": "m15.close",
+    "op": ">",
+    "ref": "m15.high[-1]"
+   },
+   {
+    "field": "m15.close",
+    "op": ">",
+    "ref": "d.ema89_high"
+   },
+   {
+    "field": "m15.rsi14",
+    "op": "between",
+    "ref": [
+     60,
+     65
+    ]
+   },
+   {
+    "field": "m15.close",
+    "op": ">",
+    "ref": "m15.cloud_top"
+   },
+   {
+    "field": "m15.close",
+    "op": ">",
+    "ref": "m15.close[-1]"
+   },
+   {
+    "field": "m15.base",
+    "op": "<",
+    "ref": "m15.conversion"
+   },
+   {
+    "field": "m15.base",
+    "op": ">",
+    "ref": "m15.cloud_top"
+   },
+   {
+    "field": "m15.conversion",
+    "op": ">",
+    "ref": "m15.cloud_top"
+   },
+   {
+    "field": "m15.adx14",
+    "op": ">",
+    "ref": 20
+   },
+   {
+    "field": "m15.macd",
+    "op": ">",
+    "ref": "m15.macds"
+   }
+  ],
+  "rank_by": "adx14",
+  "schedule": "every 5 min, on 15m bars, 09:30-15:15",
+  "cooldown": "1 bar",
+  "scan": "intraday",
+  "in_score": true
+ },
+ {
+  "id": 5,
+  "name": "panchasutra_05_intraday_bearish_breakout",
+  "title": "Intraday bearish breakout",
+  "bias": "bear",
+  "source": "https://chartink.com/screener/intraday-bearish-breakout-panchasutra",
+  "universe": "fno_stocks",
+  "timeframe": "15m",
+  "market": [],
+  "all": [
+   {
+    "field": "m15.close",
+    "op": "<",
+    "ref": "m15.first_low"
+   },
+   {
+    "field": "m15.close",
+    "op": "<",
+    "ref": "d.ema89_low"
+   },
+   {
+    "field": "m15.rsi14",
+    "op": "between",
+    "ref": [
+     35,
+     40
+    ]
+   },
+   {
+    "field": "m15.close",
+    "op": "<",
+    "ref": "m15.cloud_bottom"
+   },
+   {
+    "field": "m15.close",
+    "op": "<",
+    "ref": "m15.close[-26]"
+   },
+   {
+    "field": "m15.base",
+    "op": ">",
+    "ref": "m15.conversion"
+   },
+   {
+    "field": "m15.base",
+    "op": "<",
+    "ref": "m15.cloud_bottom"
+   },
+   {
+    "field": "m15.conversion",
+    "op": "<",
+    "ref": "m15.cloud_bottom"
+   },
+   {
+    "field": "m15.adx14",
+    "op": ">",
+    "ref": 20
+   },
+   {
+    "field": "m15.macd",
+    "op": "<",
+    "ref": "m15.macds"
+   }
+  ],
+  "rank_by": "adx14",
+  "schedule": "every 5 min, on 15m bars, 09:30-15:15",
+  "cooldown": "1 bar",
+  "scan": "intraday",
+  "in_score": true
+ },
+ {
+  "id": 6,
+  "name": "panchasutra_06_nr4",
+  "title": "NR4",
+  "bias": "neutral",
+  "source": "https://chartink.com/screener/nr-4-panchasutra-2",
+  "universe": "fno_stocks",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.range",
+    "op": "<",
+    "ref": "d.min_range_prev3"
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ },
+ {
+  "id": 7,
+  "name": "panchasutra_07_bullish_stocks_tomorrow",
+  "title": "Bullish stocks tomorrow",
+  "bias": "bull",
+  "source": "https://chartink.com/screener/bullish-stocks-tomorrow-panchasutra",
+  "universe": "nse_cash",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.rsi14",
+    "op": "between",
+    "ref": [
+     55,
+     62
+    ]
+   },
+   {
+    "field": "d.close",
+    "op": ">",
+    "ref": "d.ema20"
+   },
+   {
+    "field": "d.ema20",
+    "op": ">",
+    "ref": "d.ema50"
+   },
+   {
+    "field": "d.close",
+    "op": ">",
+    "ref": "d.cloud_top"
+   },
+   {
+    "field": "d.adx14",
+    "op": ">",
+    "ref": 20
+   },
+   {
+    "field": "d.pdi14",
+    "op": ">",
+    "ref": "d.mdi14"
+   },
+   {
+    "field": "d.close",
+    "op": ">",
+    "ref": "d.high[-1]"
+   },
+   {
+    "field": "d.volume",
+    "op": ">",
+    "ref": "d.volume[-1]"
+   },
+   {
+    "field": "d.macd",
+    "op": ">",
+    "ref": "d.macds"
+   },
+   {
+    "field": "d.close",
+    "op": ">",
+    "ref": "d.vwap"
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ },
+ {
+  "id": 8,
+  "name": "panchasutra_08_panchasutra_strong_stocks",
+  "title": "Panchasutra strong stocks",
+  "bias": "bull",
+  "source": "https://chartink.com/screener/panchasutra-strong-stocks",
+  "universe": "nse_cash",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.rsi14",
+    "op": ">",
+    "ref": "d.rsi14[-1]"
+   },
+   {
+    "field": "d.rsi14",
+    "op": ">",
+    "ref": 50
+   },
+   {
+    "field": "d.close",
+    "op": ">",
+    "ref": "d.vwap"
+   },
+   {
+    "field": "d.close",
+    "op": ">",
+    "ref": "d.high[-26]"
+   },
+   {
+    "field": "d.open",
+    "op": ">",
+    "ref": "d.open[-1]"
+   },
+   {
+    "field": "d.high",
+    "op": ">",
+    "ref": "d.high[-1]"
+   },
+   {
+    "field": "d.low",
+    "op": ">",
+    "ref": "d.low[-1]"
+   },
+   {
+    "field": "d.volume",
+    "op": ">",
+    "ref": "d.vol_sma5[-1]",
+    "mult": 1.5
+   },
+   {
+    "field": "d.close",
+    "op": ">",
+    "ref": "d.cloud_top"
+   },
+   {
+    "field": "d.span_a",
+    "op": ">",
+    "ref": "d.span_b"
+   },
+   {
+    "field": "d.close",
+    "op": ">",
+    "ref": "d.max_high10[-1]"
+   },
+   {
+    "field": "d.adx14",
+    "op": ">",
+    "ref": 18
+   },
+   {
+    "field": "d.adx14",
+    "op": ">",
+    "ref": "d.adx14[-1]"
+   },
+   {
+    "field": "d.range_pos",
+    "op": ">",
+    "ref": 0.75
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true,
+  "note": "Chartink also lists 'close > previous high'; it is covered by 'close > highest high of the last 10 days as of yesterday'."
+ },
+ {
+  "id": 9,
+  "name": "panchasutra_09_panchasutra_kamzor_weak_stocks",
+  "title": "Panchasutra kamzor (weak) stocks",
+  "bias": "bear",
+  "source": "https://chartink.com/screener/panchasutra-kamzor-stocks",
+  "universe": "nse_cash",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.rsi14",
+    "op": "<",
+    "ref": "d.rsi14[-1]"
+   },
+   {
+    "field": "d.rsi14",
+    "op": "<",
+    "ref": 50
+   },
+   {
+    "field": "d.close",
+    "op": "<",
+    "ref": "d.vwap"
+   },
+   {
+    "field": "d.close",
+    "op": "<",
+    "ref": "d.low[-26]"
+   },
+   {
+    "field": "d.open",
+    "op": "<",
+    "ref": "d.open[-1]"
+   },
+   {
+    "field": "d.high",
+    "op": "<",
+    "ref": "d.high[-1]"
+   },
+   {
+    "field": "d.low",
+    "op": "<",
+    "ref": "d.low[-1]"
+   },
+   {
+    "field": "d.volume",
+    "op": ">",
+    "ref": "d.vol_sma5[-1]",
+    "mult": 1.5
+   },
+   {
+    "field": "d.close",
+    "op": "<",
+    "ref": "d.cloud_bottom"
+   },
+   {
+    "field": "d.span_a",
+    "op": "<",
+    "ref": "d.span_b"
+   },
+   {
+    "field": "d.close",
+    "op": "<",
+    "ref": "d.min_low10[-1]"
+   },
+   {
+    "field": "d.adx14",
+    "op": ">",
+    "ref": 18
+   },
+   {
+    "field": "d.adx14",
+    "op": ">",
+    "ref": "d.adx14[-1]"
+   },
+   {
+    "field": "d.range_pos",
+    "op": "<",
+    "ref": 0.25
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ },
+ {
+  "id": 10,
+  "name": "panchasutra_10_bullish_reversal_on_dmi",
+  "title": "Bullish reversal on DMI",
+  "bias": "bull",
+  "source": "https://chartink.com/screener/panchasutra-bullish-reversal-baed-on-dmi",
+  "universe": "fno_stocks",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.pdi14",
+    "op": ">",
+    "ref": "d.pdi14[-1]"
+   },
+   {
+    "sequence": "d.pdi14",
+    "from": -1,
+    "steps": 5,
+    "direction": "falling"
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ },
+ {
+  "id": 11,
+  "name": "panchasutra_11_nr7",
+  "title": "NR7",
+  "bias": "neutral",
+  "source": "https://chartink.com/screener/nr-4-panchasutra",
+  "universe": "fno_stocks",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.range",
+    "op": "<",
+    "ref": "d.min_range_prev6"
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ },
+ {
+  "id": 12,
+  "name": "panchasutra_12_nr21",
+  "title": "NR21",
+  "bias": "neutral",
+  "source": "https://chartink.com/screener/nr-21-panchasutra",
+  "universe": "fno_stocks",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.range",
+    "op": "<",
+    "ref": "d.min_range_prev20"
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ },
+ {
+  "id": 13,
+  "name": "panchasutra_13_bullish_stocks_for_positional_ichimoku_b",
+  "title": "Bullish positional (Ichimoku breakout)",
+  "bias": "bull",
+  "source": "https://chartink.com/screener/bullish-stocks-for-postional-2",
+  "universe": "fno_stocks",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.close",
+    "op": ">",
+    "ref": "d.cloud_top"
+   },
+   {
+    "field": "d.close[-1]",
+    "op": "<=",
+    "ref": "d.cloud_top[-1]"
+   },
+   {
+    "field": "d.close",
+    "op": ">",
+    "ref": "d.close[-26]"
+   },
+   {
+    "field": "d.conversion",
+    "op": ">",
+    "ref": "d.base"
+   },
+   {
+    "field": "d.rsi15",
+    "op": "between",
+    "ref": [
+     58,
+     62
+    ]
+   },
+   {
+    "field": "d.volume",
+    "op": ">",
+    "ref": "d.vol_sma20"
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ },
+ {
+  "id": 14,
+  "name": "panchasutra_14_bearish_stock_for_positional_cloud_break",
+  "title": "Bearish positional (cloud breakdown)",
+  "bias": "bear",
+  "source": "https://chartink.com/screener/bearish-stock-for-positional-panchasutra",
+  "universe": "fno_stocks",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.close",
+    "op": "<",
+    "ref": "d.cloud_bottom"
+   },
+   {
+    "field": "d.close[-1]",
+    "op": ">=",
+    "ref": "d.cloud_bottom[-1]"
+   },
+   {
+    "field": "d.close",
+    "op": "<",
+    "ref": "d.close[-26]"
+   },
+   {
+    "field": "d.conversion",
+    "op": "<",
+    "ref": "d.base"
+   },
+   {
+    "field": "d.rsi15",
+    "op": "between",
+    "ref": [
+     38,
+     42
+    ]
+   },
+   {
+    "field": "d.volume",
+    "op": ">",
+    "ref": "d.vol_sma20"
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ },
+ {
+  "id": 15,
+  "name": "panchasutra_15_bullish_stocks_for_intraday_ichimoku_bre",
+  "title": "Bullish intraday (Ichimoku breakout)",
+  "bias": "bull",
+  "source": "https://chartink.com/screener/bullish-stocks-for-intraday-151",
+  "universe": "fno_stocks",
+  "timeframe": "15m",
+  "market": [],
+  "all": [
+   {
+    "field": "m15.close",
+    "op": ">",
+    "ref": "m15.cloud_top"
+   },
+   {
+    "field": "m15.close[-1]",
+    "op": "<=",
+    "ref": "m15.cloud_top[-1]"
+   },
+   {
+    "field": "m15.close",
+    "op": ">",
+    "ref": "m15.close[-26]"
+   },
+   {
+    "field": "m15.conversion",
+    "op": ">",
+    "ref": "m15.base"
+   },
+   {
+    "field": "m15.rsi15",
+    "op": "between",
+    "ref": [
+     58,
+     62
+    ]
+   },
+   {
+    "field": "m15.volume",
+    "op": ">",
+    "ref": "d.vol_sma20"
+   }
+  ],
+  "rank_by": "adx14",
+  "schedule": "every 5 min, on 15m bars, 09:30-15:15",
+  "cooldown": "1 bar",
+  "scan": "intraday",
+  "in_score": true,
+  "note": "As written on Chartink, a 15-minute bar's volume is compared with the 20-day average of DAILY volume, so it rarely passes. Turn on 'Fix known Chartink quirks' in Settings to compare with the 20-bar average of 15-minute volume instead.",
+  "fix": {
+   "replace_refs": {
+    "d.vol_sma20": "m15.vol_sma20"
+   }
+  }
+ },
+ {
+  "id": 16,
+  "name": "panchasutra_16_bearish_stocks_for_intraday",
+  "title": "Bearish intraday (Ichimoku breakdown)",
+  "bias": "bear",
+  "source": "https://chartink.com/screener/bearish-stocks-for-intraday-panchasutra",
+  "universe": "fno_stocks",
+  "timeframe": "15m",
+  "market": [],
+  "all": [
+   {
+    "field": "m15.close",
+    "op": "<",
+    "ref": "m15.cloud_bottom"
+   },
+   {
+    "field": "m15.close[-1]",
+    "op": ">=",
+    "ref": "m15.cloud_bottom[-1]"
+   },
+   {
+    "field": "m15.close",
+    "op": "<",
+    "ref": "m15.close[-26]"
+   },
+   {
+    "field": "m15.conversion",
+    "op": "<",
+    "ref": "m15.base"
+   },
+   {
+    "field": "m15.rsi15",
+    "op": "between",
+    "ref": [
+     38,
+     42
+    ]
+   },
+   {
+    "field": "m15.volume",
+    "op": ">",
+    "ref": "d.vol_sma20"
+   }
+  ],
+  "rank_by": "adx14",
+  "schedule": "every 5 min, on 15m bars, 09:30-15:15",
+  "cooldown": "1 bar",
+  "scan": "intraday",
+  "in_score": true,
+  "note": "Same volume quirk as #15. Turn on 'Fix known Chartink quirks' to use the 15-minute volume average.",
+  "fix": {
+   "replace_refs": {
+    "d.vol_sma20": "m15.vol_sma20"
+   }
+  }
+ },
+ {
+  "id": 17,
+  "name": "panchasutra_17_ema_rsi_bearish_combo_positional",
+  "title": "EMA RSI bearish combo (positional)",
+  "bias": "bear",
+  "source": "https://chartink.com/screener/ema-rsi-bearish-combo-positional-panchasutra",
+  "universe": "fno_stocks",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.close",
+    "op": "<",
+    "ref": "d.ema89_low"
+   },
+   {
+    "field": "d.rsi14",
+    "op": "between",
+    "ref": [
+     37,
+     40
+    ]
+   },
+   {
+    "field": "d.ema89_low",
+    "op": "<",
+    "ref": "d.ema89_low[-1]"
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ },
+ {
+  "id": 18,
+  "name": "panchasutra_18_ema_rsi_bullish_combo",
+  "title": "EMA RSI bullish combo",
+  "bias": "bull",
+  "source": "https://chartink.com/screener/ema-rsi-bullish-combo-panchasutra",
+  "universe": "fno_stocks",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.close",
+    "op": ">",
+    "ref": "d.ema89_high"
+   },
+   {
+    "field": "d.rsi14",
+    "op": "between",
+    "ref": [
+     60,
+     63
+    ]
+   },
+   {
+    "field": "d.rsi14[-1]",
+    "op": "<",
+    "ref": 60
+   },
+   {
+    "field": "d.ema89_high",
+    "op": ">",
+    "ref": "d.ema89_high[-1]"
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ },
+ {
+  "id": 19,
+  "name": "panchasutra_19_bearish_reversal_ak_style",
+  "title": "Bearish reversal AK style",
+  "bias": "bear",
+  "source": "https://chartink.com/screener/panchasutra-bearish-reversal-ak-style",
+  "universe": "fno_stocks",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.high",
+    "op": "<",
+    "ref": "d.high[-1]"
+   },
+   {
+    "field": "d.low",
+    "op": "<",
+    "ref": "d.low[-1]"
+   },
+   {
+    "field": "d.close",
+    "op": "<",
+    "ref": "d.low[-1]"
+   },
+   {
+    "sequence": "d.high",
+    "from": -1,
+    "steps": 4,
+    "direction": "rising"
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ },
+ {
+  "id": 20,
+  "name": "panchasutra_20_bullish_reversal_ak_style",
+  "title": "Bullish reversal AK style",
+  "bias": "bull",
+  "source": "https://chartink.com/screener/panchasutra-bullish-reversal",
+  "universe": "fno_stocks",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.high",
+    "op": ">",
+    "ref": "d.high[-1]"
+   },
+   {
+    "field": "d.low",
+    "op": ">",
+    "ref": "d.low[-1]"
+   },
+   {
+    "field": "d.close",
+    "op": ">",
+    "ref": "d.high[-1]"
+   },
+   {
+    "sequence": "d.low",
+    "from": -1,
+    "steps": 4,
+    "direction": "falling"
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ },
+ {
+  "id": 21,
+  "name": "panchasutra_21_bearish_stock_for_tomorrow",
+  "title": "Bearish stock for tomorrow",
+  "bias": "bear",
+  "source": "https://chartink.com/screener/panchasutra-bearish-stock-for-tomorrow",
+  "universe": "nse_cash",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.rsi14",
+    "op": "between",
+    "ref": [
+     34,
+     45
+    ]
+   },
+   {
+    "field": "d.close",
+    "op": "<",
+    "ref": "d.ema20"
+   },
+   {
+    "field": "d.ema20",
+    "op": "<",
+    "ref": "d.ema50"
+   },
+   {
+    "field": "d.close",
+    "op": "<",
+    "ref": "d.cloud_bottom"
+   },
+   {
+    "field": "d.adx14",
+    "op": ">",
+    "ref": 20
+   },
+   {
+    "field": "d.mdi14",
+    "op": ">",
+    "ref": "d.pdi14"
+   },
+   {
+    "field": "d.close",
+    "op": "<",
+    "ref": "d.low[-1]"
+   },
+   {
+    "field": "d.volume",
+    "op": ">",
+    "ref": "d.volume[-1]"
+   },
+   {
+    "field": "d.macd",
+    "op": "<",
+    "ref": "d.macds"
+   },
+   {
+    "field": "d.close",
+    "op": "<",
+    "ref": "d.vwap"
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ },
+ {
+  "id": 22,
+  "name": "panchasutra_22_high_value_future_stocks",
+  "title": "High value future stocks",
+  "bias": "neutral",
+  "source": "https://chartink.com/screener/high-value-future-stocks",
+  "universe": "fno_stocks",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.close",
+    "op": ">",
+    "ref": 3000
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": false,
+  "note": "Only one condition is switched on at Chartink (close > 3000), so this works as a list of high-priced F&O stocks rather than a signal. It is left out of the score by default."
+ },
+ {
+  "id": 23,
+  "name": "panchasutra_23_bullish_gfs_multi-timeframe_rsi",
+  "title": "Bullish GFS (multi-timeframe RSI)",
+  "bias": "bull",
+  "source": "https://chartink.com/screener/panchasutra-bullish-gfs",
+  "universe": "fno_stocks",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "mo.rsi14",
+    "op": ">",
+    "ref": 60
+   },
+   {
+    "field": "w.rsi14",
+    "op": ">",
+    "ref": 60
+   },
+   {
+    "field": "d.rsi14",
+    "op": "between_incl",
+    "ref": [
+     38,
+     42
+    ]
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ },
+ {
+  "id": 24,
+  "name": "panchasutra_24_bearish_gfs",
+  "title": "Bearish GFS (multi-timeframe RSI)",
+  "bias": "bear",
+  "source": "https://chartink.com/screener/panchasutra-bearish-gfs",
+  "universe": "fno_stocks",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "mo.rsi14",
+    "op": "<",
+    "ref": 40
+   },
+   {
+    "field": "w.rsi14",
+    "op": "<",
+    "ref": 40
+   },
+   {
+    "field": "d.rsi14",
+    "op": "between_incl",
+    "ref": [
+     58,
+     62
+    ]
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ },
+ {
+  "id": 25,
+  "name": "panchasutra_25_intraday_bullish_gfs",
+  "title": "Intraday bullish GFS",
+  "bias": "bull",
+  "source": "https://chartink.com/screener/panchasutra-intraday-bullish-gfs",
+  "universe": "nse_cash",
+  "timeframe": "15m",
+  "market": [],
+  "all": [
+   {
+    "field": "d.rsi14",
+    "op": ">",
+    "ref": 60
+   },
+   {
+    "field": "h1.rsi14",
+    "op": ">",
+    "ref": 60
+   },
+   {
+    "field": "m15.rsi14",
+    "op": "between_incl",
+    "ref": [
+     38,
+     42
+    ]
+   }
+  ],
+  "rank_by": "adx14",
+  "schedule": "every 5 min, on 15m bars, 09:30-15:15",
+  "cooldown": "1 bar",
+  "scan": "intraday",
+  "in_score": true
+ },
+ {
+  "id": 26,
+  "name": "panchasutra_26_intraday_bearish_gfs",
+  "title": "Intraday bearish GFS",
+  "bias": "bear",
+  "source": "https://chartink.com/screener/panchasutra-intraday-bearish-gfs",
+  "universe": "nse_cash",
+  "timeframe": "15m",
+  "market": [],
+  "all": [
+   {
+    "field": "d.rsi14",
+    "op": "<",
+    "ref": 40
+   },
+   {
+    "field": "h1.rsi14",
+    "op": "<",
+    "ref": 40
+   },
+   {
+    "field": "m15.rsi14",
+    "op": "between_incl",
+    "ref": [
+     58,
+     62
+    ]
+   }
+  ],
+  "rank_by": "adx14",
+  "schedule": "every 5 min, on 15m bars, 09:30-15:15",
+  "cooldown": "1 bar",
+  "scan": "intraday",
+  "in_score": true
+ },
+ {
+  "id": 27,
+  "name": "panchasutra_27_dmi_bearish_cross_over_1_hour",
+  "title": "DMI bearish crossover (1 hour)",
+  "bias": "bear",
+  "source": "https://chartink.com/screener/panchasutra-dmi-bullish-cross-over",
+  "universe": "fno_stocks",
+  "timeframe": "1h",
+  "market": [],
+  "all": [
+   {
+    "field": "h1.mdi14",
+    "op": ">",
+    "ref": "h1.pdi14"
+   },
+   {
+    "field": "h1.mdi14[-1]",
+    "op": "<=",
+    "ref": "h1.pdi14[-1]"
+   }
+  ],
+  "rank_by": "adx14",
+  "schedule": "every 5 min, on 1h bars",
+  "cooldown": "1 bar",
+  "scan": "intraday",
+  "in_score": true,
+  "note": "As written on Chartink both conditions read the same candle and contradict, so it can never return a stock. This uses the intended version: -DI crosses above +DI on the 1-hour chart ([-1] on the second condition)."
+ },
+ {
+  "id": 28,
+  "name": "panchasutra_28_bearish_dmi_crossover",
+  "title": "Bearish DMI crossover",
+  "bias": "bear",
+  "source": "https://chartink.com/screener/panchasutra-bearish-dmi-crossover",
+  "universe": "fno_stocks",
+  "timeframe": "1d",
+  "market": [],
+  "all": [
+   {
+    "field": "d.mdi14",
+    "op": ">",
+    "ref": "d.pdi14"
+   },
+   {
+    "field": "d.mdi14[-1]",
+    "op": "<=",
+    "ref": "d.pdi14[-1]"
+   }
+  ],
+  "rank_by": "rvol",
+  "schedule": "eod 16:15 IST",
+  "cooldown": "1 bar",
+  "scan": "eod",
+  "in_score": true
+ }
+]

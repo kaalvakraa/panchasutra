@@ -1,0 +1,108 @@
+"""The /api/ps/... routes the Panchasutra screen reads (wired into market-lab's app.py)."""
+import threading
+
+from lab import prices as AN
+
+from . import data as D
+from . import engine as E
+from . import explain as X
+from . import live as LIVE
+from . import scanner as SC
+from . import scheduler as SCH
+from . import score as SCORE
+from . import store as S
+
+TFL = {"15m": "15-minute", "1h": "1-hour", "1d": "daily"}
+
+
+def status():
+    st = SC.settings()
+    return {"data": {**D.STATE}, "source": "your broker (live)" if LIVE.active() else ("broker selected, not connected" if AN.enabled() else "free data (delayed)"),
+            "broker_state": AN.STATUS.get("state"), "running": dict(SC.RUNNING), "next_intraday": SCH.STATE["next_intraday"],
+            "last": {k: S.latest_scan(k) for k in ("intraday", "eod")}, "settings": st, "ai_key": X.has_key(),
+            "error": SCH.STATE["last_error"]}
+
+
+def filter_list():
+    out = []
+    for f in SC.filters(all_=True):
+        out.append({"id": f["id"], "title": f["title"], "name": f["name"], "bias": f["bias"], "scan": f["scan"], "timeframe": TFL.get(f["timeframe"], f["timeframe"]),
+                    "universe": "F&O stocks" if f["universe"] == "fno_stocks" else "NSE cash (Nifty 500 + F&O)", "enabled": f["enabled"],
+                    "in_score": f.get("in_score", True), "note": f.get("note"), "fixed": f.get("fixed", False), "source": f.get("source"),
+                    "conditions": [_cond_text(c) for c in f["all"]], "problems": E.validate(f, SC.FIELDS)})
+    return out
+
+
+def _cond_text(c):
+    if "sequence" in c:
+        return f"{E.describe(c['sequence'])} {'rising' if c['direction'] == 'rising' else 'falling'} {c['steps']} bars in a row, from bar {c.get('from', 0)}"
+    ref = c["ref"]
+    if isinstance(ref, list):
+        word = "between" if c["op"] == "between" else "between (inclusive)"
+        return f"{E.describe(c['field'])} {word} {ref[0]} and {ref[1]}"
+    r = E.describe(ref) if isinstance(ref, str) else str(ref)
+    m = f"{c['mult']} x " if c.get("mult") else ""
+    return f"{E.describe(c['field'])} {c['op']} {m}{r}"
+
+
+def scan_view(kind, scan_id=None):
+    s = None
+    if scan_id:
+        s = next((x for x in S.scans(kind, 500) if x["id"] == int(scan_id)), None)
+    s = s or S.latest_scan(kind)
+    if not s:
+        return {"scan": None, "filters": []}
+    hits = S.hits(s["id"])
+    groups = []
+    for f in SC.filters(all_=True):
+        if f["scan"] != kind:
+            continue
+        hs = [h for h in hits if h["filter_id"] == f["id"]]
+        groups.append({"id": f["id"], "title": f["title"], "bias": f["bias"], "timeframe": TFL.get(f["timeframe"]), "enabled": f["enabled"],
+                       "rank_by": f.get("rank_by"), "hits": [{"symbol": h["symbol"], "close": h["details"].get("close"), "rank_value": h["rank_value"],
+                                                             "is_new": bool(h["is_new"]), "conditions": h["details"]["conditions"],
+                                                             "bar_time": h["details"].get("bar_time")} for h in hs]})
+    return {"scan": s, "filters": groups, "history": S.scans(kind, 30)}
+
+
+def get(path, q):
+    if path == "/api/ps/status":
+        return status()
+    if path == "/api/ps/filters":
+        return {"filters": filter_list()}
+    if path == "/api/ps/scan":
+        return scan_view(q.get("kind", "eod"), q.get("id"))
+    if path == "/api/ps/score":
+        return SCORE.top(q.get("kind", "eod"), int(q.get("n", 10)))
+    return None
+
+
+def post(path, body):
+    if path == "/api/ps/run":
+        kind = body.get("kind")
+        if kind not in ("intraday", "eod"):
+            raise ValueError("kind must be intraday or eod")
+        if SC.RUNNING[kind]:
+            return {"ok": True, "busy": True}
+        threading.Thread(target=SC.run_now, args=(kind,), kwargs={"refresh": bool(body.get("refresh", True))}, daemon=True).start()
+        return {"ok": True, "started": kind}
+    if path == "/api/ps/settings":
+        ch = {k: body[k] for k in ("apply_fixes", "disabled", "free_intraday_universe", "eod_time", "llm_model") if k in body}
+        if "disabled" in ch:
+            ch["disabled"] = [int(x) for x in ch["disabled"]]
+        if "free_intraday_universe" in ch and ch["free_intraday_universe"] not in ("fno_stocks", "nse_cash"):
+            raise ValueError("free_intraday_universe must be fno_stocks or nse_cash")
+        return {"ok": True, "settings": SC.save_settings(ch)}
+    if path == "/api/ps/ai-key":
+        X.set_key(str(body.get("key") or ""))
+        return {"ok": True, "ai_key": X.has_key()}
+    if path == "/api/ps/explain":
+        kind, sym = body.get("kind", "eod"), str(body.get("symbol", "")).upper()
+        if kind == "combined":
+            raise ValueError("Pick the EOD or intraday score to ask for an AI explanation.")
+        t = SCORE.top(kind, 50)
+        e = next((x for x in t["top"] if x["symbol"] == sym), None)
+        if not e:
+            raise ValueError(f"{sym} is not in the latest {kind} score.")
+        return {"ok": True, "text": X.explain(e, t["scans"][0]["id"])}
+    return None

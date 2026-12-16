@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panchasutra</title>
+<script>try { if (localStorage.getItem("ml-theme") !== "light") document.documentElement.classList.add("dark"); } catch (e) {}</script>
+<style>
+:root{--bg:#edf0f3;--card:#fff;--ink:#141a26;--mut:#6b7487;--line:#d9dee6;--bull:#0a8a4a;--bear:#c62828;--acc:#2856d8;--warn:#8a5a00;--chip:#f2f4f7}
+html.dark{--bg:#000;--card:#0e1117;--ink:#e8ebf1;--mut:#8b93a5;--line:#232a36;--bull:#3ccf7c;--bear:#ff6b6b;--acc:#7ea2ff;--warn:#e0b45a;--chip:#171c26}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,-apple-system,Segoe UI,sans-serif}
+header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 22px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header h1{font-size:18px;margin:0;letter-spacing:.3px}
+header .src{font-size:12.5px;color:var(--mut)}
+header .src b{color:var(--ink)}
+header a.back{margin-left:auto;font-size:12.5px;color:var(--acc);text-decoration:none}
+#disc{background:#fff7e0;color:#6b4e00;font-size:12px;padding:6px 22px;text-align:center;border-bottom:1px solid #f1d58a}
+html.dark #disc{background:#120e02;color:#c9b26a;border-color:#2c2410}
+nav{display:flex;gap:4px;padding:10px 22px 0;flex-wrap:wrap}
+nav button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px 8px 0 0;padding:8px 14px;font:600 13px inherit;cursor:pointer;font-family:inherit}
+nav button.on{border-bottom-color:var(--card);background:var(--card);color:var(--acc)}
+main{background:var(--card);margin:0 22px 22px;border:1px solid var(--line);border-radius:0 10px 10px 10px;padding:18px;min-height:60vh}
+.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.bar .grow{flex:1}
+.mut{color:var(--mut)}
+.small{font-size:12.5px}
+button.act,select,input[type=text],input[type=password],input[type=time]{font:inherit;border:1px solid var(--line);background:var(--chip);color:var(--ink);border-radius:7px;padding:6px 11px}
+button.act{cursor:pointer;font-weight:600}
+button.act.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+button.act:disabled{opacity:.5;cursor:default}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:var(--chip);color:var(--ink);padding:6px 12px;cursor:pointer;font:600 12.5px inherit;font-family:inherit}
+.seg button.on{background:var(--acc);color:#fff}
+.card{border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+.rank{display:grid;grid-template-columns:44px 1fr auto;gap:12px;align-items:start}
+.rank .n{font:700 22px/1 "JetBrains Mono",ui-monospace,monospace;color:var(--mut)}
+.rank h3{margin:0 0 3px;font-size:16px}
+.pill{display:inline-block;font-size:11.5px;font-weight:600;border-radius:10px;padding:1px 8px;background:var(--chip);border:1px solid var(--line);margin-right:4px}
+.pill.bull{color:var(--bull);border-color:currentColor}
+.pill.bear{color:var(--bear);border-color:currentColor}
+.pill.new{color:var(--acc);border-color:currentColor}
+.score{text-align:right;font:700 20px "JetBrains Mono",ui-monospace,monospace}
+.score small{display:block;font:500 11.5px Inter,sans-serif;color:var(--mut)}
+details{margin-top:6px}
+summary{cursor:pointer;color:var(--acc);font-size:12.5px}
+ul.conds{margin:6px 0 0;padding-left:18px;font-size:12.5px}
+ul.conds li span{color:var(--mut)}
+.ai{margin-top:8px;padding:10px;border-left:3px solid var(--acc);background:var(--chip);border-radius:6px;white-space:pre-wrap;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;color:var(--mut);font-weight:600}
+td.num{font-family:"JetBrains Mono",ui-monospace,monospace;text-align:right}
+.fgroup h3{font-size:14.5px;margin:0;display:flex;gap:8px;align-items:center}
+.fgroup .count{margin-left:auto;font:600 12.5px "JetBrains Mono",monospace;color:var(--mut)}
+.empty{color:var(--mut);padding:30px;text-align:center}
+.note{font-size:12.5px;color:var(--warn);margin-top:6px}
+.row{display:flex;gap:12px;align-items:center;margin:10px 0;flex-wrap:wrap}
+.row label{min-width:210px;font-weight:600}
+.err{color:var(--bear);font-size:12.5px}
+.prog{font-size:12.5px;color:var(--warn)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Panchasutra</h1>
+  <div class="src" id="src">Loading…</div>
+  <a class="back" href="/">Market Lab dashboard</a>
+</header>
+<div id="disc">Scan and alert only: this app never places orders. Results are for study, not investment advice.</div>
+<nav id="tabs">
+  <button data-tab="score" class="on">Top 10 score</button>
+  <button data-tab="intraday">Intraday (every 5 min)</button>
+  <button data-tab="eod">End of day</button>
+  <button data-tab="filters">The 28 filters</button>
+  <button data-tab="settings">Settings</button>
+</nav>
+<main id="main"><div class="empty">Loading…</div></main>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num = (x, d = 2) => x == null ? "–" : Number(x).toLocaleString("en-IN", {maximumFractionDigits: d, minimumFractionDigits: d});
+const when = t => t ? new Date(t.length > 10 ? t : t + "T00:00:00+05:30").toLocaleString("en-IN", {dateStyle: "medium", timeStyle: t.length > 10 ? "short" : undefined}) : "–";
+let TAB = "score", SCOREKIND = "eod", STATUS = null, FILTERS = null;
+
+async function api(path, body) {
+  const r = await fetch(path, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.ok === false) throw new Error(j.error || `Request failed (${r.status})`);
+  return j;
+}
+
+async function refreshStatus() {
+  try { STATUS = await api("/api/ps/status"); } catch (e) { $("#src").textContent = "The app's server is not answering."; return; }
+  const d = STATUS.data, parts = [`Prices: <b>${esc(STATUS.source)}</b>`];
+  if (d.bootstrap === "running") parts.push(`<span class="prog">Downloading history: ${esc(d.progress || `${d.done} of ${d.total}`)}</span>`);
+  if (STATUS.running.intraday) parts.push(`<span class="prog">Intraday scan running…</span>`);
+  if (STATUS.running.eod) parts.push(`<span class="prog">EOD scan running…</span>`);
+  if (STATUS.next_intraday) parts.push(`next intraday scan ${esc(STATUS.next_intraday.slice(11, 16))}`);
+  if (STATUS.error) parts.push(`<span class="err">${esc(STATUS.error)}</span>`);
+  $("#src").innerHTML = parts.join(" · ");
+}
+
+function biasPill(b) { return b === "bull" ? `<span class="pill bull">bullish</span>` : b === "bear" ? `<span class="pill bear">bearish</span>` : `<span class="pill">neutral</span>`; }
+function conds(list) { return `<ul class="conds">${list.map(c => `<li>${esc(c.text)}${c.values && c.values.lhs != null ? ` <span>(${num(c.values.lhs)} vs ${num(c.values.rhs)})</span>` : ""}</li>`).join("")}</ul>`; }
+
+async function showScore() {
+  const m = $("#main");
+  const kinds = [["eod", "End of day"], ["intraday", "Today's intraday"], ["combined", "Both together"]];
+  m.innerHTML = `<div class="bar"><div class="seg">${kinds.map(([k, l]) => `<button data-k="${k}" class="${k === SCOREKIND ? "on" : ""}">${l}</button>`).join("")}</div>
+    <span class="grow"></span><span class="mut small" id="scoreinfo"></span></div><div id="scorelist"><div class="empty">Loading…</div></div>`;
+  m.querySelectorAll(".seg button").forEach(b => b.onclick = () => { SCOREKIND = b.dataset.k; showScore(); });
+  let res; try { res = await api(`/api/ps/score?kind=${SCOREKIND}`); } catch (e) { $("#scorelist").innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  if (!res.top.length) { $("#scorelist").innerHTML = `<div class="empty">${res.scans.length ? "No stock matched any filter in this scan." : "No scan yet. The first one runs once the price history has downloaded, or run one from the End of day or Intraday tab."}</div>`; return; }
+  $("#scoreinfo").textContent = `From ${res.scans.map(s => `${s.kind === "eod" ? "EOD" : "intraday"} scan of ${when(s.as_of)}`).join(" and ")} · ${res.ranked} stocks matched at least one filter`;
+  $("#scorelist").innerHTML = res.top.map(e => `<div class="card rank">
+      <div class="n">${e.rank}</div>
+      <div><h3>${esc(e.symbol)} <span class="mut small">${e.close != null ? "₹" + num(e.close) : ""}</span></h3>
+        <div>${e.bull ? `<span class="pill bull">${e.bull} bullish</span>` : ""}${e.bear ? `<span class="pill bear">${e.bear} bearish</span>` : ""}<span class="pill">${esc(e.lean)}</span>${e.rvol != null ? `<span class="pill">volume ${num(e.rvol, 1)}x normal</span>` : ""}</div>
+        <p class="small">${esc(e.explanation)}</p>
+        <details><summary>Matched filters and the conditions behind them</summary>
+          ${e.filters.map(f => `<div style="margin-top:8px"><b>#${f.id} ${esc(f.title)}</b> ${biasPill(f.bias)}${f.is_new ? `<span class="pill new">new today</span>` : ""}${conds(f.conditions)}</div>`).join("")}
+          ${e.near.length ? `<div class="small mut" style="margin-top:8px">One condition short: ${e.near.map(n => `#${n.filter_id} ${esc(n.title)} (failed: ${esc(n.missing)})`).join("; ")}</div>` : ""}
+        </details>
+        ${SCOREKIND !== "combined" ? `<div id="ai-${esc(e.symbol)}">${e.ai_explanation ? `<div class="ai">${esc(e.ai_explanation)}</div>` : `<button class="act small" data-ai="${esc(e.symbol)}" style="margin-top:8px">Explain with AI</button>`}</div>` : ""}
+      </div>
+      <div class="score">${e.matched}<small>of ${e.of} filters</small>${e.closeness != null ? `<small>${e.closeness}% of conditions</small>` : ""}</div>
+    </div>`).join("");
+  m.querySelectorAll("[data-ai]").forEach(b => b.onclick = async () => {
+    const sym = b.dataset.ai, box = document.getElementById("ai-" + sym);
+    if (!STATUS?.ai_key) { box.innerHTML = `<div class="err">Add your Anthropic API key and a model name in Settings first.</div>`; return; }
+    b.disabled = true; b.textContent = "Asking…";
+    try { const r = await api("/api/ps/explain", {kind: SCOREKIND, symbol: sym}); box.innerHTML = `<div class="ai">${esc(r.text)}</div>`; }
+    catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  });
+}
+
+async function showScan(kind) {
+  const m = $("#main");
+  const label = kind === "eod" ? "End-of-day scan (daily filters, after the close)" : "Intraday scan (15-minute and 1-hour filters, every 5 minutes in market hours)";
+  m.innerHTML = `<div class="bar"><b>${label}</b><span class="grow"></span><span class="mut small" id="scaninfo"></span>
+     <button class="act primary" id="runnow">Run now</button></div><div id="scanbody"><div class="empty">Loading…</div></div>`;
+  $("#runnow").onclick = async () => {
+    $("#runnow").disabled = true; $("#runnow").textContent = "Running…";
+    try { await api("/api/ps/run", {kind}); } catch (e) { $("#scaninfo").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+    const t = setInterval(async () => { await refreshStatus(); if (!STATUS.running[kind]) { clearInterval(t); if (TAB === kind) showScan(kind); } }, 3000);
+  };
+  if (STATUS?.running[kind]) { $("#runnow").disabled = true; $("#runnow").textContent = "Running…"; }
+  let res; try { res = await api(`/api/ps/scan?kind=${kind}`); } catch (e) { $("#scanbody").innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  if (!res.scan) { $("#scanbody").innerHTML = `<div class="empty">No ${kind === "eod" ? "end-of-day" : "intraday"} scan yet.</div>`; return; }
+  const s = res.scan;
+  $("#scaninfo").textContent = `As of ${when(s.as_of)} · ${s.n_symbols} stocks checked · ${s.n_hits} hits · ${s.source || ""}`;
+  $("#scanbody").innerHTML = res.filters.map(f => `<div class="card fgroup">
+      <h3>#${f.id} ${esc(f.title)} ${biasPill(f.bias)}<span class="mut small">${esc(f.timeframe)}${f.enabled ? "" : " · turned off"}</span><span class="count">${f.hits.length}</span></h3>
+      ${f.hits.length ? `<table style="margin-top:8px"><thead><tr><th>Stock</th><th style="text-align:right">Close</th><th style="text-align:right">${esc(f.rank_by || "rank")}</th><th>Why it matched</th></tr></thead><tbody>
+        ${f.hits.map(h => `<tr><td><b>${esc(h.symbol)}</b>${h.is_new ? ` <span class="pill new">new</span>` : ""}</td><td class="num">${num(h.close)}</td><td class="num">${num(h.rank_value)}</td>
+          <td><details><summary>${h.conditions.length} conditions</summary>${conds(h.conditions)}</details></td></tr>`).join("")}</tbody></table>` : `<div class="mut small" style="margin-top:6px">No stock matched.</div>`}
+    </div>`).join("");
+}
+
+async function showFilters() {
+  const m = $("#main");
+  try { FILTERS = (await api("/api/ps/filters")).filters; } catch (e) { m.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  m.innerHTML = `<p class="mut small">These are the 28 Panchasutra screeners from Chartink, turned into rules the app checks itself. Untick a filter to leave it out of the scans and the score.</p>` +
+    FILTERS.map(f => `<div class="card"><div class="bar" style="margin:0"><label><input type="checkbox" data-f="${f.id}" ${f.enabled ? "checked" : ""}> <b>#${f.id} ${esc(f.title)}</b></label>
+      ${biasPill(f.bias)}<span class="mut small">${esc(f.timeframe)} · ${f.scan === "eod" ? "end of day" : "intraday"} · ${esc(f.universe)}${f.in_score ? "" : " · not counted in the score"}${f.fixed ? " · quirk fix on" : ""}</span></div>
+      ${conds(f.conditions.map(t => ({text: t})))}
+      ${f.note ? `<div class="note">${esc(f.note)}</div>` : ""}${f.problems.length ? `<div class="err">${esc(f.problems.join("; "))}</div>` : ""}
+      ${f.source ? `<div class="small" style="margin-top:6px"><a href="${esc(f.source)}" target="_blank" rel="noopener">Original screener on Chartink</a></div>` : ""}</div>`).join("");
+  m.querySelectorAll("[data-f]").forEach(cb => cb.onchange = async () => {
+    const off = [...m.querySelectorAll("[data-f]")].filter(x => !x.checked).map(x => +x.dataset.f);
+    try { await api("/api/ps/settings", {disabled: off}); await refreshStatus(); } catch (e) { alert(e.message); }
+  });
+}
+
+function showSettings() {
+  const st = STATUS?.settings || {};
+  $("#main").innerHTML = `
+    <div class="card"><h3 style="margin-top:0">Where prices come from</h3>
+      <p class="small">Now: <b>${esc(STATUS?.source || "")}</b>. With free data, the intraday scan uses Yahoo's delayed 5-minute candles. For live prices, connect your broker on the <a href="/">Market Lab dashboard</a> (Live prices button at the top); the scans switch to your broker's feed by themselves.</p>
+      <div class="row"><label for="fu">Free-data intraday universe</label><select id="fu"><option value="fno_stocks">F&amp;O stocks only (about 200, recommended)</option><option value="nse_cash">Nifty 500 and F&amp;O (slower, may hit Yahoo's limits)</option></select></div>
+      <div class="row"><label for="eodt">End-of-day scan time (IST)</label><input type="time" id="eodt" value="${esc(st.eod_time || "16:15")}"></div>
+    </div>
+    <div class="card"><h3 style="margin-top:0">Filters</h3>
+      <div class="row"><label for="fix">Fix known Chartink quirks</label><input type="checkbox" id="fix" ${st.apply_fixes ? "checked" : ""}> <span class="small mut">Off keeps every filter exactly as written on Chartink. On changes filters #15 and #16 to compare 15-minute volume with its own 20-bar average.</span></div>
+    </div>
+    <div class="card"><h3 style="margin-top:0">AI explanations (optional)</h3>
+      <p class="small">The top 10 always comes with an explanation built from the matched conditions. To also get a written explanation from Claude, add your own Anthropic API key. It is kept in your computer's secure store (Windows Credential Manager), never in a file and never sent anywhere except Anthropic.</p>
+      <div class="row"><label for="key">Anthropic API key</label><input type="password" id="key" placeholder="${STATUS?.ai_key ? "Saved. Type a new one to replace it" : "sk-ant-…"}" style="min-width:280px">
+        <button class="act" id="savekey">Save key</button>${STATUS?.ai_key ? `<button class="act" id="delkey">Remove key</button>` : ""}</div>
+      <div class="row"><label for="model">Claude model name</label><input type="text" id="model" value="${esc(st.llm_model || "")}" placeholder="for example claude-sonnet-5-5" style="min-width:280px"></div>
+      <div class="small mut" id="keymsg"></div>
+    </div>
+    <button class="act primary" id="save">Save settings</button> <span class="small" id="savemsg"></span>`;
+  $("#fu").value = st.free_intraday_universe || "fno_stocks";
+  $("#save").onclick = async () => {
+    try { await api("/api/ps/settings", {free_intraday_universe: $("#fu").value, eod_time: $("#eodt").value, apply_fixes: $("#fix").checked, llm_model: $("#model").value.trim()});
+      $("#savemsg").textContent = "Saved."; await refreshStatus(); } catch (e) { $("#savemsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  };
+  $("#savekey").onclick = async () => {
+    const k = $("#key").value.trim(); if (!k) return;
+    try { await api("/api/ps/ai-key", {key: k}); $("#key").value = ""; await refreshStatus(); showSettings(); $("#keymsg").textContent = "Key saved in your computer's secure store."; }
+    catch (e) { $("#keymsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  };
+  if ($("#delkey")) $("#delkey").onclick = async () => { try { await api("/api/ps/ai-key", {key: ""}); await refreshStatus(); showSettings(); } catch (e) { alert(e.message); } };
+}
+
+function show() {
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === TAB));
+  ({score: showScore, intraday: () => showScan("intraday"), eod: () => showScan("eod"), filters: showFilters, settings: showSettings})[TAB]();
+}
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => { TAB = b.dataset.tab; show(); });
+(async () => {
+  await refreshStatus(); show();
+  let lastIntraday = STATUS?.last?.intraday?.id;
+  setInterval(async () => {
+    await refreshStatus();
+    const id = STATUS?.last?.intraday?.id;
+    if (id && id !== lastIntraday) { lastIntraday = id; if (TAB === "intraday" || (TAB === "score" && SCOREKIND !== "eod")) show(); }
+  }, 15000);
+})();
+</script>
+</body>
+</html>

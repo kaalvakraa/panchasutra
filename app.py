@@ -28,6 +28,8 @@ from lab import swing_live as SW
 from lab import research as RS
 from lab.strategies import STRATEGIES
 from lab import prices as AN
+from ps import api as PS
+from ps import scheduler as PSS
 
 ROOT = Path(__file__).resolve().parent
 PORT = int(os.environ.get("MARKETLAB_PORT", "8810"))
@@ -476,6 +478,10 @@ class Handler(SimpleHTTPRequestHandler):
             if u.path == "/api/rt/forget":
                 AN.forget_keys(body.get("broker"))
                 return self.send_json({"ok": True, **AN.public_status()})
+            if u.path.startswith("/api/ps/"):                # Panchasutra scans, score and settings
+                out = PS.post(u.path, body)
+                if out is not None:
+                    return self.send_json(out)
         except ValueError as e:
             return self.send_json({"ok": False, "error": str(e)}, 400)
         except Exception as e:
@@ -486,6 +492,11 @@ class Handler(SimpleHTTPRequestHandler):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         try:
+            # Panchasutra: the 28 filters, the intraday and EOD scans and the score
+            if u.path.startswith("/api/ps/"):
+                out = PS.get(u.path, q)
+                if out is not None:
+                    return self.send_json(out)
             # Smart Money
             if u.path == "/api/sm/live":
                 return self.send_json(F.snapshot(paths=q.get("paths", "1") == "1"))
@@ -556,7 +567,10 @@ class Handler(SimpleHTTPRequestHandler):
 
 def boot():
     log = lambda m: print(m, flush=True)
-    U.U["list"] = U.nifty500()
+    try:
+        U.U["list"] = U.nifty500()
+    except Exception as e:                           # offline at start (desktop app): keep going, retried below
+        log(f"Nifty 500 list not reachable yet ({str(e)[:80]}); will retry")
     if U.CLS.exists():
         U.U["cls"] = json.loads(U.CLS.read_text())
     threading.Thread(target=L.run, kwargs={"log": log}, daemon=True).start()
@@ -568,12 +582,15 @@ def boot():
         syms = {p.stem for p in (M.DATA / "bars" / "1d").glob("*.pkl")} | set(U.U.get("list") or {}) | set(F.STATE.get("meta") or {})
         return sorted(s for s in syms if s not in AN.INDEX_TOKENS and s != "INDIAVIX" and not s.startswith("NIFTY"))[:990]
     threading.Thread(target=AN.run, args=(live_symbols,), kwargs={"log": log}, daemon=True).start()
+    threading.Thread(target=PSS.run, kwargs={"log": log}, daemon=True).start()
     log("live prices: " + ("your own broker API" if AN.enabled() else "free public data (change it with the Live prices button)"))
 
 
     def slow():
         while True:
             try:
+                if not U.U["list"]:
+                    U.U["list"] = U.nifty500()
                 U.build_classification(log)
                 U.build_history(log)
             except Exception as e:
@@ -592,15 +609,23 @@ def boot():
     threading.Thread(target=warm, daemon=True).start()
 
 
-if __name__ == "__main__":
-    boot()
-    print(f"Market LAB: http://localhost:{PORT}", flush=True)
-    class Server(ThreadingHTTPServer):
-        daemon_threads = True
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
 
-        def handle_error(self, request, client_address):
-            import sys
-            if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
-                return                      # a browser tab closed or reloaded: nothing to report
-            super().handle_error(request, client_address)
-    Server(("127.0.0.1", PORT), Handler).serve_forever()
+    def handle_error(self, request, client_address):
+        import sys
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            return                      # a browser tab closed or reloaded: nothing to report
+        super().handle_error(request, client_address)
+
+
+def serve(port=PORT):
+    """Start the background jobs and return the local server (call serve_forever on it)."""
+    boot()
+    return Server(("127.0.0.1", port), Handler)
+
+
+if __name__ == "__main__":
+    srv = serve()
+    print(f"Panchasutra (built on Market Lab): http://localhost:{PORT}  (scanner: http://localhost:{PORT}/panchasutra.html)", flush=True)
+    srv.serve_forever()

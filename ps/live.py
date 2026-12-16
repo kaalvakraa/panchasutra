@@ -1,0 +1,111 @@
+"""Today's 1-minute bars (open, high, low, close, volume) built from the live prices of your own broker API.
+
+market-lab's lab/prices.py keeps the latest tick of every symbol in memory (HUB: last price and the day's
+cumulative volume). This samples it every few seconds during market hours, turns it into 1-minute bars (volume
+is the change in the day's cumulative volume) and saves the day to disk every minute, so a restart keeps it."""
+import pickle
+import threading
+import time
+
+import pandas as pd
+
+from lab import prices as AN
+from sm import market as M
+
+from .data import DIR
+
+LIVE = DIR / "live"
+LIVE.mkdir(parents=True, exist_ok=True)
+BARS = {}          # symbol -> {minute_epoch: [o, h, l, c, v]}
+_LAST_VOL = {}     # symbol -> last cumulative volume seen
+_DAY = {"d": None}
+_LOCK = threading.Lock()
+
+
+def _file(day):
+    return LIVE / f"{day.isoformat()}.pkl"
+
+
+def _load_day(day):
+    BARS.clear()
+    _LAST_VOL.clear()
+    p = _file(day)
+    if p.exists():
+        try:
+            d = pickle.loads(p.read_bytes())
+            BARS.update(d.get("bars", {}))
+            _LAST_VOL.update(d.get("vol", {}))
+        except Exception:
+            pass
+    _DAY["d"] = day
+
+
+def _save():
+    with _LOCK:
+        blob = pickle.dumps({"bars": BARS, "vol": _LAST_VOL})
+    tmp = _file(_DAY["d"]).with_suffix(".tmp")
+    tmp.write_bytes(blob)
+    tmp.replace(_file(_DAY["d"]))
+
+
+def take(sym, ltp, cumvol, t):
+    """One price sample -> today's 1-minute bar for `sym`."""
+    if not ltp:
+        return
+    m = int(t) // 60 * 60
+    with _LOCK:
+        row = BARS.setdefault(sym, {}).get(m)
+        dv = 0.0
+        if cumvol:
+            last = _LAST_VOL.get(sym)
+            if last is not None and cumvol >= last:
+                dv = cumvol - last
+            _LAST_VOL[sym] = cumvol
+        if row is None:
+            BARS[sym][m] = [ltp, ltp, ltp, ltp, dv]
+        else:
+            row[1] = max(row[1], ltp)
+            row[2] = min(row[2], ltp)
+            row[3] = ltp
+            row[4] += dv
+
+
+def bars_1m(sym):
+    with _LOCK:
+        d = dict(BARS.get(sym) or {})
+    if not d:
+        return None
+    ks = sorted(d)
+    df = pd.DataFrame([d[k] for k in ks], columns=["open", "high", "low", "close", "volume"],
+                      index=pd.to_datetime(ks, unit="s", utc=True).tz_convert(M.IST))
+    return df
+
+
+def active():
+    """True when your broker feed is connected and sending prices."""
+    return AN.enabled() and AN.STATUS.get("state") == "live"
+
+
+def symbols():
+    with _LOCK:
+        return list(BARS)
+
+
+def run(log=print, every=3.0):
+    last_save = 0
+    while True:
+        try:
+            now = M.now_ist()
+            if _DAY["d"] != now.date():
+                _load_day(now.date())
+            if M.market_status(now) == "open" and AN.enabled():
+                for sym, k in AN.snapshot().items():
+                    t = k.get("t") or time.time()
+                    if abs(time.time() - t) < 120:
+                        take(sym, k.get("ltp"), k.get("vol"), t)
+                if time.time() - last_save > 60:
+                    _save()
+                    last_save = time.time()
+        except Exception as e:
+            log(f"panchasutra live bars: {e}")
+        time.sleep(every)

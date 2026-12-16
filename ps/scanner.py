@@ -1,0 +1,162 @@
+"""The two scans: intraday (the 15-minute and 1-hour filters, every 5 minutes on the forming candles) and EOD
+(the daily filters, once after the close). Each scan evaluates every active filter on every stock in its
+universe and stores the hits with the values that matched, plus per-stock counts for the score."""
+import json
+import threading
+import time
+from pathlib import Path
+
+from sm import market as M
+
+from . import data as D
+from . import engine as E
+from . import indicators as I
+from . import store as S
+
+BUILTIN = Path(__file__).resolve().parent / "filters" / "panchasutra_filters.json"
+USER_FILTERS = D.DIR / "filters.json"          # optional: your own edited copy, used instead of the built-in one
+SETTINGS = D.DIR / "settings.json"
+DEFAULTS = {"apply_fixes": False, "disabled": [], "free_intraday_universe": "fno_stocks", "eod_time": "16:15", "llm_model": ""}
+RUNNING = {"intraday": False, "eod": False}
+_RUN_LOCK = threading.Lock()
+
+
+def settings():
+    try:
+        return {**DEFAULTS, **json.loads(SETTINGS.read_text())}
+    except Exception:
+        return dict(DEFAULTS)
+
+
+def save_settings(changes):
+    s = settings()
+    for k in DEFAULTS:
+        if k in changes:
+            s[k] = changes[k]
+    SETTINGS.write_text(json.dumps(s, indent=1))
+    return s
+
+
+def filters(all_=False):
+    """The filter definitions, with the known-quirk fixes applied when that setting is on."""
+    p = USER_FILTERS if USER_FILTERS.exists() else BUILTIN
+    fl = json.loads(p.read_text())
+    st = settings()
+    out = []
+    for f in fl:
+        f = dict(f)
+        f["enabled"] = f["id"] not in st["disabled"]
+        f["fixed"] = bool(st["apply_fixes"] and f.get("fix"))
+        if f["fixed"]:
+            f = {**E.apply_fix(f), "enabled": f["enabled"], "fixed": True}
+        if all_ or f["enabled"]:
+            out.append(f)
+    return out
+
+
+def _base_tf(f):
+    return {"15m": "m15", "1h": "h1"}.get(f["timeframe"], "d")
+
+
+def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, symbols=None):
+    """Run one scan. frames_fn(sym, tfs) -> {tf: indicator table}; defaults to the stored and live bars."""
+    started = time.time()
+    today = today or M.now_ist().date()
+    fl = [f for f in filters() if f["scan"] == kind]
+    u = universe or D.universe()
+    if frames_fn is None:
+        from . import live as LIVE
+
+        def frames_fn(sym, tfs):
+            return D.frames(sym, tfs, live_1m=LIVE.bars_1m(sym), today=today)
+    by_sym = {}
+    for f in fl:
+        for s in D.members(u, f["universe"]):
+            by_sym.setdefault(s, []).append(f)
+    if symbols is not None:
+        by_sym = {s: v for s, v in by_sym.items() if s in symbols}
+    hits, stats = [], []
+    for sym, fs in sorted(by_sym.items()):
+        tfs = set().union(*(E.timeframes(f) for f in fs))
+        try:
+            fr = frames_fn(sym, tfs)
+        except Exception:
+            continue
+        if not fr:
+            continue
+        st = {"symbol": sym, "matched": 0, "bull": 0, "bear": 0, "cond_passed": 0, "cond_total": 0, "near": [], "close": None, "rvol": None}
+        any_data = False
+        for f in fs:
+            r = E.evaluate(fr, f)
+            if r["passed"] or not r["missing"]:
+                any_data = True
+            base = fr.get(_base_tf(f))
+            last = base.iloc[-1] if base is not None and len(base) else None
+            if last is not None and st["close"] is None:
+                st["close"] = _f(last.get("close"))
+                st["rvol"] = _f(last.get("rvol"))
+            if f.get("in_score", True):
+                st["cond_passed"] += r["passed"]
+                st["cond_total"] += r["total"]
+            if r["match"]:
+                rank = _f(last.get(f.get("rank_by", "rvol"))) if last is not None else None
+                hits.append({"filter_id": f["id"], "symbol": sym, "bias": f["bias"], "rank_value": rank,
+                             "details": {"conditions": [{"text": c["text"], "values": c["values"]} for c in r["conditions"]],
+                                         "close": st["close"], "bar_time": str(base.index[-1]) if base is not None and len(base) else None}})
+                if f.get("in_score", True):
+                    st["matched"] += 1
+                    if f["bias"] in ("bull", "bear"):
+                        st[f["bias"]] += 1
+            elif f.get("in_score", True) and r["total"] >= 2 and r["total"] - r["passed"] == 1 and not r["missing"]:
+                miss = next(c["text"] for c in r["conditions"] if not c["ok"])
+                st["near"].append({"filter_id": f["id"], "missing": miss})
+        if any_data:
+            stats.append(st)
+    as_of = M.now_ist().isoformat(timespec="seconds") if kind == "intraday" else today.isoformat()
+    if not save:
+        return {"hits": hits, "stats": stats}
+    prev = S.last_hits_today(kind, today.isoformat())
+    for h in hits:
+        h["is_new"] = (h["filter_id"], h["symbol"]) not in prev
+    sid = S.save_scan(kind, started, as_of, source, hits, stats)
+    return {"id": sid, "hits": len(hits), "symbols": len(stats), "seconds": round(time.time() - started, 1)}
+
+
+def _f(x):
+    try:
+        x = float(x)
+        return None if x != x else round(x, 2)
+    except (TypeError, ValueError):
+        return None
+
+
+def run_now(kind, log=print, refresh=True):
+    """Refresh the data this scan needs, then scan. One scan of each kind at a time."""
+    from . import live as LIVE
+    with _RUN_LOCK:
+        if RUNNING[kind]:
+            return {"busy": True}
+        RUNNING[kind] = True
+    try:
+        u = D.universe()
+        if kind == "intraday":
+            live = LIVE.active()
+            if refresh and not live:
+                st = settings()
+                D.refresh_today_free(D.members(u, st["free_intraday_universe"]), log=log)
+            source = "your broker (live)" if live else "Yahoo (free, delayed about 15 minutes)"
+            syms = None
+            if not live and settings()["free_intraday_universe"] == "fno_stocks":
+                syms = set(u["fno"])
+            res = scan("intraday", source=source, symbols=syms)
+        else:
+            if refresh:
+                D.refresh_eod(u, log=log)
+            res = scan("eod", source="Yahoo daily bars")
+        log(f"panchasutra: {kind} scan done: {res}")
+        return res
+    finally:
+        RUNNING[kind] = False
+
+
+FIELDS = I.FIELDS
