@@ -159,7 +159,15 @@ def intraday_5m(sym, live_1m=None):
         lv = _resample(live_1m, "5min")
         if h is None:
             return lv
-        h = pd.concat([h[h.index < lv.index[0]], lv])
+        # The first live 5-minute candle usually started part-way (when the app opened): where stored candles
+        # (from the broker's history download) cover that slot, keep the stored one and switch to live after it.
+        first_full = live_1m.index[0].ceil("5min")
+        stored = h[h.index < first_full]
+        if len(stored) and stored.index[-1] >= lv.index[0]:
+            lv = lv[lv.index >= first_full]
+        else:
+            stored = h[h.index < lv.index[0]]
+        h = pd.concat([stored, lv])
     return h
 
 

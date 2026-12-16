@@ -1,0 +1,188 @@
+"""Candles from your own broker's history API, when the broker in use can give them (FYERS for now; other
+brokers plug in by adding `history` to their class in lab/brokers.py).
+
+Two jobs:
+- Today's missed candles: live candles are built from the broker's prices only from the moment the app is
+  open. When it opens after 09:15, this downloads today's 5-minute candles so far, so filters that look at the
+  first candles of the day (and every indicator) see the whole day. Stocks the intraday filters scan come first.
+- Intraday history on FYERS Prime: the past hourly and 5-minute candles come from the broker instead of Yahoo.
+
+Every request counts against the broker's own limits, shared with live prices, so this keeps to the budget the
+broker class gives (requests a minute and a day) and counts what it used today in data/ps/broker_usage.json.
+Without a logged-in broker that has history, nothing here runs and Yahoo fills in, labelled as delayed."""
+import datetime as dt
+import json
+import threading
+import time
+
+import pandas as pd
+
+from lab import bars as B
+from lab import prices as AN
+from sm import market as M
+
+from .data import DIR
+
+USAGE = DIR / "broker_usage.json"
+STATE = {"today": None, "filled": 0, "wanted": 0, "running": False, "error": None, "broker": None}
+_LOCK = threading.Lock()
+_STAMPS = []        # request times in the last minute
+
+
+def _usage():
+    try:
+        d = json.loads(USAGE.read_text())
+    except Exception:
+        d = {}
+    today = M.now_ist().date().isoformat()
+    if d.get("day") != today:
+        d = {"day": today, "used": 0, "filled": []}
+    return d
+
+
+def _save_usage(d):
+    USAGE.write_text(json.dumps(d))
+
+
+def _take(per_min, per_day, sleep=time.sleep, clock=time.time):
+    """Wait for a free slot inside the budget. False when today's budget is spent."""
+    with _LOCK:
+        d = _usage()
+        if d["used"] >= per_day:
+            return False
+        d["used"] += 1
+        _save_usage(d)
+    while True:
+        now = clock()
+        with _LOCK:
+            while _STAMPS and now - _STAMPS[0] >= 60:
+                _STAMPS.pop(0)
+            if len(_STAMPS) < per_min:
+                _STAMPS.append(now)
+                return True
+            wait = 60 - (now - _STAMPS[0]) + 0.05
+        sleep(wait)
+
+
+def to_frame(candles):
+    """[[epoch, o, h, l, c, v], ...] -> DataFrame indexed by IST time (the same shape Yahoo's bars are stored in)."""
+    if not candles:
+        return None
+    df = pd.DataFrame([c[:6] for c in candles], columns=["t", "open", "high", "low", "close", "volume"])
+    df.index = pd.DatetimeIndex(pd.to_datetime(df.pop("t"), unit="s", utc=True)).tz_convert(M.IST)
+    df.index.name = None
+    df = df.astype(float).dropna(subset=["open", "high", "low", "close"])
+    return df[~df.index.duplicated(keep="last")].sort_index()
+
+
+def _get(sym, tf, start, end, budget, history=None):
+    history = history or AN.history
+    for attempt in range(3):
+        if not _take(*budget):
+            raise BudgetSpent()
+        try:
+            return to_frame(history(sym, tf, start, end))
+        except ValueError as e:
+            if "slow down" in str(e):
+                time.sleep(65)
+                continue
+            raise
+    return None
+
+
+class BudgetSpent(Exception):
+    pass
+
+
+def _session_open(day):
+    return dt.datetime.combine(day, dt.time(9, 15), tzinfo=M.IST)
+
+
+def fill_today(symbols, log=print, history=None, budget=None, save=B.save, now=None):
+    """Download today's 5-minute candles so far for `symbols` (in order of importance) from the broker.
+    Skips symbols already filled today. Returns how many were filled."""
+    b = AN.history_broker() if history is None else None
+    if history is None and b is None:
+        return 0
+    budget = budget or b.history_budget()
+    now = now or M.now_ist()
+    start = _session_open(now.date())
+    if now <= start:
+        return 0
+    d = _usage()
+    done = set(d.get("filled") or [])
+    todo = [s for s in symbols if s not in done]
+    STATE.update(today=now.date().isoformat(), wanted=len(symbols), filled=len(done & set(symbols)), running=True, error=None,
+                 broker=b.name if b else "test")
+    n = 0
+    try:
+        for sym in todo:
+            df = _get(sym, "5m", start.timestamp(), now.timestamp(), budget, history)
+            if df is not None and len(df):
+                save(sym, "5m", df)
+            with _LOCK:
+                d = _usage()
+                d.setdefault("filled", []).append(sym)
+                _save_usage(d)
+            n += 1
+            STATE["filled"] += 1
+    except BudgetSpent:
+        STATE["error"] = "today's request allowance for history is used up; the rest use Yahoo's delayed candles for the morning"
+        log(f"panchasutra: broker history allowance used up after {n} stocks")
+    except Exception as e:
+        STATE["error"] = str(e)[:160]
+        log(f"panchasutra: broker history stopped: {e}")
+    finally:
+        STATE["running"] = False
+    return n
+
+
+def intraday_history(symbols, log=print, history=None, budget=None, save=B.save, now=None):
+    """FYERS Prime (or any broker with a large budget): 6 months of hourly and 1 month of 5-minute candles."""
+    b = AN.history_broker() if history is None else None
+    if history is None and (b is None or not getattr(b, "prime", False)):
+        return 0
+    budget = budget or b.history_budget()
+    now = now or M.now_ist()
+    n = 0
+    try:
+        for sym in symbols:
+            h = []
+            for k in (2, 1):              # 100 days a request
+                end = now - dt.timedelta(days=100 * (k - 1))
+                h.append(_get(sym, "60m", (end - dt.timedelta(days=100)).timestamp(), end.timestamp(), budget, history))
+            h = [x for x in h if x is not None and len(x)]
+            if h:
+                save(sym, "60m", pd.concat(h))
+            m5 = _get(sym, "5m", (now - dt.timedelta(days=30)).timestamp(), now.timestamp(), budget, history)
+            if m5 is not None and len(m5):
+                save(sym, "5m", m5)
+            n += 1
+    except BudgetSpent:
+        log(f"panchasutra: broker history allowance used up after {n} stocks")
+    except Exception as e:
+        log(f"panchasutra: broker intraday history stopped: {e}")
+    return n
+
+
+def filled_today():
+    return set(_usage().get("filled") or [])
+
+
+PRIME = DIR / "broker_prime_history.txt"
+
+
+def prime_history_due():
+    """Weekly on FYERS Prime: refresh the past intraday candles from the broker."""
+    b = AN.history_broker()
+    if b is None or not getattr(b, "prime", False):
+        return False
+    try:
+        last = dt.date.fromisoformat(PRIME.read_text().strip())
+    except Exception:
+        return True
+    return (M.now_ist().date() - last).days >= 7
+
+
+def mark_prime_history():
+    PRIME.write_text(M.now_ist().date().isoformat())

@@ -162,6 +162,8 @@ class Broker:
     steps = ()                # the tutorial: (title, text with <b>/<code>/<a>)
     gap = 0.25                # rest: seconds between two requests
     every = 1.0               # rest: at least this many seconds per round
+    closed_every = 300        # rest: seconds between rounds while the market is closed
+    history_tfs = ()          # candle sizes `history` can download ("1m", "5m", "60m", "1d"); empty: none
     ping = None               # ws: (seconds, message)
 
     def redirect(self):
@@ -206,6 +208,15 @@ class Broker:
     def sweep(self, k, s, w, memo):
         """One round over all symbols: yields a list of (symbol, tick) after each request."""
         raise NotImplementedError
+
+    def history(self, k, s, name, tf, start, end):
+        """Past candles of one symbol (the broker's name for it, from `wire`) between two epoch seconds:
+        [[epoch, open, high, low, close, volume], ...]. Brokers without a history download leave this out."""
+        raise NotImplementedError
+
+    def history_budget(self):
+        """(requests per minute, requests per day) that history downloads may use, leaving room for live prices."""
+        return (0, 0)
 
     def card(self):
         """What the page shows about this broker (no keys here, ever)."""
@@ -567,6 +578,29 @@ class Fyers(Broker):
               "MIDCPNIFTY": "NSE:MIDCPNIFTY-INDEX", "SENSEX": "BSE:SENSEX-INDEX"}
         return {**ix, **{s: f"NSE:{s}-EQ" for s in symbols if s in d}}
 
+    prime = None              # set by the first round: True on FYERS Prime, False on the free plan
+    history_tfs = ("1m", "5m", "60m", "1d")
+    RES = {"1m": "1", "5m": "5", "60m": "60", "1d": "1D"}
+
+    def history(self, k, s, name, tf, start, end):
+        """FYERS history API (https://fyers.in/api-docs/v3/api/market-data/historical-data/): up to 100 days a
+        request for minute candles and 366 for daily; the free plan keeps 1 year of intraday and 5 of daily."""
+        q = urllib.parse.urlencode({"symbol": name, "resolution": self.RES[tf], "date_format": 0,
+                                    "range_from": int(start), "range_to": int(end), "cont_flag": 1})
+        r = call(self.name, "https://api-t1.fyers.in/data/history?" + q, {"Authorization": f"{k['api_key']}:{s['token']}", "version": "3"})
+        if r.get("code") == -429:
+            raise ValueError("FYERS asked to slow down (too many requests). Trying again in a moment.")
+        if r.get("s") == "no_data":
+            return []
+        if r.get("s") != "ok":
+            raise ValueError("FYERS history: " + (r.get("message") or "unknown error"))
+        return r.get("candles") or []
+
+    def history_budget(self):
+        # Prime: 500 data requests a minute and 5,00,000 a day. Free: 50 a minute and 5,000 a day, shared with
+        # live prices (about 10 a minute, see sweep), so history gets 25 a minute and 400 a day.
+        return (300, 100000) if self.prime else (25, 400)
+
     def sweep(self, k, s, w, memo):
         back = {v: x for x, v in w.items()}
         h = {"Authorization": f"{k['api_key']}:{s['token']}"}
@@ -586,13 +620,17 @@ class Fyers(Broker):
             except ValueError:
                 got = []
             if len(got) > 50:
-                memo["prime"], self.gap, self.every = True, 0.2, 1.5
+                memo["prime"], self.gap, self.every, self.prime = True, 0.2, 1.5, True
                 yield got
                 return
             if memo.get("prime"):
                 raise ValueError("FYERS did not answer. Trying again in a moment.")
-            memo["prime"], self.gap, self.every = False, 5.0, 5.0      # free plan: 50 a request, 5,000 requests a day
-            time.sleep(5)
+            # Free plan: 50 symbols a request, and FYERS allows 50 data requests a minute and 5,000 a day in all.
+            # One round about every 66 seconds (10 requests a minute) keeps a full market day near 4,100 requests,
+            # leaving room for the history downloads; while the market is closed, one round every 30 minutes.
+            memo["prime"], self.gap, self.every, self.prime = False, 6.0, 66.0, False
+            self.closed_every = 1800
+            time.sleep(6)
         for part in chunks(w.values(), 50):
             r = call(self.name, "https://api-t1.fyers.in/data/quotes?symbols=" + qs(",".join(part)), h)
             if r.get("s") == "error":

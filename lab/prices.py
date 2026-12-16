@@ -392,7 +392,7 @@ class Feed:
                     raise
                 self.off.wait(min(60, 5 * misses))
             rest = b.every - (time.time() - t0)
-            self.off.wait(max(0.0, rest) if _open_hours() else 300)        # market closed: look in every 5 minutes
+            self.off.wait(max(0.0, rest) if _open_hours() else b.closed_every)   # market closed: look in now and then
 
 
 # ----------------------------------------------------------------------------- the loop
@@ -490,3 +490,25 @@ def snapshot(since=-1):
     """Ticks changed after sequence number `since` (all of them when since < 0)."""
     with _LOCK:
         return {s: dict(v) for s, v in HUB.items() if v.get("ltp") and (since < 0 or v.get("seq", 0) > since)}
+
+
+# ----------------------------------------------------------------------------- history from the broker
+def history_broker():
+    """The broker in use when it is logged in today and can download history, else None."""
+    m = mode()
+    b = B.ALL.get(m)
+    if not b or not saved(m) or not b.history_tfs or STATUS.get("state") != "live" or not _session(m):
+        return None
+    return b
+
+
+def history(sym, tf, start, end):
+    """Past candles of one of our symbols from the broker in use: a list of [epoch, o, h, l, c, v].
+    Raises LookupError when no logged-in broker can give history."""
+    b = history_broker()
+    if b is None or tf not in b.history_tfs:
+        raise LookupError("no broker history")
+    name = b.wire([sym]).get(sym)
+    if not name:
+        raise LookupError(f"{b.name} has no name for {sym}")
+    return b.history(_keys(b.id), _session(b.id), name, tf, start, end)

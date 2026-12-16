@@ -6,6 +6,7 @@ import time
 
 from sm import market as M
 
+from . import brokerdata as BD
 from . import data as D
 from . import live as LIVE
 from . import scanner as SC
@@ -34,6 +35,20 @@ def _eod_due(now):
     return M.is_trading_day(now.date()) and now.hour * 60 + now.minute >= hh * 60 + mm and not S.latest_scan("eod", now.date().isoformat())
 
 
+def priority(u):
+    """Stocks the intraday filters scan, most-used first: F&O stocks (5 of the 7 intraday filters), then the
+    rest of the NSE cash list."""
+    fno = list(u["fno"])
+    return fno + [x for x in u["cash"] if x not in set(fno)]
+
+
+def _broker_fill(u, log):
+    BD.fill_today(priority(u), log=log)
+    if BD.prime_history_due():
+        BD.intraday_history(priority(u), log=log)
+        BD.mark_prime_history()
+
+
 def _bg(fn, *a, **k):
     threading.Thread(target=fn, args=a, kwargs=k, daemon=True).start()
 
@@ -48,9 +63,15 @@ def run(log=print):
     if not S.scans("eod", 1):
         _bg(SC.run_now, "eod", log=log, refresh=False)
     done = set()
+    filled_day = None
     while True:
         try:
             now = M.now_ist()
+            # once a day, as soon as the broker is live after the open: today's candles so far from its history
+            if (filled_day != now.date() and M.is_trading_day(now.date()) and now.hour * 60 + now.minute >= 9 * 60 + 16
+                    and LIVE.active() and BD.STATE["running"] is False):
+                filled_day = now.date()
+                _bg(_broker_fill, u, log)
             STATE["next_intraday"] = _next_slot(now)
             slot = _slot(now) if M.is_trading_day(now.date()) else None
             if slot and slot not in done and now.second >= 15:

@@ -95,6 +95,9 @@ async function refreshStatus() {
   try { STATUS = await api("/api/ps/status"); } catch (e) { $("#src").textContent = "The app's server is not answering."; return; }
   const d = STATUS.data, parts = [`Prices: <b>${esc(STATUS.source)}</b>`];
   if (d.bootstrap === "running") parts.push(`<span class="prog">Downloading history: ${esc(d.progress || `${d.done} of ${d.total}`)}</span>`);
+  const bh = STATUS.broker_history || {};
+  if (bh.running) parts.push(`<span class="prog">Filling in today's earlier candles from ${esc(bh.broker)}: ${bh.filled} of ${bh.wanted} stocks</span>`);
+  else if (bh.error) parts.push(`<span class="prog">${esc(bh.broker || "Broker")} history: ${esc(bh.error)}</span>`);
   if (STATUS.running.intraday) parts.push(`<span class="prog">Intraday scan running…</span>`);
   if (STATUS.running.eod) parts.push(`<span class="prog">EOD scan running…</span>`);
   if (STATUS.next_intraday) parts.push(`next intraday scan ${esc(STATUS.next_intraday.slice(11, 16))}`);
@@ -178,7 +181,8 @@ function showSettings() {
   const st = STATUS?.settings || {};
   $("#main").innerHTML = `
     <div class="card"><h3 style="margin-top:0">Where prices come from</h3>
-      <p class="small">Now: <b>${esc(STATUS?.source || "")}</b>. With free data, the intraday scan uses Yahoo's delayed 5-minute candles. For live prices, connect your broker on the <a href="/">Market Lab dashboard</a> (Live prices button at the top); the scans switch to your broker's feed by themselves.</p>
+      <p class="small">Now: <b>${esc(STATUS?.source || "")}</b>. With free data, the intraday scan uses Yahoo's delayed 5-minute candles. For live prices, connect your broker on the <a href="/">Market Lab dashboard</a> (Live prices button at the top); the scans switch to your broker's feed by themselves.
+      With FYERS, today's candles from before you opened the app are downloaded from FYERS too, and on FYERS Prime the past hourly and 5-minute candles as well. FYERS' free plan allows 5,000 data requests a day, so it updates prices about once a minute and fills in today's earlier candles for up to 400 stocks a day (F&amp;O stocks first); any others use Yahoo's delayed candles for the morning.</p>
       <div class="row"><label for="fu">Free-data intraday universe</label><select id="fu"><option value="fno_stocks">F&amp;O stocks only (about 200, recommended)</option><option value="nse_cash">Nifty 500 and F&amp;O (slower, may hit Yahoo's limits)</option></select></div>
       <div class="row"><label for="eodt">End-of-day scan time (IST)</label><input type="time" id="eodt" value="${esc(st.eod_time || "16:15")}"></div>
     </div>

@@ -3,6 +3,7 @@ import threading
 
 from lab import prices as AN
 
+from . import brokerdata as BD
 from . import data as D
 from . import engine as E
 from . import explain as X
@@ -17,7 +18,8 @@ TFL = {"15m": "15-minute", "1h": "1-hour", "1d": "daily"}
 
 def status():
     st = SC.settings()
-    return {"data": {**D.STATE}, "source": "your broker (live)" if LIVE.active() else ("broker selected, not connected" if AN.enabled() else "free data (delayed)"),
+    src = LIVE.describe() if LIVE.active() else ("broker selected but not connected: Yahoo, delayed" if AN.enabled() else "Yahoo (free, delayed about 15 minutes)")
+    return {"data": {**D.STATE}, "source": src, "broker_history": {**BD.STATE},
             "broker_state": AN.STATUS.get("state"), "running": dict(SC.RUNNING), "next_intraday": SCH.STATE["next_intraday"],
             "last": {k: S.latest_scan(k) for k in ("intraday", "eod")}, "settings": st, "ai_key": X.has_key(),
             "error": SCH.STATE["last_error"]}

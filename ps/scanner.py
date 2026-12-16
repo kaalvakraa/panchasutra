@@ -144,7 +144,7 @@ def run_now(kind, log=print, refresh=True):
             if refresh and not live:
                 st = settings()
                 D.refresh_today_free(D.members(u, st["free_intraday_universe"]), log=log)
-            source = "your broker (live)" if live else "Yahoo (free, delayed about 15 minutes)"
+            source = LIVE.describe()
             syms = None
             if not live and settings()["free_intraday_universe"] == "fno_stocks":
                 syms = set(u["fno"])

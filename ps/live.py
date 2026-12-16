@@ -86,6 +86,20 @@ def active():
     return AN.enabled() and AN.STATUS.get("state") == "live"
 
 
+def describe():
+    """Where today's prices come from, in words for the screen."""
+    if not active():
+        return "Yahoo (free, delayed about 15 minutes)"
+    b = AN.B.ALL.get(AN.mode())
+    name = b.name if b else "your broker"
+    if b is not None and b.id == "fyers":
+        if getattr(b, "prime", None) is True:
+            return "FYERS Prime (live, prices every second or two)"
+        if getattr(b, "prime", None) is False:
+            return "FYERS free plan (live, prices about once a minute)"
+    return f"{name} (live)"
+
+
 def symbols():
     with _LOCK:
         return list(BARS)
