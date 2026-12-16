@@ -195,6 +195,16 @@ def intraday_5m(sym, live_1m=None):
             lv = lv[lv.index >= first_full]
         else:
             stored = h[h.index < lv.index[0]]
+        from . import heal as HEAL
+        if HEAL.on():
+            # self-healing: candles the live feed missed (a gap in the stream) and, when the feed stopped for this
+            # stock, the newer candles, from the stored ones (Yahoo)
+            lv, n = HEAL.fill_5m(lv, h, first_full)
+            later = h[(h.index > lv.index[-1]) & (h.index.date == lv.index[-1].date())] if len(lv) else h.iloc[:0]
+            if len(later):
+                lv = pd.concat([lv, later])
+            if n or len(later):
+                HEAL.note_filled(sym, n + len(later))
         h = pd.concat([stored, lv])
     return h
 

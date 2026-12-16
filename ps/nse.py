@@ -294,6 +294,11 @@ def refresh(symbols, days=40, workers=2, pause=0.4, log=print, today=None):
             list(ex.map(one, symbols))
     finally:
         STATE.update(running=False, last=time.time())
+    from . import heal as HEAL
+    if STATE["ok"] == 0 and failed:
+        HEAL.source_state("nse", "down", f"NSE's connector did not answer ({(errors[0] if errors else 'no answer')[:120]})")
+    elif STATE["ok"]:
+        HEAL.source_state("nse", "ok")
     if errors:
         STATE["error"] = f"{len(failed)} of {len(symbols)} stocks came from Yahoo instead. First problem: {errors[0][:200]}"
         log(f"nse: {STATE['error']}")

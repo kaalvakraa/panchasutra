@@ -21,6 +21,7 @@ _LAST_VOL = {}     # symbol -> last cumulative volume seen
 _LAST_T = {}       # symbol -> time of the newest price seen
 _DAY = {"d": None}
 _LOCK = threading.Lock()
+_SEEN, _SEEN_P = {}, {}   # the newest price time and price passed on per symbol (the snapshot repeats ticks)
 
 
 def _file(day):
@@ -96,8 +97,9 @@ def bars_1m(sym):
 
 
 def active():
-    """True when your broker feed is connected and sending prices."""
-    return AN.enabled() and AN.STATUS.get("state") == "live"
+    """True when your broker feed is connected and sending prices (and, with self-healing on, has not gone silent)."""
+    from . import heal as HEAL
+    return AN.enabled() and AN.STATUS.get("state") == "live" and HEAL.broker_ok()
 
 
 def describe():
@@ -126,8 +128,10 @@ def symbols():
 
 
 def run(log=print, every=3.0):
+    from . import heal as HEAL
     from . import replay as RP
     last_save = 0
+    last_sweep = 0
     unsaved = False
     while True:
         try:
@@ -140,11 +144,20 @@ def run(log=print, every=3.0):
                 unsaved = False
             if M.market_status(now) == "open" and AN.enabled():
                 unsaved = True
-                for sym, k in AN.snapshot().items():
+                snap = AN.snapshot()
+                for sym, k in snap.items():
                     t = k.get("t") or time.time()
                     if abs(time.time() - t) < 120:
-                        take(sym, k.get("ltp"), k.get("vol"), t)
-                        RP.RECORDER.add(now.date(), sym, t, k.get("ltp"), k.get("vol"))
+                        RP.RECORDER.add(now.date(), sym, t, k.get("ltp"), k.get("vol"))     # as received
+                        if t <= _SEEN.get(sym, 0) and k.get("ltp") == _SEEN_P.get(sym):
+                            continue                  # the same price as last time we looked
+                        _SEEN[sym], _SEEN_P[sym] = t, k.get("ltp")
+                        for tt, p, v in HEAL.guard(sym, k.get("ltp"), k.get("vol"), t):
+                            take(sym, p, v, tt)
+                HEAL.watch(snapshot=snap, market_open=True)
+                if time.time() - last_sweep > 60:
+                    last_sweep = time.time()
+                    HEAL.sweep(symbols(), bars_1m)
                 if time.time() - last_save > 60:
                     _save()
                     last_save = time.time()

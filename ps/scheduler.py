@@ -123,4 +123,16 @@ def tick(st, now, log=print, clock=time.time):
         st["eod_tried"] = clock()                  # a failed run (network down, say) is retried later, not every 5 s
         SC.run_now("eod", log=log)
         STATE["last_error"] = None
-        _bg(XAI.train_due, log=log)
+        _bg(_models, log)
+
+
+def _models(log=print):
+    """After the end-of-day scan: retrain a model that is a week old; otherwise check whether the market has drifted
+    away from what it was trained on (self-healing retrains it then)."""
+    from . import heal as HEAL
+    XAI.train_due(log=log)
+    for kind in XAI.KINDS:
+        try:
+            HEAL.check_drift(kind, log=log)
+        except Exception as e:
+            log(f"panchasutra: drift check for {kind} failed: {e}")

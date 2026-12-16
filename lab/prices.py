@@ -585,6 +585,16 @@ def restart(bid=None, s=None):
     _WAKE.set()
 
 
+def reconnect():
+    """Drop the current connection and connect again at once, keeping today's login (used when the stream has gone
+    silent)."""
+    f = _CUR.get("feed")
+    if f:
+        f.close()
+    STATUS["state"] = "reconnecting"
+    _WAKE.set()
+
+
 def run(symbols_fn, log=print):
     """Keep the chosen broker's feed up: log in each day, reconnect with growing pauses.
     In the free mode it just waits, so switching on the page takes effect without a restart."""

@@ -51,8 +51,14 @@ jobs:
         env:
           PANCHASUTRA_DATA: ${{ runner.temp }}/soak
         run: python -m ps.soak --stocks 120 --json soak.json
+      - name: Self-healing benchmark (the same faulty day with healing off and on)
+        env:
+          PANCHASUTRA_DATA: ${{ runner.temp }}/heal
+        run: python -m ps.healbench --stocks 40 --every 1 --json heal.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: soak-report
-          path: soak.json
+          path: |
+            soak.json
+            heal.json

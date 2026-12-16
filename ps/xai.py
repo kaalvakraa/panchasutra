@@ -279,6 +279,7 @@ def train(kind, symbols=None, log=print):
     half = int(STATE.get("total") or 0) // 2
     model = fit(X[tr], y[tr], on_tree=lambda i, n: STATE.update(done=half + round(half * i / n)))
     score = auc(y[te], margin(model, X[te])) if te.any() else None
+    model["dist"] = distribution(X[tr])
     model.update({"kind": kind, "features": NAMES, "trained": time.time(), "rows": int(tr.sum()), "test_rows": int(te.sum()),
                   "auc": round(score, 3) if score is not None else None, "rate": round(float(y.mean()), 3),
                   "what": KINDS[kind]["what"], "stocks": len(set(symbols))})
@@ -289,6 +290,66 @@ def train(kind, symbols=None, log=print):
         _CACHE.clear()
     log(f"panchasutra: {kind} explanation model trained on {model['rows']} rows, test AUC {model['auc']}")
     return summary(kind)
+
+
+def distribution(X, bins=10):
+    """Per feature: decile edges of the training rows and the share of rows in each bin (to spot drift later)."""
+    out = {}
+    for j, name in enumerate(NAMES):
+        col = X[:, j][np.isfinite(X[:, j])]
+        if len(col) < bins * 5:
+            continue
+        inner = np.unique(np.quantile(col, np.linspace(0, 1, bins + 1)[1:-1]))
+        edges = np.concatenate([[-1e300], inner, [1e300]])
+        h = np.histogram(col, bins=edges)[0].astype(float)
+        out[name] = {"edges": [float(e) for e in edges], "shares": [float(x) for x in h / h.sum()], "mean": float(col.mean())}
+    return out
+
+
+def recent_rows(kind, symbols, since=None, window=None, max_stocks=150):
+    """Recent feature rows for the drift check: (X of the last `window` bars of up to `max_stocks` stocks, and the rows
+    after `since` whose answer is already known as (X, y) for the recent hit rate)."""
+    k = KINDS[kind]
+    window = window or (20 if kind == "eod" else 60)
+    syms = list(symbols)
+    if len(syms) > max_stocks:
+        syms = [syms[i] for i in np.linspace(0, len(syms) - 1, max_stocks).astype(int)]
+    xs, xl, yl = [], [], []
+    for sym in syms:
+        try:
+            df = D._load(sym, k["tf"])
+        except Exception:
+            df = None
+        if df is None or len(df) < 120:
+            continue
+        df = df.iloc[-400:]
+        ft = feature_table(I.build(df, k["tf"] != "1d"))
+        ok = ft.notna().all(axis=1)
+        xs.append(ft[ok].iloc[-window:].to_numpy(float))
+        if since:
+            fwd = df["close"].shift(-k["ahead"])
+            after = pd.Series(df.index.asi8, index=df.index) > int(since * 1e9)
+            lab = ok & fwd.notna() & after
+            if lab.any():
+                xl.append(ft[lab].to_numpy(float))
+                yl.append((fwd[lab] > df["close"][lab]).astype(float).to_numpy())
+    if not xs:
+        return None
+    X = np.vstack(xs)
+    lab = (np.vstack(xl), np.concatenate(yl)) if xl else (None, None)
+    return X, lab[0], lab[1]
+
+
+def importance(model, X, rows=120):
+    """Mean absolute SHAP value per feature over a sample of rows: how much the model leans on each."""
+    if model is None or X is None or not len(X):
+        return {}
+    idx = np.linspace(0, len(X) - 1, min(rows, len(X))).astype(int)
+    tot = np.zeros(len(NAMES))
+    for i in idx:
+        phi, _ = shap_values(model, X[i])
+        tot += np.abs(phi)
+    return {n: float(v / len(idx)) for n, v in zip(NAMES, tot)}
 
 
 def load(kind):

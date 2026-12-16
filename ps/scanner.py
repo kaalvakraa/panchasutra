@@ -18,7 +18,8 @@ from . import store as S
 BUILTIN = Path(__file__).resolve().parent / "filters" / "panchasutra_filters.json"
 USER_FILTERS = D.DIR / "filters.json"          # optional: your own edited copy, used instead of the built-in one
 SETTINGS = D.DIR / "settings.json"
-DEFAULTS = {"apply_fixes": False, "disabled": [], "free_intraday_universe": "fno_stocks", "eod_time": "16:15", "record_ticks": False}
+DEFAULTS = {"apply_fixes": False, "disabled": [], "free_intraday_universe": "fno_stocks", "eod_time": "16:15", "record_ticks": False,
+            "heal": True, "heal_hold": False}
 RUNNING = {"intraday": False, "eod": False}
 PROGRESS = {"intraday": {"done": 0, "total": 0}, "eod": {"done": 0, "total": 0}}
 ERRORS = {"intraday": None, "eod": None}     # why the last run of each kind failed (None after a good run)
@@ -137,14 +138,26 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
             stats.append(st)
     if need_today and kind == "eod" and stats and fresh < len(stats) / 2:
         raise NotOutYet(f"today's closing prices are in for only {fresh} of {len(stats)} stocks; trying again later")
+    from . import heal as HEAL
+    hits, held = HEAL.guard_hits(hits, kind, now=pd.Timestamp(now).timestamp())
+    filled = HEAL.take_filled()
+    if filled and save:
+        HEAL.event("candles_filled", f"the live feed missed {sum(filled.values())} five-minute candle{'s' if sum(filled.values()) > 1 else ''}"
+                   f" for {len(filled)} stock{'s' if len(filled) > 1 else ''} ({', '.join(sorted(filled)[:5])}{'…' if len(filled) > 5 else ''})",
+                   "filled them from Yahoo's candles for this scan", source="broker")
     as_of = M.now_ist().isoformat(timespec="seconds") if kind == "intraday" else today.isoformat()
     if not save:
-        return {"hits": hits, "stats": stats}
+        return {"hits": hits, "stats": stats, "held": held}
     prev = S.last_hits_today(kind, today.isoformat())
     for h in hits:
         h["is_new"] = (h["filter_id"], h["symbol"]) not in prev
-    sid = S.save_scan(kind, started, as_of, source, hits, stats)
-    return {"id": sid, "hits": len(hits), "symbols": len(stats), "seconds": round(time.time() - started, 1)}
+    sus = sum(1 for h in hits if h["details"].get("suspect"))
+    note = ", ".join(x for x in (f"{sus} on suspect prices" if sus else "", f"{len(held)} held back" if held else "") if x)
+    if held:
+        HEAL.event("signals_held", f"{len(held)} {kind} signal{'s' if len(held) > 1 else ''} rested on suspect prices"
+                   f" ({', '.join(sorted({h['symbol'] for h in held})[:5])})", "held them back from this scan", level="guard")
+    sid = S.save_scan(kind, started, as_of, source, hits, stats, note=note)
+    return {"id": sid, "hits": len(hits), "symbols": len(stats), "held": len(held), "seconds": round(time.time() - started, 1)}
 
 
 STALE = {"m15": pd.Timedelta(minutes=30), "h1": pd.Timedelta(minutes=90)}
@@ -209,6 +222,8 @@ def run_now(kind, log=print, refresh=True):
         else:
             if refresh:
                 D.refresh_eod(u, log=log)
+                from . import heal as HEAL
+                HEAL.check_eod(sorted(set(u["cash"])), M.now_ist().date())
             from . import nse
             src = f"NSE daily bars ({nse.STATE['source']})" if nse.STATE.get("source") and nse.STATE.get("ok") else "Yahoo daily bars"
             now = M.now_ist()

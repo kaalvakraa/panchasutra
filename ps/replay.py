@@ -201,7 +201,7 @@ def _slots(day):
     return out
 
 
-def replay(ticks, day, on_slot=None, speed=None, slots=None):
+def replay(ticks, day, on_slot=None, speed=None, slots=None, take=None):
     """Feed recorded prices into the live candles in the order they arrived. `on_slot(slot_time, upto)` is called
     at every 5-minute scan mark with the number of prices taken so far. `speed`: play at that many times real
     time (None = as fast as possible)."""
@@ -225,7 +225,7 @@ def replay(ticks, day, on_slot=None, speed=None, slots=None):
             wait = (clock - t_first) / speed - (time.time() - started)
             if wait > 0:
                 time.sleep(min(wait, 1.0))
-        LIVE.take(sym, ltp, vol, t)
+        (take or LIVE.take)(sym, ltp, vol, t)
     for mk in marks:
         if mk <= clock + 300 and on_slot:
             on_slot(mk, len(ticks))
