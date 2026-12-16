@@ -169,3 +169,36 @@ class ScreenHeader extends StatelessWidget {
     );
   }
 }
+
+/// A progress bar with its percentage, and what it is doing above it.
+class PercentBar extends StatelessWidget {
+  const PercentBar({super.key, required this.fraction, required this.label, this.dense = false});
+  final double fraction;
+  final String label;
+  final bool dense;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final f = fraction.clamp(0.0, 1.0);
+    final pct = '${(f * 100).round()}%';
+    final bar = ClipRRect(
+      borderRadius: BorderRadius.circular(4),
+      child: LinearProgressIndicator(value: f, minHeight: dense ? 6 : 8),
+    );
+    if (dense) {
+      return Row(children: [
+        Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.textTheme.bodySmall)),
+        const SizedBox(width: 8),
+        SizedBox(width: 120, child: bar),
+        const SizedBox(width: 6),
+        SizedBox(width: 36, child: Text(pct, style: t.textTheme.bodySmall)),
+      ]);
+    }
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [Expanded(child: Text(label)), Text(pct, style: const TextStyle(fontWeight: FontWeight.w600))]),
+      const SizedBox(height: 6),
+      bar,
+    ]);
+  }
+}

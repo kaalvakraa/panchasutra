@@ -37,7 +37,7 @@ KINDS = {
     "eod": {"tf": "1d", "frame": "d", "ahead": 5, "bars": 1000, "what": "close higher 5 trading days later"},
     "intraday": {"tf": "60m", "frame": "h1", "ahead": 1, "bars": 1200, "what": "close higher one hour later"},
 }
-STATE = {"training": None, "error": None, "progress": ""}
+STATE = {"training": None, "error": None, "progress": "", "done": 0, "total": 0}
 _LOCK = threading.Lock()
 _MODELS = {}
 _CACHE = {}
@@ -145,7 +145,7 @@ def _tree_out(tree, X):
     return out
 
 
-def fit(X, y, trees=150, max_depth=3, min_leaf=None, lam=1.0, lr=0.1):
+def fit(X, y, trees=150, max_depth=3, min_leaf=None, lam=1.0, lr=0.1, on_tree=None):
     """Logistic-loss gradient boosting. Returns a model dict (JSON-safe)."""
     X, y = np.asarray(X, float), np.asarray(y, float)
     min_leaf = min_leaf or max(50, len(X) // 400)
@@ -155,7 +155,9 @@ def fit(X, y, trees=150, max_depth=3, min_leaf=None, lam=1.0, lr=0.1):
     margin = np.full(len(X), base)
     model = {"base": base, "trees": []}
     idx = np.arange(len(X))
-    for _ in range(trees):
+    for n_tree in range(trees):
+        if on_tree:
+            on_tree(n_tree, trees)
         p = 1 / (1 + np.exp(-margin))
         g, h = p - y, np.maximum(p * (1 - p), 1e-6)
         tree = {k: [] for k in ("f", "t", "l", "r", "v", "c")}
@@ -232,8 +234,8 @@ def training_rows(kind, symbols, log=print):
     k = KINDS[kind]
     xs, ys, ts = [], [], []
     for i, sym in enumerate(symbols):
-        if i % 50 == 0:
-            STATE["progress"] = f"{kind}: reading {i} of {len(symbols)} stocks"
+        if i % 20 == 0:
+            STATE.update(progress=f"{kind}: reading {i} of {len(symbols)} stocks", done=i, total=2 * len(symbols))
         try:
             df = D._load(sym, k["tf"])
         except Exception:
@@ -265,7 +267,8 @@ def train(kind, symbols=None, log=print):
     cut = np.quantile(t, 0.85)
     tr, te = t <= cut, t > cut
     STATE["progress"] = f"{kind}: training on {int(tr.sum())} rows"
-    model = fit(X[tr], y[tr])
+    half = int(STATE.get("total") or 0) // 2
+    model = fit(X[tr], y[tr], on_tree=lambda i, n: STATE.update(done=half + round(half * i / n)))
     score = auc(y[te], margin(model, X[te])) if te.any() else None
     model.update({"kind": kind, "features": NAMES, "trained": time.time(), "rows": int(tr.sum()), "test_rows": int(te.sum()),
                   "auc": round(score, 3) if score is not None else None, "rate": round(float(y.mean()), 3),

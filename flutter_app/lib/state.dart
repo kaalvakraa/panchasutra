@@ -11,8 +11,8 @@ class AppState extends ChangeNotifier {
 
   Map<String, dynamic> status = const {};
   String? error;
-  Timer? _timer;
-  bool _busy = false;
+  Timer? _timer, _fast;
+  bool _busy = false, _fastBusy = false;
 
   /// Bumped when a scan finishes, so the open screen reloads its results.
   final ValueNotifier<int> scansDone = ValueNotifier(0);
@@ -21,6 +21,23 @@ class AppState extends ChangeNotifier {
   void start() {
     refresh();
     _timer = Timer.periodic(const Duration(seconds: 3), (_) => refresh());
+    // while something is in progress, move its progress bar every second (a small request)
+    _fast = Timer.periodic(const Duration(seconds: 1), (_) => _progress());
+  }
+
+  List get jobs => status['jobs'] as List? ?? const [];
+
+  Future<void> _progress() async {
+    if (_busy || _fastBusy || jobs.isEmpty) return;
+    _fastBusy = true;
+    try {
+      final p = await engine.get('/api/ps/progress');
+      status = {...status, 'jobs': p['jobs']};
+      notifyListeners();
+    } catch (_) {
+    } finally {
+      _fastBusy = false;
+    }
   }
 
   Future<void> refresh() async {
@@ -50,6 +67,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _timer?.cancel();
+    _fast?.cancel();
     scansDone.dispose();
     super.dispose();
   }

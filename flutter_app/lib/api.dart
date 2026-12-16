@@ -65,7 +65,7 @@ class Engine {
   }
 
   /// Use PANCHASUTRA_ENGINE (an address) if set, else an engine already answering on port 8810, else start one.
-  static Future<Engine> connect({void Function(String)? progress}) async {
+  static Future<Engine> connect({void Function(String step, double fraction)? progress}) async {
     final given = Platform.environment['PANCHASUTRA_ENGINE'];
     if (given != null && given.isNotEmpty) {
       final b = given.endsWith('/') ? given.substring(0, given.length - 1) : given;
@@ -73,6 +73,7 @@ class Engine {
       throw ApiError('No Panchasutra engine answers at $b.');
     }
     const local = 'http://127.0.0.1:$defaultPort';
+    progress?.call('Looking for a running scanner', 0.05);
     if (await _answers(local)) return Engine._(local, null);
 
     final cmd = _command();
@@ -80,7 +81,7 @@ class Engine {
       throw ApiError('The scanner program (engine\\panchasutra-engine.exe) is missing next to the app. '
           'Install Panchasutra again with the setup .exe.');
     }
-    progress?.call('Starting the scanner…');
+    progress?.call('Starting the scanner', 0.1);
     final p = await Process.start(cmd.$1, [...cmd.$2, '--port', '$defaultPort', '--parent-pid', '$pid'],
         mode: ProcessStartMode.normal, runInShell: false);
     p.stdout.drain<void>();
@@ -94,7 +95,10 @@ class Engine {
       var port = defaultPort;
       try {
         final j = jsonDecode(info.readAsStringSync()) as Map<String, dynamic>;
-        if (j['pid'] == p.pid) port = (j['port'] as num).toInt();
+        if (j['pid'] == p.pid) {
+          if (j['port'] is num) port = (j['port'] as num).toInt();
+          if (j['percent'] is num) progress?.call('${j['stage'] ?? 'Starting the scanner'}', ((j['percent'] as num) / 100).clamp(0.1, 0.99).toDouble());
+        }
       } catch (_) {}
       final b = 'http://127.0.0.1:$port';
       if (await _answers(b)) return Engine._(b, p);

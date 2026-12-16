@@ -17,7 +17,7 @@ from sm import market as M
 DIR = M.DATA / "ps"
 DIR.mkdir(parents=True, exist_ok=True)
 UNIV = DIR / "universe.json"
-STATE = {"bootstrap": "idle", "progress": "", "done": 0, "total": 0, "last_fetch": None, "errors": 0}
+STATE = {"bootstrap": "idle", "progress": "", "done": 0, "total": 0, "last_fetch": None, "errors": 0, "running": False}
 _LOCK = threading.Lock()
 
 
@@ -88,7 +88,7 @@ def fetch(sym, tf, rng, log=print):
 
 def fetch_many(syms, jobs, workers=4, label="", log=print, pause=0.25):
     """jobs: [(tf, range)]. Runs a few symbols at a time, with a short pause per request."""
-    STATE.update(done=0, total=len(syms), progress=label)
+    STATE.update(done=0, total=len(syms), progress=label, running=True)
 
     def one(s):
         for tf, rng in jobs:
@@ -96,9 +96,11 @@ def fetch_many(syms, jobs, workers=4, label="", log=print, pause=0.25):
             time.sleep(pause)
         STATE["done"] += 1
 
-    with ThreadPoolExecutor(workers) as ex:
-        list(ex.map(one, syms))
-    STATE["last_fetch"] = time.time()
+    try:
+        with ThreadPoolExecutor(workers) as ex:
+            list(ex.map(one, syms))
+    finally:
+        STATE.update(last_fetch=time.time(), running=False)
 
 
 def need_bootstrap(u):

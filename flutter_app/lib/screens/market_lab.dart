@@ -1,0 +1,120 @@
+// Market Lab: every page of the original Market Lab (dashboard, Smart Money, Sector Map, Swing Lab, live prices
+// and broker setup), shown unchanged inside the app through Microsoft Edge WebView2. The pages come from the
+// engine at http://127.0.0.1:8810/, exactly as they did in the browser version.
+import 'dart:async';
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:webview_windows/webview_windows.dart';
+
+import '../api.dart';
+import '../state.dart';
+import '../widgets.dart';
+
+class MarketLabScreen extends StatefulWidget {
+  const MarketLabScreen({super.key, this.path = '/'});
+  final String path;
+  @override
+  State<MarketLabScreen> createState() => _MarketLabScreenState();
+}
+
+class _MarketLabScreenState extends State<MarketLabScreen> {
+  late final AppState app = AppScope.read(context);
+  WebviewController? web;
+  final List<StreamSubscription<Object?>> subs = [];
+  bool loading = false, canBack = false, canForward = false;
+  String? error;
+  static bool _envReady = false;
+
+  String get home => '${app.engine.base}${widget.path}';
+
+  @override
+  void initState() {
+    super.initState();
+    if (Platform.isWindows) WidgetsBinding.instance.addPostFrameCallback((_) => _start());
+  }
+
+  Future<void> _start() async {
+    try {
+      if (!_envReady) {
+        _envReady = true;
+        final dir = Directory('${Engine.dataDir().path}${Platform.pathSeparator}webview')..createSync(recursive: true);
+        await WebviewController.initializeEnvironment(userDataPath: dir.path);
+      }
+      final c = WebviewController();
+      await c.initialize();
+      subs.add(c.loadingState.listen((s) {
+        if (mounted) setState(() => loading = s == LoadingState.loading);
+      }));
+      subs.add(c.historyChanged.listen((h) {
+        if (mounted) setState(() => (canBack = h.canGoBack, canForward = h.canGoForward));
+      }));
+      subs.add(c.onLoadError.listen((e) {
+        if (mounted) setState(() => error = 'The page did not load ($e).');
+      }));
+      // broker log-in pages open in their own window, as they did in the browser
+      await c.setPopupWindowPolicy(WebviewPopupWindowPolicy.allow);
+      await c.setBackgroundColor(Colors.transparent);
+      await c.loadUrl(home);
+      if (mounted) setState(() => web = c);
+    } catch (e) {
+      if (mounted) {
+        setState(() => error = 'Market Lab needs Microsoft Edge WebView2, which is part of Windows 10 and 11. '
+            'If it is missing, install "WebView2 Runtime" from Microsoft. ($e)');
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final s in subs) {
+      s.cancel();
+    }
+    web?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final c = web;
+    final bar = Material(
+      color: t.colorScheme.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        child: Row(children: [
+          IconButton(tooltip: 'Back', onPressed: c != null && canBack ? c.goBack : null, icon: const Icon(Icons.arrow_back)),
+          IconButton(tooltip: 'Forward', onPressed: c != null && canForward ? c.goForward : null, icon: const Icon(Icons.arrow_forward)),
+          IconButton(tooltip: 'Market Lab home', onPressed: c == null ? null : () => c.loadUrl(home), icon: const Icon(Icons.home_outlined)),
+          IconButton(tooltip: 'Reload', onPressed: c?.reload, icon: const Icon(Icons.refresh)),
+          const SizedBox(width: 8),
+          Text('Market Lab', style: t.textTheme.titleSmall),
+          const Spacer(),
+          TextButton.icon(onPressed: () => openLink(home), icon: const Icon(Icons.open_in_new, size: 16), label: const Text('Open in browser')),
+        ]),
+      ),
+    );
+    Widget body;
+    if (!Platform.isWindows) {
+      body = Message('Market Lab opens inside the app on Windows. Here, open it in your browser.', onRetry: () => openLink(home));
+    } else if (error != null) {
+      body = Message(error!, error: true, onRetry: () {
+        setState(() => error = null);
+        if (web == null) {
+          _start();
+        } else {
+          web!.loadUrl(home);
+        }
+      });
+    } else if (c == null) {
+      body = const Center(child: SizedBox(width: 260, child: LinearProgressIndicator()));
+    } else {
+      body = Webview(c);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      bar,
+      SizedBox(height: 3, child: loading && error == null && c != null ? const LinearProgressIndicator() : null),
+      Expanded(child: body),
+    ]);
+  }
+}

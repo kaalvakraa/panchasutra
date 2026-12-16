@@ -26,7 +26,7 @@ from sm import market as M
 from . import connectors as C
 from . import mcp
 
-STATE = {"source": None, "tool": None, "ok": 0, "failed": 0, "last": None, "error": None}
+STATE = {"source": None, "tool": None, "ok": 0, "failed": 0, "total": 0, "running": False, "last": None, "error": None}
 _LOCK = threading.Lock()
 
 SYM_KEYS = ("symbol", "ticker", "stock", "scrip", "security", "tradingsymbol", "symbol_name", "stock_symbol")
@@ -254,7 +254,7 @@ def refresh(symbols, days=40, workers=2, pause=0.4, log=print, today=None):
         STATE.update(source=None, error="No NSE connector with a daily-price tool. Add and test one under Connectors.")
         return list(symbols)
     name, tool = pt
-    STATE.update(source=name, tool=tool["name"], ok=0, failed=0, error=None)
+    STATE.update(source=name, tool=tool["name"], ok=0, failed=0, total=len(symbols), running=True, error=None)
     end = today or dt.date.today()
     start = end - dt.timedelta(days=days)
     failed, errors = [], []
@@ -277,9 +277,11 @@ def refresh(symbols, days=40, workers=2, pause=0.4, log=print, today=None):
             STATE["failed"] += 1
         time.sleep(pause)
 
-    with ThreadPoolExecutor(workers) as ex:
-        list(ex.map(one, symbols))
-    STATE["last"] = time.time()
+    try:
+        with ThreadPoolExecutor(workers) as ex:
+            list(ex.map(one, symbols))
+    finally:
+        STATE.update(running=False, last=time.time())
     if errors:
         STATE["error"] = f"{len(failed)} of {len(symbols)} stocks came from Yahoo instead. First problem: {errors[0][:200]}"
         log(f"nse: {STATE['error']}")

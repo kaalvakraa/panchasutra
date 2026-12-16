@@ -1,4 +1,4 @@
-"""Panchasutra engine: the scanner, live prices and the local data service, with no window of its own.
+"""Panchasutra engine: Market Lab, the scanner, live prices and the local data service, with no window of its own.
 
 The Panchasutra app (the Flutter front end in flutter_app/) starts this program in the background and talks to
 it at http://127.0.0.1:<port>/api/... . Keeping the scans in their own program means the app window never
@@ -52,6 +52,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Panchasutra engine (no window)")
     ap.add_argument("--port", type=int, default=0, help="port to listen on (default: 8810, or a free one)")
     ap.add_argument("--parent-pid", type=int, default=0, help="close when this process ends")
+    ap.add_argument("--scanner-only", action="store_true",
+                    help="run only live prices and the Panchasutra scans, without Market Lab's Sector Map, Smart Money, "
+                         "Strategy Lab and news")
     a = ap.parse_args(argv)
 
     d = data_dir()
@@ -62,11 +65,18 @@ def main(argv=None):
         sys.stdout = sys.stderr = log
     if a.parent_pid:
         threading.Thread(target=watch_parent, args=(a.parent_pid,), daemon=True).start()
+    info = d / "engine.json"
+
+    def stage(text, percent, **extra):                  # the app reads this to show its start-up progress bar
+        info.write_text(json.dumps({"pid": os.getpid(), "stage": text, "percent": percent, "started": time.time(), **extra}))
+
+    stage("Loading the scanner", 20)
     import app                                           # imported after PANCHASUTRA_DATA is set
 
     port = a.port or free_port(app.PORT)
-    srv = app.serve(port, scanner_only=True)
-    (d / "engine.json").write_text(json.dumps({"port": port, "pid": os.getpid(), "started": time.time()}))
+    stage("Loading stock lists and starting Market Lab", 50)
+    srv = app.serve(port, scanner_only=a.scanner_only)
+    stage("Ready", 100, port=port)
     print(f"{APP} engine running at http://127.0.0.1:{port}", flush=True)
     srv.serve_forever()
 

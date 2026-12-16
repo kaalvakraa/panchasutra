@@ -18,6 +18,7 @@ USER_FILTERS = D.DIR / "filters.json"          # optional: your own edited copy,
 SETTINGS = D.DIR / "settings.json"
 DEFAULTS = {"apply_fixes": False, "disabled": [], "free_intraday_universe": "fno_stocks", "eod_time": "16:15"}
 RUNNING = {"intraday": False, "eod": False}
+PROGRESS = {"intraday": {"done": 0, "total": 0}, "eod": {"done": 0, "total": 0}}
 _RUN_LOCK = threading.Lock()
 
 
@@ -76,7 +77,10 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
     if symbols is not None:
         by_sym = {s: v for s, v in by_sym.items() if s in symbols}
     hits, stats = [], []
+    prog = PROGRESS.get(kind, {})
+    prog.update(done=0, total=len(by_sym))
     for sym, fs in sorted(by_sym.items()):
+        prog["done"] = prog.get("done", 0) + 1
         tfs = set().union(*(E.timeframes(f) for f in fs))
         try:
             fr = frames_fn(sym, tfs)

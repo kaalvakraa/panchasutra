@@ -33,7 +33,10 @@ python -m pytest -q tests                # filter engine, scans and score
 The Windows app is a native Flutter app (`flutter_app/`). It starts the scanner, `engine.py`
 (`engine\panchasutra-engine.exe` in the installed app), as a separate background program and reads the results
 from it, so the window stays smooth while a scan or a history download runs. The engine closes when the app
-closes. The engine runs only live prices and the Panchasutra scans, not the rest of Market Lab.
+closes. The **Market Lab** section shows every original Market Lab page (dashboard, Smart Money, Sector Map, Swing
+Lab, live prices and broker setup) unchanged, through Microsoft Edge WebView2, and the engine runs Market Lab's
+background work as before (`python engine.py --scanner-only` leaves it out). Start-up, price downloads, NSE prices,
+scans and model training show a progress bar with a percentage at the bottom of the window.
 
 To run the app from source: install Flutter, start `python engine.py`, then in `flutter_app/` run
 `flutter run -d windows` (it finds the engine on port 8810; or set `PANCHASUTRA_REPO` to this folder and it

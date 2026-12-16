@@ -23,12 +23,36 @@ def status():
     return {"data": {**D.STATE}, "source": src, "broker_history": {**BD.STATE},
             "broker_state": AN.STATUS.get("state"), "running": dict(SC.RUNNING), "next_intraday": SCH.STATE["next_intraday"],
             "last": {k: S.latest_scan(k) for k in ("intraday", "eod")}, "settings": st, "explainer": XAI.status(),
-            "error": SCH.STATE["last_error"], "nse": _nse_state(), "stream": AN.public_status().get("stream"), "sources": AN.sources()}
+            "error": SCH.STATE["last_error"], "nse": _nse_state(), "jobs": jobs(), "stream": AN.public_status().get("stream"), "sources": AN.sources()}
 
 
 def _nse_state():
     from . import nse
     return dict(nse.STATE)
+
+
+def jobs():
+    """Work in progress, each with done/total for a progress bar: downloads, scans, NSE prices, model training."""
+    from . import nse
+    out = []
+
+    def add(id_, label, done, total):
+        if total:
+            done = max(0, min(int(done), int(total)))
+            out.append({"id": id_, "label": label, "done": done, "total": int(total), "percent": round(100 * done / total)})
+    if D.STATE.get("running"):
+        add("download", D.STATE.get("progress") or "Downloading prices", D.STATE.get("done", 0), D.STATE.get("total", 0))
+    if nse.STATE.get("running"):
+        add("nse", "Daily prices from NSE", nse.STATE["ok"] + nse.STATE["failed"], nse.STATE["total"])
+    if BD.STATE.get("running"):
+        add("broker", "Today's candles from your broker", BD.STATE.get("filled", 0), BD.STATE.get("wanted", 0))
+    for k, label in (("intraday", "Intraday scan"), ("eod", "End-of-day scan")):
+        if SC.RUNNING[k]:
+            p = SC.PROGRESS[k]
+            add(f"scan-{k}", label, p["done"], p["total"] or 1)
+    if XAI.STATE.get("training"):
+        add("train", f"Training the explanation model ({XAI.STATE['training']})", XAI.STATE.get("done", 0), XAI.STATE.get("total", 0) or 1)
+    return out
 
 
 def filter_list():
@@ -78,6 +102,8 @@ def get(path, q):
         return CONN.get(path, q)
     if path == "/api/ps/status":
         return status()
+    if path == "/api/ps/progress":
+        return {"jobs": jobs()}
     if path == "/api/ps/filters":
         return {"filters": filter_list()}
     if path == "/api/ps/scan":

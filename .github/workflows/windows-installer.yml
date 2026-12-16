@@ -73,6 +73,11 @@ jobs:
           if ($ok) {
             $c = Invoke-RestMethod http://127.0.0.1:8810/api/ps/connectors -TimeoutSec 5
             "Suggested connectors: " + (($c.suggested | ForEach-Object { $_.name }) -join ', ')
+            $page = (Invoke-WebRequest http://127.0.0.1:8810/ -UseBasicParsing -TimeoutSec 10).Content
+            if ($page -notmatch '<title>Market Lab') { throw "Market Lab's page is missing from the engine" }
+            foreach ($pg in 'smart.html','sector.html','lab.html','panchasutra.html') { (Invoke-WebRequest "http://127.0.0.1:8810/$pg" -UseBasicParsing -TimeoutSec 10).StatusCode | Out-Null }
+            "Market Lab pages served."
+            Get-Content "$env:PANCHASUTRA_DATA\engine.json"
           }
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           if (-not $ok) { Get-Content "$env:PANCHASUTRA_DATA\engine.log" -ErrorAction SilentlyContinue; throw "The app did not start its engine on port 8810" }

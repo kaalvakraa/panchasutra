@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'api.dart';
 import 'screens/connectors.dart';
 import 'screens/filters.dart';
+import 'screens/market_lab.dart';
 import 'screens/scan.dart';
 import 'screens/score.dart';
 import 'screens/settings.dart';
@@ -48,7 +49,8 @@ class StartUp extends StatefulWidget {
 
 class _StartUpState extends State<StartUp> {
   AppState? app;
-  String step = 'Connecting to the scanner…';
+  String step = 'Connecting to the scanner';
+  double fraction = 0;
   String? error;
   late final AppLifecycleListener _life;
 
@@ -73,11 +75,12 @@ class _StartUpState extends State<StartUp> {
   Future<void> connect() async {
     setState(() {
       error = null;
-      step = 'Connecting to the scanner…';
+      step = 'Connecting to the scanner';
+      fraction = 0;
     });
     try {
-      final e = await Engine.connect(progress: (s) {
-        if (mounted) setState(() => step = s);
+      final e = await Engine.connect(progress: (s, f) {
+        if (mounted) setState(() => (step = s, fraction = f > fraction ? f : fraction));
       });
       final a = AppState(e)..start();
       if (mounted) setState(() => app = a);
@@ -95,9 +98,7 @@ class _StartUpState extends State<StartUp> {
           Text('Panchasutra', style: Theme.of(context).textTheme.headlineMedium),
           const SizedBox(height: 24),
           if (error == null) ...[
-            const SizedBox(width: 220, child: LinearProgressIndicator()),
-            const SizedBox(height: 12),
-            Text(step),
+            SizedBox(width: 320, child: PercentBar(fraction: fraction, label: step)),
           ] else ...[
             SizedBox(width: 520, child: Text(error!, textAlign: TextAlign.center, style: TextStyle(color: Theme.of(context).colorScheme.error))),
             const SizedBox(height: 12),
@@ -119,6 +120,7 @@ class _ShellState extends State<Shell> {
   int tab = 0;
 
   static const _dests = [
+    NavigationRailDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: Text('Market Lab')),
     NavigationRailDestination(icon: Icon(Icons.emoji_events_outlined), selectedIcon: Icon(Icons.emoji_events), label: Text('Top 10')),
     NavigationRailDestination(icon: Icon(Icons.bolt_outlined), selectedIcon: Icon(Icons.bolt), label: Text('Intraday')),
     NavigationRailDestination(icon: Icon(Icons.nights_stay_outlined), selectedIcon: Icon(Icons.nights_stay), label: Text('End of day')),
@@ -143,6 +145,7 @@ class _ShellState extends State<Shell> {
             const VerticalDivider(width: 1),
             Expanded(
               child: IndexedStack(index: tab, children: const [
+                MarketLabScreen(),
                 ScoreScreen(),
                 ScanScreen(kind: 'intraday'),
                 ScanScreen(kind: 'eod'),
@@ -168,15 +171,10 @@ class StatusBar extends StatelessWidget {
     final app = AppScope.of(context);
     final t = Theme.of(context);
     final s = app.status;
-    final data = (s['data'] as Map?) ?? const {};
-    final bh = (s['broker_history'] as Map?) ?? const {};
-    final x = (s['explainer'] as Map?) ?? const {};
+    final jobs = [for (final j in (s['jobs'] as List? ?? const [])) Map<String, dynamic>.from(j as Map)];
     final parts = <String>[
       if ((s['source'] ?? '') != '') 'Prices: ${s['source']}',
       if (s['next_intraday'] != null) 'Next intraday scan ${s['next_intraday']}',
-      if (data['bootstrap'] == 'running') '${data['progress']} (${data['done']} of ${data['total']})',
-      if (bh['running'] == true) 'Downloading candles from your broker (${bh['filled']} of ${bh['wanted']})',
-      if (x['training'] != null) 'Training the SHAP model: ${x['progress']}',
     ];
     final err = app.error ?? (s['error'] as String?);
     return Material(
@@ -192,6 +190,15 @@ class StatusBar extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: t.textTheme.bodySmall?.copyWith(color: err != null ? t.colorScheme.error : null)),
           ),
+          for (final j in jobs.take(2))
+            Padding(
+              padding: const EdgeInsets.only(left: 16),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: PercentBar(dense: true, fraction: (j['percent'] as num? ?? 0) / 100, label: '${j['label']} (${j['done']} of ${j['total']})'),
+              ),
+            ),
+          if (jobs.length > 2) Padding(padding: const EdgeInsets.only(left: 8), child: Text('+${jobs.length - 2} more', style: t.textTheme.bodySmall)),
         ]),
       ),
     );

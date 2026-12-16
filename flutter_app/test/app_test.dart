@@ -142,6 +142,9 @@ class Fake {
         '/api/ps/status' => {
             ...fixture('ps_status'),
             'sources': {'RELIANCE': 'stream', 'TCS': 'poll'},
+            'jobs': [
+              {'id': 'download', 'label': 'Downloading price history (first run)', 'done': 50, 'total': 200, 'percent': 25}
+            ],
             'explainer': {
               'training': null,
               'progress': '',
@@ -155,6 +158,11 @@ class Fake {
         '/api/ps/score' => score(r.url.queryParameters['kind'] ?? 'eod'),
         '/api/ps/scan' => scan(r.url.queryParameters['kind'] ?? 'eod'),
         '/api/ps/connectors' => conn(),
+        '/api/ps/progress' => {
+            'jobs': [
+              {'id': 'download', 'label': 'Downloading price history (first run)', 'done': 100, 'total': 200, 'percent': 50}
+            ]
+          },
         _ => {'error': 'not found'},
       };
     }
@@ -177,6 +185,9 @@ Future<(AppState, Fake)> pumpApp(WidgetTester t) async {
 void main() {
   testWidgets('top 10 shows the ranking, the source tag and the SHAP explanation', (t) async {
     await pumpApp(t);
+    expect(find.text('Market Lab'), findsWidgets);
+    await t.tap(find.text('Top 10'));
+    await t.pumpAndSettle();
     expect(find.text('Top 10 score'), findsOneWidget);
     expect(find.text('RELIANCE'), findsOneWidget);
     expect(find.text('live stream'), findsOneWidget);
@@ -270,5 +281,24 @@ void main() {
     await t.tap(find.text('Close'));
     await t.pumpAndSettle();
     await t.enterText(find.widgetWithText(TextField, 'Address'), 'http://example.com');
+  });
+
+  testWidgets('progress shows as a bar with a percentage and moves every second', (t) async {
+    final (app, _) = await pumpApp(t);
+    expect(find.text('25%'), findsOneWidget);
+    expect(find.textContaining('Downloading price history (first run) (50 of 200)'), findsOneWidget);
+    app.start();
+    await t.pump(const Duration(milliseconds: 1100));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.text('50%'), findsOneWidget);
+    app.dispose();
+  });
+
+  testWidgets('market lab tab is there and offers the browser off Windows', (t) async {
+    await pumpApp(t);
+    await t.tap(find.text('Market Lab').first);
+    await t.pumpAndSettle();
+    expect(find.text('Open in browser'), findsOneWidget);
   });
 }
