@@ -80,13 +80,17 @@ def test_end_to_end_against_a_fake_chartink(monkeypatch):
         def backtest(self, clause, referer):
             return {}
     monkeypatch.setattr(CM, "Chartink", Fake)
+    monkeypatch.setattr(CM, "VARIANTS", {1: ("close above 0", "d.close[-1]", [{"field": "d.close", "op": ">", "ref": 0}])})
     monkeypatch.setattr(CM, "prepare", lambda syms, log=print, workers=4: None)
     monkeypatch.setattr(CM.D, "universe", lambda: {"fno": ["CMA", "CMB", "CMC", "CMD"], "cash": []})
     rep = CM.run(log=lambda *a: None)
     day = rep["filters"][1]["days"]["2026-12-16"]
     assert day["chartink"] == 2 and day["ours"] == len(up) and day["both"] == min(1, len(up))
     assert day["only_ours"] == sorted(up[1:])
-    assert "Chartink match" in CM.summarize(json.loads(json.dumps(rep, default=str)))
+    v = rep["variants"][1]["days"]["2026-12-16"]
+    assert v["ours"] == 4 and v["both"] == 1           # the other reading lists every stock
+    text = CM.summarize(json.loads(json.dumps(rep, default=str)))
+    assert "Chartink match" in text and "#1 read with close above 0: Chartink 2, ours 4, both 1" in text
 
 
 def test_day_alignment_check_spots_a_one_day_shift():

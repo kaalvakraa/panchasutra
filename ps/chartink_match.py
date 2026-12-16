@@ -202,6 +202,28 @@ def compare(ck, us, universe):
             "outside_our_list": len(outside), "recall": rec, "precision": prec}
 
 
+# Other readings of a Chartink clause, scored next to ours. Chartink writes "1 day ago max( 10 , daily high )"; the
+# filters read it as the 10-day high, but Chartink may take it as the larger of 10 and yesterday's high (that is,
+# yesterday's high for any stock above 10). Each entry: (what the reading is, rule to swap, rules to put instead).
+VARIANTS = {
+    8: ("max(10, high) as the larger of 10 and yesterday's high", "d.max_high10[-1]",
+        [{"field": "d.close", "op": ">", "ref": "d.high[-1]"}]),
+    9: ("min(10, low) as the smaller of 10 and yesterday's low", "d.min_low10[-1]",
+        [{"field": "d.close", "op": "<", "ref": "d.low[-1]"}, {"field": "d.close", "op": "<", "ref": 10}]),
+}
+
+
+def variant(f):
+    v = VARIANTS.get(f["id"])
+    if not v:
+        return None
+    _, ref, put = v
+    rules = []
+    for r in f["all"]:
+        rules.extend(put if r.get("ref") == ref else [r])
+    return {**f, "id": 1000 + f["id"], "all": rules}
+
+
 # ----------------------------------------------------------------------------- main
 def run(days=0, csv_dir=None, only=None, log=print):
     fl = [f for f in SC.filters(all_=True) if not only or f["id"] in only]
@@ -276,7 +298,8 @@ def run(days=0, csv_dir=None, only=None, log=print):
         cks = by_day[dd]
         lists = {fid: ((fno if byid[fid]["universe"] == "fno_stocks" else cash) & want) for fid in cks}
         syms = set().union(*lists.values(), *cks.values())
-        us = ours(dd, [byid[fid] for fid in cks], syms, today)
+        alt = [v for v in (variant(byid[fid]) for fid in cks) if v]
+        us = ours(dd, [byid[fid] for fid in cks] + alt, syms, today)
         ours_by_day[dd] = {fid: us.get(fid, set()) & (lists[fid] | ck_set) for fid, ck_set in cks.items()}
         for fid, ck_set in cks.items():
             r = compare(ck_set, ours_by_day[dd][fid], lists[fid])
@@ -284,6 +307,11 @@ def run(days=0, csv_dir=None, only=None, log=print):
             judged = len(ck_set) - len(r["no_prices"])
             r["recall"] = r["both"] / judged if judged else None        # every Chartink stock was scanned too
             report["filters"][fid]["days"][dd.isoformat()] = r
+            if fid in VARIANTS:
+                va = us.get(1000 + fid, set()) & (lists[fid] | ck_set)
+                vr = compare(ck_set, va, lists[fid])
+                vr["recall"] = vr["both"] / judged if judged else None
+                report.setdefault("variants", {}).setdefault(fid, {"reading": VARIANTS[fid][0], "days": {}})["days"][dd.isoformat()] = vr
     report["shift"] = shift_check(by_day, ours_by_day)
     report["live_vs_backtest"] = {fid: _jaccard(live[fid], b[max(b)]) | {"day": max(b).isoformat()}
                                   for fid, b in back.items() if b and fid in live}
@@ -397,6 +425,16 @@ def summarize(rep):
             weak.append(f"- #{fid} {f['title']}: `{rep['clauses'][fid]}`")
     if weak:
         lines += ["", "Chartink's scan for the filters that match least:"] + weak
+    for fid, v in sorted((rep.get("variants") or {}).items()):
+        f = rep["filters"].get(fid) or {}
+        def tot3(ds):
+            ds = list(ds)
+            return sum(x["chartink"] for x in ds), sum(x["ours"] for x in ds), sum(x["both"] for x in ds)
+        c0, u0, b0 = tot3((f.get("days") or {}).values())
+        c1, u1, b1 = tot3(v["days"].values())
+        pct = lambda a, b: f"{a / b:.0%}" if b else "-"
+        lines.append(f"- #{fid} read with {v['reading']}: Chartink {c1}, ours {u1}, both {b1}, recall {pct(b1, c1)}, "
+                     f"precision {pct(b1, u1)} (as written: recall {pct(b0, c0)}, precision {pct(b0, u0)})")
     sh = rep.get("shift") or {}
     if sh:
         lines += ["", "Day alignment check (all filters): " + ", ".join(
