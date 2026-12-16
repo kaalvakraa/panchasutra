@@ -40,6 +40,8 @@ button.act:disabled{opacity:.5;cursor:default}
 .pill.bull{color:var(--bull);border-color:currentColor}
 .pill.bear{color:var(--bear);border-color:currentColor}
 .pill.new{color:var(--acc);border-color:currentColor}
+.pill.live{color:var(--bull);border-style:dashed}
+.pill.poll{color:var(--mut)}
 .score{text-align:right;font:700 20px "JetBrains Mono",ui-monospace,monospace}
 .score small{display:block;font:500 11.5px Inter,sans-serif;color:var(--mut)}
 details{margin-top:6px}
@@ -105,6 +107,12 @@ async function refreshStatus() {
   $("#src").innerHTML = parts.join(" · ");
 }
 
+function srcPill(sym) {
+  const s = (STATUS?.sources || {})[sym];
+  if (s === "stream") return ` <span class="pill live" title="Price from your broker's live stream, every second">live stream</span>`;
+  if (s === "poll") return ` <span class="pill poll" title="Price asked from your broker every round (about once a minute on FYERS' free plan)">polled</span>`;
+  return "";
+}
 function biasPill(b) { return b === "bull" ? `<span class="pill bull">bullish</span>` : b === "bear" ? `<span class="pill bear">bearish</span>` : `<span class="pill">neutral</span>`; }
 function conds(list) { return `<ul class="conds">${list.map(c => `<li>${esc(c.text)}${c.values && c.values.lhs != null ? ` <span>(${num(c.values.lhs)} vs ${num(c.values.rhs)})</span>` : ""}</li>`).join("")}</ul>`; }
 
@@ -119,7 +127,7 @@ async function showScore() {
   $("#scoreinfo").textContent = `From ${res.scans.map(s => `${s.kind === "eod" ? "EOD" : "intraday"} scan of ${when(s.as_of)}`).join(" and ")} · ${res.ranked} stocks matched at least one filter`;
   $("#scorelist").innerHTML = res.top.map(e => `<div class="card rank">
       <div class="n">${e.rank}</div>
-      <div><h3>${esc(e.symbol)} <span class="mut small">${e.close != null ? "₹" + num(e.close) : ""}</span></h3>
+      <div><h3>${esc(e.symbol)}${srcPill(e.symbol)} <span class="mut small">${e.close != null ? "₹" + num(e.close) : ""}</span></h3>
         <div>${e.bull ? `<span class="pill bull">${e.bull} bullish</span>` : ""}${e.bear ? `<span class="pill bear">${e.bear} bearish</span>` : ""}<span class="pill">${esc(e.lean)}</span>${e.rvol != null ? `<span class="pill">volume ${num(e.rvol, 1)}x normal</span>` : ""}</div>
         <p class="small">${esc(e.explanation)}</p>
         <details><summary>Matched filters and the conditions behind them</summary>
@@ -157,7 +165,7 @@ async function showScan(kind) {
   $("#scanbody").innerHTML = res.filters.map(f => `<div class="card fgroup">
       <h3>#${f.id} ${esc(f.title)} ${biasPill(f.bias)}<span class="mut small">${esc(f.timeframe)}${f.enabled ? "" : " · turned off"}</span><span class="count">${f.hits.length}</span></h3>
       ${f.hits.length ? `<table style="margin-top:8px"><thead><tr><th>Stock</th><th style="text-align:right">Close</th><th style="text-align:right">${esc(f.rank_by || "rank")}</th><th>Why it matched</th></tr></thead><tbody>
-        ${f.hits.map(h => `<tr><td><b>${esc(h.symbol)}</b>${h.is_new ? ` <span class="pill new">new</span>` : ""}</td><td class="num">${num(h.close)}</td><td class="num">${num(h.rank_value)}</td>
+        ${f.hits.map(h => `<tr><td><b>${esc(h.symbol)}</b>${srcPill(h.symbol)}${h.is_new ? ` <span class="pill new">new</span>` : ""}</td><td class="num">${num(h.close)}</td><td class="num">${num(h.rank_value)}</td>
           <td><details><summary>${h.conditions.length} conditions</summary>${conds(h.conditions)}</details></td></tr>`).join("")}</tbody></table>` : `<div class="mut small" style="margin-top:6px">No stock matched.</div>`}
     </div>`).join("");
 }
@@ -182,10 +190,11 @@ function showSettings() {
   $("#main").innerHTML = `
     <div class="card"><h3 style="margin-top:0">Where prices come from</h3>
       <p class="small">Now: <b>${esc(STATUS?.source || "")}</b>. With free data, the intraday scan uses Yahoo's delayed 5-minute candles. For live prices, connect your broker on the <a href="/">Market Lab dashboard</a> (Live prices button at the top); the scans switch to your broker's feed by themselves.
-      With FYERS, today's candles from before you opened the app are downloaded from FYERS too, and on FYERS Prime the past hourly and 5-minute candles as well. FYERS' free plan allows 5,000 data requests a day, so it updates prices about once a minute and fills in today's earlier candles for up to 400 stocks a day (F&amp;O stocks first); any others use Yahoo's delayed candles for the morning.</p>
+      Brokers with a live stream send prices every second. On FYERS the stream carries 100 stocks on the free plan and 5,000 on Prime; the other stocks are asked for about once a minute on the free plan (FYERS allows 5,000 data requests a day). Today's candles from before you opened the app, and where the broker allows it the past hourly and 5-minute candles, are downloaded from your broker; any stocks the daily allowance does not cover use Yahoo's delayed candles for the morning.</p>
       <div class="row"><label for="fu">Free-data intraday universe</label><select id="fu"><option value="fno_stocks">F&amp;O stocks only (about 200, recommended)</option><option value="nse_cash">Nifty 500 and F&amp;O (slower, may hit Yahoo's limits)</option></select></div>
       <div class="row"><label for="eodt">End-of-day scan time (IST)</label><input type="time" id="eodt" value="${esc(st.eod_time || "16:15")}"></div>
     </div>
+    ${streamCard()}
     <div class="card"><h3 style="margin-top:0">Filters</h3>
       <div class="row"><label for="fix">Fix known Chartink quirks</label><input type="checkbox" id="fix" ${st.apply_fixes ? "checked" : ""}> <span class="small mut">Off keeps every filter exactly as written on Chartink. On changes filters #15 and #16 to compare 15-minute volume with its own 20-bar average.</span></div>
     </div>
@@ -198,6 +207,10 @@ function showSettings() {
     </div>
     <button class="act primary" id="save">Save settings</button> <span class="small" id="savemsg"></span>`;
   $("#fu").value = st.free_intraday_universe || "fno_stocks";
+  if ($("#savestream")) $("#savestream").onclick = async () => {
+    try { const r = await api("/api/ps/stream", {list: $("#streamlist").value}); $("#streammsg").textContent = `Saved ${r.list.length} stocks. The stream reconnects with them in a few seconds.`; await refreshStatus(); }
+    catch (e) { $("#streammsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  };
   $("#save").onclick = async () => {
     try { await api("/api/ps/settings", {free_intraday_universe: $("#fu").value, eod_time: $("#eodt").value, apply_fixes: $("#fix").checked, llm_model: $("#model").value.trim()});
       $("#savemsg").textContent = "Saved."; await refreshStatus(); } catch (e) { $("#savemsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
@@ -208,6 +221,18 @@ function showSettings() {
     catch (e) { $("#keymsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
   };
   if ($("#delkey")) $("#delkey").onclick = async () => { try { await api("/api/ps/ai-key", {key: ""}); await refreshStatus(); showSettings(); } catch (e) { alert(e.message); } };
+}
+
+function streamCard() {
+  const s = STATUS?.stream || {};
+  if (!s.can && s.state == null) return `<div class="card"><h3 style="margin-top:0">Live stream</h3><p class="small">Connect your broker on the <a href="/">Market Lab dashboard</a> to get prices every second. Which stocks are streamed is chosen here once it is connected.</p></div>`;
+  const words = {live: "live", subscribing: "connecting", reconnecting: "reconnecting", "market closed": "waiting for the market to open", off: "off", none: "not available for this broker", waiting: "starts after the first round of prices", all: "every stock"}[s.state] || (s.state || "not connected");
+  const limit = s.state === "all" ? "every stock" : (s.limit ? `up to ${s.limit} stocks on your account` : "");
+  return `<div class="card"><h3 style="margin-top:0">Which stocks get the live stream</h3>
+    <p class="small">The stream sends a price every second. ${limit ? `Your broker allows ${esc(limit)}.` : ""} Now: <b>${esc(words)}</b>${s.state === "live" ? `, ${s.streamed} streamed and ${s.polled} polled` : ""}.${s.error ? ` <span class="err">${esc(s.error)}</span>` : ""}</p>
+    <p class="small mut">Order when there are more stocks than the limit: the indices, then the stocks you list below, then the latest top 10 scores and today's intraday hits, then F&amp;O stocks, then the rest. Stocks left out are still updated by polling. The scan results show a <span class="pill live">live stream</span> or <span class="pill poll">polled</span> tag on each stock.</p>
+    <div class="row"><label for="streamlist">Stream these first</label><textarea id="streamlist" rows="3" style="min-width:320px" placeholder="RELIANCE, HDFCBANK, INFY">${esc((s.list || []).join(", "))}</textarea></div>
+    <button class="act" id="savestream">Save stream list</button> <span class="small" id="streammsg"></span></div>`;
 }
 
 function show() {

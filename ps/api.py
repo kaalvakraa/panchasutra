@@ -22,7 +22,7 @@ def status():
     return {"data": {**D.STATE}, "source": src, "broker_history": {**BD.STATE},
             "broker_state": AN.STATUS.get("state"), "running": dict(SC.RUNNING), "next_intraday": SCH.STATE["next_intraday"],
             "last": {k: S.latest_scan(k) for k in ("intraday", "eod")}, "settings": st, "ai_key": X.has_key(),
-            "error": SCH.STATE["last_error"]}
+            "error": SCH.STATE["last_error"], "stream": AN.public_status().get("stream"), "sources": AN.sources()}
 
 
 def filter_list():
@@ -95,6 +95,13 @@ def post(path, body):
         if "free_intraday_universe" in ch and ch["free_intraday_universe"] not in ("fno_stocks", "nse_cash"):
             raise ValueError("free_intraday_universe must be fno_stocks or nse_cash")
         return {"ok": True, "settings": SC.save_settings(ch)}
+    if path == "/api/ps/stream":
+        raw = body.get("list")
+        if isinstance(raw, str):
+            raw = raw.replace(",", " ").split()
+        if not isinstance(raw, list):
+            raise ValueError("Send the stocks to stream as a list.")
+        return {"ok": True, "list": AN.set_stream_list(raw)}
     if path == "/api/ps/ai-key":
         X.set_key(str(body.get("key") or ""))
         return {"ok": True, "ai_key": X.has_key()}

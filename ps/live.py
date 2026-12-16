@@ -92,12 +92,18 @@ def describe():
         return "Yahoo (free, delayed about 15 minutes)"
     b = AN.B.ALL.get(AN.mode())
     name = b.name if b else "your broker"
-    if b is not None and b.id == "fyers":
-        if getattr(b, "prime", None) is True:
-            return "FYERS Prime (live, prices every second or two)"
-        if getattr(b, "prime", None) is False:
-            return "FYERS free plan (live, prices about once a minute)"
-    return f"{name} (live)"
+    st = AN.STATUS
+    if b is not None and b.kind == "ws":
+        return f"{name} (live stream, every stock)"
+    plan = ""
+    if b is not None and b.id == "fyers" and getattr(b, "prime", None) is not None:
+        plan = " Prime" if b.prime else " free plan"
+    polled = "every second or two" if plan == " Prime" else "about once a minute" if plan == " free plan" else "every few seconds"
+    if st.get("stream_state") == "live" and st.get("streamed"):
+        rest = st.get("polled") or 0
+        tail = f", the other {rest} {polled}" if rest and not (b and b.stream_also_poll) else ""
+        return f"{name}{plan} (live stream for {st['streamed']} stocks{tail})"
+    return f"{name}{plan} (live, prices {polled})"
 
 
 def symbols():

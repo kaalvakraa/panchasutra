@@ -60,7 +60,7 @@ def _message(body):
     return ""
 
 
-def call(who, url, headers=None, body=None, form=None, text=None, timeout=20):
+def call(who, url, headers=None, body=None, form=None, text=None, timeout=20, method=None):
     """One HTTPS request, JSON back. Raises Refused / ValueError with a sentence the user can act on."""
     h = {"Accept": "application/json", "User-Agent": "MarketLab/3", **(headers or {})}
     data = None
@@ -71,7 +71,7 @@ def call(who, url, headers=None, body=None, form=None, text=None, timeout=20):
     elif text is not None:
         data = text.encode(); h.setdefault("Content-Type", "text/plain")
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h), timeout=timeout) as r:
+        with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h, method=method), timeout=timeout) as r:
             raw = r.read()
     except urllib.error.HTTPError as e:
         msg = _message(e.read() or b"") or f"HTTP {e.code}"
@@ -108,6 +108,83 @@ def num(v):
         return float(v)
     except (TypeError, ValueError):
         return 0.0
+
+
+def pb(buf):
+    """A small protocol-buffers reader (enough for Upstox's feed): field number -> list of values.
+    Varints come back as int, 64-bit fields as float (double), length-delimited fields as bytes."""
+    out, i, n = {}, 0, len(buf)
+
+    def varint():
+        nonlocal i
+        x = shift = 0
+        while True:
+            b = buf[i]
+            i += 1
+            x |= (b & 0x7f) << shift
+            if b < 0x80:
+                return x
+            shift += 7
+    while i < n:
+        key = varint()
+        f, wt = key >> 3, key & 7
+        if wt == 0:
+            v = varint()
+        elif wt == 1:
+            v = struct.unpack_from("<d", buf, i)[0]
+            i += 8
+        elif wt == 2:
+            ln = varint()
+            v = bytes(buf[i:i + ln])
+            i += ln
+        elif wt == 5:
+            v = struct.unpack_from("<f", buf, i)[0]
+            i += 4
+        else:
+            raise ValueError("unreadable protobuf")
+        out.setdefault(f, []).append(v)
+    return out
+
+
+def ist_text(epoch, fmt="%Y-%m-%d %H:%M"):
+    """Epoch seconds -> India time as text (most brokers' history wants dates in India time)."""
+    return time.strftime(fmt, time.gmtime(int(epoch) + 19800))
+
+
+def iso_epoch(t):
+    """'2025-01-12T15:15:00+05:30' (or +0530, +05, or no offset = India time) -> epoch seconds."""
+    import datetime as _dt
+    t = str(t).strip().replace(" ", "T")
+    m = re.match(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?)(?:\.\d+)?(Z|[+-]\d{2}(?::?\d{2})?)?$", t)
+    if not m:
+        raise ValueError(f"unreadable time {t!r}")
+    base, off = m.group(1), m.group(2)
+    if len(base) == 16:
+        base += ":00"
+    d = _dt.datetime.strptime(base, "%Y-%m-%dT%H:%M:%S")
+    if off in (None, ""):
+        secs = 19800
+    elif off == "Z":
+        secs = 0
+    else:
+        sign = -1 if off[0] == "-" else 1
+        digits = off[1:].replace(":", "")
+        secs = sign * (int(digits[:2]) * 3600 + (int(digits[2:4]) * 60 if len(digits) >= 4 else 0))
+    return int((d - _dt.datetime(1970, 1, 1)).total_seconds()) - secs
+
+
+def candles(rows, tcol=0):
+    """Broker candle rows [time, o, h, l, c, v, ...] (time as epoch or ISO text) -> [[epoch, o, h, l, c, v], ...] oldest first."""
+    out = []
+    for r in rows or []:
+        try:
+            t = r[tcol]
+            e = int(t) if isinstance(t, (int, float)) or str(t).isdigit() else iso_epoch(t)
+            out.append([e, num(r[1]), num(r[2]), num(r[3]), num(r[4]), num(r[5]) if len(r) > 5 else 0.0])
+        except (ValueError, TypeError, IndexError):
+            continue
+    out.sort(key=lambda x: x[0])
+    return out
 
 
 _NSE = {"t": 0, "d": {}}
@@ -217,6 +294,47 @@ class Broker:
     def history_budget(self):
         """(requests per minute, requests per day) that history downloads may use, leaving room for live prices."""
         return (0, 0)
+
+    history_span = {}         # candle size -> the most days one history request may cover
+    history_tested = False    # True once `history` has run with a real account
+
+    def deep_history(self):
+        """True when the budget is big enough to download past days (hourly and 5-minute), not only today's morning."""
+        return self.history_budget()[1] >= 20000
+
+    # rest brokers that can also stream (a live connection for some or all symbols, next to the polling)
+    stream = False            # True: stream_* below are written
+    stream_tested = False     # True once the stream has run with a real account
+    stream_also_poll = False  # True: the stream carries only the price, so polling keeps going for the rest of each quote
+    stream_ping = None        # (seconds, message) to keep the stream connection open
+
+    def stream_limit(self):
+        """How many symbols the stream may carry on this account."""
+        return 0
+
+    def stream_names(self, symbols):
+        """Our symbol -> the stream's name for it (default: the same names as polling)."""
+        return self.wire(symbols)
+
+    def stream_ws(self, k, s):
+        """(wss address, headers) of the stream."""
+        raise NotImplementedError
+
+    def stream_open(self, ws, k, s, names):
+        """Called when the stream connection opens. True: subscribed. False: wait for `stream_hello`."""
+        self.stream_subscribe(ws, names)
+        return True
+
+    def stream_hello(self, msg, ws):
+        """True when `msg` is the stream's yes to the login (raises Refused on a no)."""
+        return True
+
+    def stream_subscribe(self, ws, names):
+        raise NotImplementedError
+
+    def stream_parse(self, msg, ws):
+        """One stream message -> [(stream name, tick)]. May answer on `ws` (some streams want acknowledgements)."""
+        return []
 
     def card(self):
         """What the page shows about this broker (no keys here, ever)."""
@@ -636,6 +754,174 @@ class Fyers(Broker):
             if r.get("s") == "error":
                 raise Refused("FYERS refused: " + (r.get("message") or "unknown reason"))
             yield read(r)
+
+    # ---- the live stream: FYERS "HSM" data socket. The message layout follows FYERS's own Python SDK
+    # (fyers-apiv3 3.3.0, FyersWebsocket/data_ws.py, MIT licence, Copyright (c) FYERS). Free plan: 100 symbols;
+    # Prime: 5,000. Symbols beyond the limit stay on the polling above.
+    stream = True
+    STREAM_URL = "wss://socket.fyers.in/hsm/v1-5/prod"
+    STREAM_SOURCE = "PythonSDK-3.3.0"
+    STREAM_INDEX = {"NIFTY": "if|nse_cm|Nifty 50", "BANKNIFTY": "if|nse_cm|Nifty Bank", "FINNIFTY": "if|nse_cm|Nifty Fin Service",
+                    "MIDCPNIFTY": "if|nse_cm|NIFTY MID SELECT", "SENSEX": "if|bse_cm|SENSEX"}
+    SF = ("ltp", "vol", "ltt", "eft", "bq", "aq", "bp", "ap", "ltq", "tbq", "tsq", "atp", "oi", "low", "high", "yh", "yl",
+          "lc", "uc", "open", "prev")
+    IF = ("ltp", "prev", "eft", "high", "low", "open")
+    stream_ping = (10, bytes([0, 1, 11]))
+
+    def stream_limit(self):
+        return 5000 if self.prime else 100
+
+    def stream_names(self, symbols):
+        d = nse_list()
+        return {**{x: v for x, v in self.STREAM_INDEX.items() if x in symbols or x in INDICES},
+                **{x: f"sf|nse_cm|{d[x][0]}" for x in symbols if x in d}}
+
+    def stream_ws(self, k, s):
+        return self.STREAM_URL, []
+
+    @staticmethod
+    def _f(fid, value):
+        return bytes([fid]) + struct.pack("!H", len(value)) + value
+
+    def stream_auth(self, k, s):
+        tok = f"{k['api_key']}:{s['token']}".encode()
+        src = self.STREAM_SOURCE.encode()
+        body = bytes([1, 4]) + self._f(1, tok) + self._f(2, b"P") + self._f(3, bytes([1])) + self._f(4, src)
+        return struct.pack("!H", len(body)) + body          # = 18 + len(token) + len(source) - 2, as the SDK
+
+    @staticmethod
+    def stream_full_mode():
+        return struct.pack(">H", 0) + bytes([12, 2]) + bytes([1]) + struct.pack(">H", 8) + struct.pack(">Q", 1 << 11) + \
+            bytes([2]) + struct.pack(">H", 1) + bytes([70])
+
+    def stream_sub_msg(self, topics, k=None, s=None):
+        scrips = struct.pack(">H", len(topics)) + b"".join(bytes([len(t.encode())]) + t.encode() for t in topics)
+        tok_len = len(f"{k['api_key']}:{s['token']}") if k and s else 0
+        head = struct.pack(">H", 18 + len(scrips) + tok_len + len(self.STREAM_SOURCE)) + bytes([4, 2])
+        return head + bytes([1]) + struct.pack(">H", len(scrips)) + scrips + bytes([2]) + struct.pack(">H", 1) + bytes([11])
+
+    def stream_open(self, ws, k, s, names):
+        self._st = {"ack": 0, "n": 0, "topics": {}, "vals": {}, "k": k, "s": s}
+        ws.send(self.stream_auth(k, s), 0x2)
+        ws.send(self.stream_full_mode(), 0x2)
+        return False
+
+    def stream_hello(self, msg, ws):
+        msg = bytes(msg) if not isinstance(msg, str) else msg.encode()
+        if len(msg) < 3:
+            return False
+        if msg[2] == 51:
+            self._custom(msg)
+        if msg[2] != 1:
+            return False
+        off = 5
+        ln = struct.unpack("!H", msg[off:off + 2])[0]
+        ok = msg[off + 2:off + 2 + ln].decode("utf-8", "replace") == "K"
+        off += 2 + ln + 1
+        try:
+            ln = struct.unpack("!H", msg[off:off + 2])[0]
+            self._st["ack"] = struct.unpack(">I", msg[off + 2:off + 6])[0]
+        except (struct.error, AttributeError):
+            pass
+        if not ok:
+            raise Refused("FYERS did not accept today's login for live prices. Log in to FYERS again.")
+        return True
+
+    def stream_subscribe(self, ws, names):
+        st = getattr(self, "_st", {}) or {}
+        for part in chunks(list(names.values()), 1500):
+            ws.send(self.stream_sub_msg(part, st.get("k"), st.get("s")), 0x2)
+
+    def _custom(self, msg):
+        end, off, code, text = 2 + struct.unpack("!H", msg[0:2])[0], 4, 0, ""
+        for _ in range(msg[3]):
+            fid, ln = msg[off], struct.unpack("!H", msg[off + 1:off + 3])[0]
+            v = msg[off + 3:off + 3 + ln]
+            off += 3 + ln
+            if fid == 1 and ln == 4:
+                code = struct.unpack("!i", v)[0]
+            elif fid == 2:
+                text = v.decode("utf-8", "replace")
+            if off >= end:
+                break
+        if code == 51001:
+            raise Refused("FYERS says this account may stream fewer symbols than were asked for. " + text)
+        if code:
+            raise ValueError(f"FYERS live stream: {text or code}")
+
+    def _tick(self, topic, v, mult, prec):
+        div = (10 ** prec) * (mult or 1)
+        names = self.IF if topic.startswith("if|") else self.SF
+        get = {names[i]: x for i, x in enumerate(v) if i < len(names) and x is not None}
+        k = {a: round(get[a] / div, 4) for a in ("ltp", "open", "high", "low", "prev") if get.get(a)}
+        if "vol" in get:
+            k["vol"] = float(get["vol"])
+        return k
+
+    def stream_parse(self, msg, ws):
+        msg = bytes(msg) if not isinstance(msg, str) else msg.encode()
+        if len(msg) < 3:
+            return []
+        kind = msg[2]
+        if kind == 51:
+            self._custom(msg)
+            return []
+        if kind == 4 and len(msg) > 7 and msg[7:8] != b"K":
+            raise ValueError("FYERS did not accept the list of symbols for live prices.")
+        if kind != 6 or len(msg) < 9:
+            return []
+        st = self._st
+        if st["ack"] > 0:
+            st["n"] += 1
+            if st["n"] >= st["ack"]:
+                st["n"] = 0
+                try:
+                    ws.send(struct.pack(">H", 9) + bytes([3, 1, 1]) + struct.pack(">H", 4) + msg[3:7], 0x2)
+                except Exception:
+                    pass
+        count, off, out = struct.unpack("!H", msg[7:9])[0], 9, []
+        for _ in range(count):
+            t = msg[off]
+            off += 1
+            tid = struct.unpack("<H", msg[off:off + 2])[0]
+            off += 2
+            if t == 83:                     # snapshot: name, every field, multiplier, precision
+                ln = msg[off]
+                topic = msg[off + 1:off + 1 + ln].decode("utf-8", "replace")
+                off += 1 + ln
+                n = msg[off]
+                off += 1
+                vals = [None if x == -2147483648 else x for x in struct.unpack(f">{n}i", msg[off:off + 4 * n])]
+                off += 4 * n + 2
+                mult = struct.unpack(">H", msg[off:off + 2])[0]
+                prec = msg[off + 2]
+                off += 3
+                for _ in range(3):
+                    off += 1 + msg[off]
+                st["topics"][tid] = [topic, vals, mult, prec]
+            elif t == 85:                   # update: every field again, missing ones unchanged
+                n = msg[off]
+                off += 1
+                new = struct.unpack(f">{n}i", msg[off:off + 4 * n])
+                off += 4 * n
+                if tid not in st["topics"]:
+                    continue
+                vals = st["topics"][tid][1]
+                vals.extend([None] * (n - len(vals)))
+                for i, x in enumerate(new):
+                    if x != -2147483648:
+                        vals[i] = x
+            elif t == 76:                   # lite: the price only
+                x = struct.unpack(">i", msg[off:off + 4])[0]
+                off += 4
+                if tid not in st["topics"] or x == -2147483648:
+                    continue
+                st["topics"][tid][1][0] = x
+            else:
+                break
+            topic, vals, mult, prec = st["topics"][tid]
+            out.append((topic, self._tick(topic, vals, mult, prec)))
+        return out
 
 
 # ------------------------------------------------------------------------------------------------ Kotak Neo

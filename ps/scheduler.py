@@ -42,6 +42,31 @@ def priority(u):
     return fno + [x for x in u["cash"] if x not in set(fno)]
 
 
+def stream_priority():
+    """Which stocks get your broker's live stream first (after the indices and your own list): the latest top 10
+    of the end-of-day and intraday scores, today's intraday hits, then F&O stocks, then the rest. The broker reads
+    this when the stream connects (each morning, and whenever your list changes)."""
+    from . import score as SCORE
+    out = []
+    for kind in ("intraday", "eod"):
+        try:
+            out += [e["symbol"] for e in SCORE.top(kind, 10)["top"]]
+        except Exception:
+            pass
+    try:
+        s = S.latest_scan("intraday", M.now_ist().date().isoformat())
+        if s:
+            out += [h["symbol"] for h in S.hits(s["id"])]
+    except Exception:
+        pass
+    try:
+        out += priority(D.universe())
+    except Exception:
+        pass
+    seen = set()
+    return [x for x in out if not (x in seen or seen.add(x))]
+
+
 def _broker_fill(u, log):
     BD.fill_today(priority(u), log=log)
     if BD.prime_history_due():
@@ -55,6 +80,7 @@ def _bg(fn, *a, **k):
 
 def run(log=print):
     S.init()
+    LIVE.AN.STREAM_PRIORITY["fn"] = stream_priority
     _bg(LIVE.run, log=log)
     u = D.universe()
     if D.need_bootstrap(u):
