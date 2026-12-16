@@ -24,8 +24,16 @@ def test_reads_the_scan_and_token_from_a_screener_page():
 
 def test_reads_a_backtest_answer():
     ms = int(pd.Timestamp("2026-12-15 15:30", tz="Asia/Kolkata").timestamp() * 1000)
-    d = {"metaData": [{"tradeTimes": [ms, ms + 86400000]}], "aggregatedStockList": [[["AAA", "BBB"], ["CCC"]]]}
+    # Chartink's real shape: one list of stocks per trade time
+    d = {"metaData": [{"tradeTimes": [ms, ms + 86400000], "groups": ["sector"]}], "aggregatedStockList": [["AAA", "BBB"], ["CCC"]],
+         "groupData": [{"name": "banks", "results": [{}]}]}
     assert CM.parse_backtest(d) == {dt.date(2026, 12, 15): {"AAA", "BBB"}, dt.date(2026, 12, 16): {"CCC"}}
+    # the earlier bug: every day got the first day's list
+    d2 = {"metaData": [{"tradeTimes": [ms, ms + 86400000, ms + 2 * 86400000]}], "aggregatedStockList": [["AAA"], ["BBB"], []]}
+    assert CM.parse_backtest(d2) == {dt.date(2026, 12, 15): {"AAA"}, dt.date(2026, 12, 16): {"BBB"}, dt.date(2026, 12, 17): set()}
+    # nested one level deeper
+    d3 = {"metaData": [{"tradeTimes": [ms, ms + 86400000]}], "aggregatedStockList": [[["AAA", "BBB"], ["CCC"]]]}
+    assert CM.parse_backtest(d3) == {dt.date(2026, 12, 15): {"AAA", "BBB"}, dt.date(2026, 12, 16): {"CCC"}}
 
 
 def test_compare_counts_misses_and_extras():

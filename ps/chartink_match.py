@@ -96,22 +96,27 @@ def describe(x, depth=0, name="answer"):
 
 
 def parse_backtest(d):
+    """{date: stocks} from Chartink's backtest answer. Its shape (read from a real answer): metaData[0].tradeTimes is
+    one time per day (midnight IST, oldest first) and aggregatedStockList holds one list of stocks per time."""
     out = {}
     meta = d.get("metaData") or []
     lists = d.get("aggregatedStockList") or []
-    for i, m in enumerate(meta):
-        stamp = m.get("tradeTimes") if isinstance(m, dict) else None
-        names = lists[i] if i < len(lists) else []
-        for j, ts in enumerate(stamp or []):
-            day = dt.datetime.fromtimestamp(ts / 1000, M.IST).date() if ts > 1e11 else dt.datetime.fromtimestamp(ts, M.IST).date()
-            group = names[j] if j < len(names) and isinstance(names[j], list) else names
-            out.setdefault(day, set()).update(x for x in group if isinstance(x, str) and x.isupper())
-    if not out and isinstance(d.get("groupData"), dict):
-        for k, v in d["groupData"].items():
-            try:
-                out[dt.date.fromisoformat(k[:10])] = {x for x in v if isinstance(x, str)}
-            except ValueError:
-                pass
+    times = []
+    for m in meta:
+        if isinstance(m, dict):
+            times += list(m.get("tradeTimes") or [])
+    flat = bool(lists) and all(isinstance(x, list) and all(not isinstance(y, list) for y in x) for x in lists)
+    if flat and len(lists) == len(times):
+        pairs = zip(times, lists)                    # the real shape: one list of stocks per day
+    elif len(lists) == 1 and isinstance(lists[0], list) and len(lists[0]) == len(times):
+        pairs = zip(times, lists[0])                 # the same, nested one level deeper
+    else:
+        pairs = []
+    for ts, group in pairs:
+        day = dt.datetime.fromtimestamp(ts / 1000 if ts > 1e11 else ts, M.IST).date()
+        if isinstance(group, str):
+            group = [group]
+        out.setdefault(day, set()).update(x for x in group if isinstance(x, str) and x and x == x.upper())
     return out
 
 
