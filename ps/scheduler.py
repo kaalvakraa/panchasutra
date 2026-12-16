@@ -69,9 +69,9 @@ def stream_priority():
 
 def _broker_fill(u, log):
     BD.fill_today(priority(u), log=log)
-    if BD.prime_history_due():
+    if BD.deep_history_due():
         BD.intraday_history(priority(u), log=log)
-        BD.mark_prime_history()
+        BD.mark_deep_history()
 
 
 def _bg(fn, *a, **k):

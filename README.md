@@ -28,6 +28,30 @@ python desktop.py                        # same, in its own window (needs pywebv
 python -m pytest -q tests                # filter engine, scans and score
 ```
 
+### Your broker: live stream, polling and history
+With a broker connected, prices come from that broker; Yahoo is used only where the broker cannot help, and the
+screen says so. Each stock in the results carries a **live stream** or **polled** tag.
+
+| Broker | Live stream | History download (past days, and today's earlier candles) | Run with a real account |
+|---|---|---|---|
+| Angel One | Every stock | 1, 5, 60-minute and daily | Stream yes; history not yet |
+| Zerodha | Every stock (paid Kite Connect plan) | 1, 5, 60-minute and daily (same plan) | Not yet |
+| Upstox | Up to 2,000 stocks, added here | 1, 5, 60-minute and daily | Not yet |
+| Dhan | Every stock (paid Data API plan) | 1, 5, 60-minute and daily (same plan) | Not yet |
+| Groww | None in Groww's API: polled every few seconds | 1, 5, 60-minute and daily | Not yet |
+| FYERS | 100 stocks on the free plan, 5,000 on Prime, added here; the rest polled about once a minute (free) | 1, 5, 60-minute and daily | Not yet |
+| Kotak Neo | Last price for up to 3,000 stocks, added here; polling keeps the day's high, low and volume | None in Kotak's API | Not yet |
+| 5paisa | Every stock | 1, 5, 60-minute and daily | Not yet |
+| mStock | Every stock | 1, 5, 60-minute and daily | Not yet |
+| Shoonya, Flattrade | Every stock | 1, 5 and 60-minute | Not yet |
+| Paytm Money | Not added: its API pages need a login to read | Not added, same reason | Not yet |
+
+Which stocks get a limited stream: the indices, then the stocks you list under **Settings → Which stocks get the
+live stream**, then the latest top 10 scores and today's intraday hits, then F&O stocks, then the rest. Brokers
+whose daily allowance is large download about six months of hourly and a month of 5-minute candles once a week;
+FYERS's free plan (5,000 requests a day) fills in only today's earlier candles, F&O stocks first. The FYERS stream
+follows the message layout of FYERS's own Python SDK (fyers-apiv3, MIT license).
+
 ### How the filters were turned into code
 The 28 definitions are in `ps/filters/panchasutra_filters.json`, one rule per Chartink condition, and
 `ps/indicators.py` computes the indicators the way Chartink does (Wilder RSI and ADX/DMI, MACD 12/26/9, Ichimoku

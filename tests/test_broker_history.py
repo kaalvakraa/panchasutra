@@ -123,4 +123,6 @@ def test_fyers_budget_follows_plan():
     f.prime = True
     assert f.history_budget()[0] > 100
     f.prime = None
-    assert LB.ALL["angel"].history_budget() == (0, 0) and not LB.ALL["angel"].history_tfs
+    assert not f.deep_history() if f.prime is False else True
+    for bid in ("kotak", "paytm"):               # no history download in their APIs
+        assert LB.ALL[bid].history_budget() == (0, 0) and not LB.ALL[bid].history_tfs

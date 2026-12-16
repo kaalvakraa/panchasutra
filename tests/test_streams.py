@@ -209,3 +209,87 @@ def test_stream_loop_end_to_end_with_a_fake_socket(monkeypatch):
     assert len(seen["sent"]) == 3 and seen["sent"][2][2:4] == bytes([4, 2])      # login, full mode, then the list
     assert f.live_stream == set()                                                   # dropped: polled again
     AN._clear()
+
+
+# ---------------------------------------------------------------------------------------- Upstox (protocol buffers)
+def _vi(n):
+    out = b""
+    while True:
+        b, n = n & 0x7f, n >> 7
+        out += bytes([b | (0x80 if n else 0)])
+        if not n:
+            return out
+
+
+def _ld(f, payload):
+    return _vi(f << 3 | 2) + _vi(len(payload)) + payload
+
+
+def _d(f, x):
+    return _vi(f << 3 | 1) + struct.pack("<d", x)
+
+
+def _i(f, x):
+    return _vi(f << 3) + _vi(x)
+
+
+def _ltpc(ltp, cp):
+    return _d(1, ltp) + _i(2, 1734320000000) + _i(3, 5) + _d(4, cp)
+
+
+def _ohlc(interval, o, h, l, c, v):
+    return _ld(1, interval.encode()) + _d(2, o) + _d(3, h) + _d(4, l) + _d(5, c) + _i(6, v) + _i(7, 1734320000000)
+
+
+def test_pb_reader_handles_each_wire_type():
+    f = LB.pb(_i(1, 300) + _d(2, 1.5) + _ld(3, b"hi") + _i(1, 7))
+    assert f == {1: [300, 7], 2: [1.5], 3: [b"hi"]}
+
+
+def test_upstox_full_feed_for_a_stock_and_an_index():
+    stock = _ld(1, _ltpc(2456.5, 2440.0)) + _ld(4, _ld(1, _ohlc("1d", 2445, 2460, 2430, 2456.5, 900)) + _ld(1, _ohlc("I1", 1, 2, 0.5, 1, 3))) + _i(6, 123456)
+    index = _ld(1, _ltpc(24500.0, 24400.0)) + _ld(2, _ld(1, _ohlc("1d", 24410, 24520, 24390, 24500, 0)))
+    feeds = _ld(2, _ld(1, b"NSE_EQ|INE002A01018") + _ld(2, _ld(2, _ld(1, stock)))) + \
+        _ld(2, _ld(1, b"NSE_INDEX|Nifty 50") + _ld(2, _ld(2, _ld(2, index)))) + \
+        _ld(2, _ld(1, b"NSE_EQ|INE467B01029") + _ld(2, _ld(1, _ltpc(3999.0, 4010.0))))
+    msg = _i(1, 1) + feeds + _i(3, 1734320000000)
+    got = dict(LB.Upstox().stream_parse(msg, FakeWS()))
+    assert got["NSE_EQ|INE002A01018"] == {"ltp": 2456.5, "prev": 2440.0, "open": 2445.0, "high": 2460.0, "low": 2430.0, "vol": 123456.0}
+    assert got["NSE_INDEX|Nifty 50"] == {"ltp": 24500.0, "prev": 24400.0, "open": 24410.0, "high": 24520.0, "low": 24390.0}
+    assert got["NSE_EQ|INE467B01029"] == {"ltp": 3999.0, "prev": 4010.0}
+
+
+def test_upstox_subscribe_and_address_check(monkeypatch):
+    b, ws = LB.Upstox(), FakeWS()
+    b.stream_subscribe(ws, {"A": "NSE_EQ|X", "B": "NSE_EQ|Y"})
+    import json
+    m = json.loads(ws.sent[0][0])
+    assert ws.sent[0][1] == 0x2 and m["method"] == "sub" and m["data"] == {"mode": "full", "instrumentKeys": ["NSE_EQ|X", "NSE_EQ|Y"]}
+    monkeypatch.setattr(LB, "call", lambda *a, **k: {"data": {"authorized_redirect_uri": "wss://wsfeeder-api.upstox.com/market-data-feeder/v3/upstox-developer-api/feeds?requestId=x&code=y"}})
+    assert b.stream_ws({}, {"token": "t"})[0].startswith("wss://wsfeeder-api.upstox.com/")
+    monkeypatch.setattr(LB, "call", lambda *a, **k: {"data": {"authorized_redirect_uri": "wss://evil.example/feed"}})
+    with pytest.raises(LB.Refused):
+        b.stream_ws({}, {"token": "t"})
+
+
+# ---------------------------------------------------------------------------------------- Kotak Neo
+def test_kotak_touch_line_packets(monkeypatch):
+    monkeypatch.setattr(LB, "nse_list", lambda: {"TCS": ["11536", ""], "INFY": ["1594", ""]})
+    b, ws = LB.Kotak(), FakeWS()
+    names = b.stream_names(["TCS", "INFY", "NIFTY"])
+    assert names == {"TCS": "nse_cm|11536", "INFY": "nse_cm|1594"}
+    b.stream_open(ws, {}, {"ucc": "AB123", "sid": "s", "auth": "t"}, names)
+    assert b.stream_hello('{"stat":"Ok","msg":"1117"}', ws) is True
+    with pytest.raises(LB.Refused):
+        b.stream_hello('{"msg":"1120"}', ws)
+
+    def pkt(token, ltp):
+        p = bytearray(40)
+        struct.pack_into("<HH", p, 0, 40, 7208)
+        p[4], p[5] = 1, 1
+        struct.pack_into("<I", p, 9, token)
+        struct.pack_into("<q", p, 13, 1734320000)
+        struct.pack_into("<I", p, 21, ltp)
+        return bytes(p)
+    got = b.stream_parse(pkt(11536, 412345) + pkt(1594, 189050) + pkt(999, 100), ws)
+    assert got == [("nse_cm|11536", {"ltp": 4123.45}), ("nse_cm|1594", {"ltp": 1890.5})]

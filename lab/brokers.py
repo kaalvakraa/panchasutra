@@ -151,6 +151,12 @@ def ist_text(epoch, fmt="%Y-%m-%d %H:%M"):
     return time.strftime(fmt, time.gmtime(int(epoch) + 19800))
 
 
+def _ist_epoch(st):
+    """A time.struct_time read as India time -> epoch seconds."""
+    import calendar
+    return calendar.timegm(st) - 19800
+
+
 def iso_epoch(t):
     """'2025-01-12T15:15:00+05:30' (or +0530, +05, or no offset = India time) -> epoch seconds."""
     import datetime as _dt
@@ -185,6 +191,15 @@ def candles(rows, tcol=0):
             continue
     out.sort(key=lambda x: x[0])
     return out
+
+
+def hist_fail(who, msg):
+    """A history answer that is not candles -> ValueError (with "slow down" when it is about the request rate,
+    which makes the history downloader wait a minute and try again)."""
+    m = str(msg or "unknown error")
+    if re.search(r"rate|exceed|too many|throttl|429", m, re.I):
+        raise ValueError(f"{who} asked to slow down (too many requests). Trying again in a moment.")
+    raise ValueError(f"{who} history: {m[:160]}")
 
 
 _NSE = {"t": 0, "d": {}}
@@ -340,7 +355,9 @@ class Broker:
         """What the page shows about this broker (no keys here, ever)."""
         return {"id": self.id, "name": self.name, "site": self.site, "docs": self.docs, "color": self.color, "cost": self.cost, "free": self.free,
                 "speed": self.speed, "daily": self.daily, "tested": self.tested, "ready": list(self.ready), "fields": list(self.fields),
-                "steps": [list(x) for x in self.steps], "redirect": self.redirect() if self.daily else None}
+                "steps": [list(x) for x in self.steps], "redirect": self.redirect() if self.daily else None,
+                "streams": self.kind == "ws" or self.stream, "stream_tested": self.tested and self.kind == "ws" or self.stream_tested,
+                "history": list(self.history_tfs), "history_tested": self.history_tested}
 
 
 def a(url, text=None):
@@ -417,6 +434,26 @@ class Angel(Broker):
         p = None if isinstance(msg, str) else _smart_packet(msg)
         return [p] if p else []
 
+    # ---- history: SmartAPI getCandleData (https://smartapi.angelone.in/docs/Historical). Up to 30 days of
+    # 1-minute, 100 of 5-minute, 400 of hourly and 2,000 of daily candles a request; 3 requests a second.
+    history_tfs = ("1m", "5m", "60m", "1d")
+    history_span = {"1m": 30, "5m": 100, "60m": 400, "1d": 2000}
+    history_tested = False
+    TF = {"1m": "ONE_MINUTE", "5m": "FIVE_MINUTE", "60m": "ONE_HOUR", "1d": "ONE_DAY"}
+
+    def history(self, k, s, name, tf, start, end):
+        h = {"X-UserType": "USER", "X-SourceID": "WEB", "X-ClientLocalIP": "127.0.0.1", "X-ClientPublicIP": "127.0.0.1",
+             "X-MACAddress": "00:00:00:00:00:00", "X-PrivateKey": k["api_key"], "Authorization": "Bearer " + s["jwt"]}
+        r = call(self.name, "https://apiconnect.angelone.in/rest/secure/angelbroking/historical/v1/getCandleData", h,
+                 body={"exchange": "BSE" if str(name) == "99919000" else "NSE", "symboltoken": str(name), "interval": self.TF[tf],
+                       "fromdate": ist_text(start), "todate": ist_text(end)})
+        if not r.get("status"):
+            hist_fail(self.name, r.get("message") or r.get("errorcode"))
+        return candles(r.get("data") or [])
+
+    def history_budget(self):
+        return (80, 30000)          # Angel allows 180 a minute and 5,000 an hour; prices come over the stream
+
 
 # ------------------------------------------------------------------------------------------------ Zerodha
 class Zerodha(Broker):
@@ -479,6 +516,24 @@ class Zerodha(Broker):
         return out
 
 
+    # ---- history: Kite Connect historical candles (https://kite.trade/docs/connect/v3/historical/), part of
+    # the paid Kite Connect plan. Up to 60 days of minute, 100 of 5-minute, 400 of hourly, 2,000 of daily candles.
+    history_tfs = ("1m", "5m", "60m", "1d")
+    history_span = {"1m": 60, "5m": 100, "60m": 400, "1d": 2000}
+    TF = {"1m": "minute", "5m": "5minute", "60m": "60minute", "1d": "day"}
+
+    def history(self, k, s, name, tf, start, end):
+        f = "%Y-%m-%d %H:%M:%S"
+        r = call(self.name, f"https://api.kite.trade/instruments/historical/{name}/{self.TF[tf]}?from={qs(ist_text(start, f))}&to={qs(ist_text(end, f))}",
+                 {"X-Kite-Version": "3", "Authorization": f"token {k['api_key']}:{s['token']}"})
+        if r.get("status") != "success":
+            hist_fail(self.name, r.get("message"))
+        return candles((r.get("data") or {}).get("candles"))
+
+    def history_budget(self):
+        return (120, 30000)         # Kite allows 3 history requests a second
+
+
 # ------------------------------------------------------------------------------------------------ Upstox
 class Upstox(Broker):
     id, name, color = "upstox", "Upstox", "#7c3aed"
@@ -529,6 +584,97 @@ class Upstox(Broker):
             yield out
         if full:
             memo["full"] = time.time()
+
+    # ---- the live stream: Market Data Feed V3 (https://upstox.com/developer/api-documentation/v3/get-market-data-feed).
+    # Messages are protocol buffers (MarketDataFeedV3.proto); `pb` reads them without the protobuf library.
+    # "full" mode carries up to 2,000 instruments a connection, enough for every stock this app follows.
+    stream = True
+
+    def stream_limit(self):
+        return 2000
+
+    def stream_ws(self, k, s):
+        r = call(self.name, "https://api.upstox.com/v3/feed/market-data-feed/authorize", {"Authorization": "Bearer " + s["token"]})
+        url = ((r.get("data") or {}).get("authorized_redirect_uri") or (r.get("data") or {}).get("authorizedRedirectUri") or "")
+        host = urllib.parse.urlparse(url).hostname or ""
+        if not url.startswith("wss://") or not (host == "upstox.com" or host.endswith(".upstox.com")):
+            raise Refused("Upstox did not give a live stream address of its own. Prices keep coming by polling.")
+        return url, []
+
+    def stream_subscribe(self, ws, names):
+        for part in chunks(list(names.values()), 500):
+            msg = {"guid": hashlib.md5(",".join(part).encode()).hexdigest()[:20], "method": "sub",
+                   "data": {"mode": "full", "instrumentKeys": part}}
+            ws.send(json.dumps(msg).encode(), 0x2)
+
+    @staticmethod
+    def _ltpc(b):
+        f = pb(b)
+        return {"ltp": (f.get(1) or [0.0])[0], "prev": (f.get(4) or [0.0])[0]}
+
+    def stream_parse(self, msg, ws):
+        if isinstance(msg, str):
+            return []
+        out = []
+        for entry in pb(msg).get(2, []):                   # FeedResponse.feeds: map<string, Feed>
+            e = pb(entry)
+            if not e.get(1) or not e.get(2):
+                continue
+            key = e[1][0].decode("utf-8", "replace")
+            feed = pb(e[2][0])
+            t = {}
+            if feed.get(1):                                # Feed.ltpc
+                t.update(self._ltpc(feed[1][0]))
+            if feed.get(2):                                # Feed.fullFeed
+                ff = pb(feed[2][0])
+                inner, is_index = (ff[1][0], False) if ff.get(1) else ((ff[2][0], True) if ff.get(2) else (None, False))
+                if inner is not None:
+                    m = pb(inner)
+                    if m.get(1):
+                        t.update(self._ltpc(m[1][0]))
+                    ohlc_at = 2 if is_index else 4         # IndexFullFeed.marketOHLC = 2, MarketFullFeed.marketOHLC = 4
+                    if m.get(ohlc_at):
+                        for c in pb(m[ohlc_at][0]).get(1, []):
+                            o = pb(c)
+                            if (o.get(1) or [b""])[0] == b"1d":
+                                t.update(open=(o.get(2) or [0.0])[0], high=(o.get(3) or [0.0])[0], low=(o.get(4) or [0.0])[0])
+                                if not is_index and o.get(6):
+                                    t["vol"] = float(o[6][0])
+                    if not is_index and m.get(6):          # MarketFullFeed.vtt: volume traded today
+                        t["vol"] = float(m[6][0])
+            t = {x: round(float(v), 4) for x, v in t.items() if v}
+            if t:
+                out.append((key, t))
+        return out
+
+
+    # ---- history: V3 historical candles (https://upstox.com/developer/api-documentation/v3/get-historical-candle-data).
+    # Today's candles come from the intraday address. Up to a month a request for minute candles, a quarter for hourly.
+    history_tfs = ("1m", "5m", "60m", "1d")
+    history_span = {"1m": 28, "5m": 28, "60m": 88, "1d": 3600}
+    TF = {"1m": ("minutes", 1), "5m": ("minutes", 5), "60m": ("hours", 1), "1d": ("days", 1)}
+
+    def history(self, k, s, name, tf, start, end):
+        unit, n = self.TF[tf]
+        h = {"Authorization": "Bearer " + s["token"]}
+        today = ist_text(time.time(), "%Y-%m-%d")
+        rows = []
+        if ist_text(end, "%Y-%m-%d") >= today and tf != "1d":
+            r = call(self.name, f"https://api.upstox.com/v3/historical-candle/intraday/{qs(name, safe='')}/{unit}/{n}", h)
+            if r.get("status") != "success":
+                hist_fail(self.name, r.get("errors") or r.get("message"))
+            rows += (r.get("data") or {}).get("candles") or []
+        last = min(ist_text(end, "%Y-%m-%d"), ist_text(time.time() - 86400, "%Y-%m-%d")) if tf != "1d" else ist_text(end, "%Y-%m-%d")
+        first = ist_text(start, "%Y-%m-%d")
+        if first <= last:
+            r = call(self.name, f"https://api.upstox.com/v3/historical-candle/{qs(name, safe='')}/{unit}/{n}/{last}/{first}", h)
+            if r.get("status") != "success":
+                hist_fail(self.name, r.get("errors") or r.get("message"))
+            rows += (r.get("data") or {}).get("candles") or []
+        return [c for c in candles(rows) if start <= c[0] <= end]
+
+    def history_budget(self):
+        return (50, 20000)          # Upstox allows 500 a minute and 2,000 in 30 minutes, shared with prices
 
 
 # ------------------------------------------------------------------------------------------------ Dhan
@@ -590,6 +736,33 @@ class Dhan(Broker):
                 o, _, h, l = struct.unpack_from("<ffff", p, 34)
                 out.append(((seg, sid), {"ltp": round(ltp, 2), "vol": vol, "open": round(o, 2), "high": round(h, 2), "low": round(l, 2)}))
         return out
+
+
+    # ---- history: Dhan charts (https://dhanhq.co/docs/v2/historical-data/), part of Dhan's paid Data API plan.
+    # Intraday candles up to 90 days a request, five years back; daily candles since listing.
+    history_tfs = ("1m", "5m", "60m", "1d")
+    history_span = {"1m": 88, "5m": 88, "60m": 88, "1d": 3600}
+    TF = {"1m": "1", "5m": "5", "60m": "60"}
+    IDX = {13, 25, 27, 442, 51}
+
+    def history(self, k, s, name, tf, start, end):
+        idx = int(name) in self.IDX
+        body = {"securityId": str(name), "exchangeSegment": "IDX_I" if idx else "NSE_EQ", "instrument": "INDEX" if idx else "EQUITY",
+                "expiryCode": 0, "oi": False}
+        if tf == "1d":
+            url = "https://api.dhan.co/v2/charts/historical"
+            body.update(fromDate=ist_text(start, "%Y-%m-%d"), toDate=ist_text(end + 86400, "%Y-%m-%d"))
+        else:
+            url = "https://api.dhan.co/v2/charts/intraday"
+            body.update(interval=self.TF[tf], fromDate=ist_text(start, "%Y-%m-%d %H:%M:%S"), toDate=ist_text(end, "%Y-%m-%d %H:%M:%S"))
+        r = call(self.name, url, {"access-token": s["token"]}, body=body)
+        if not isinstance(r, dict) or "timestamp" not in r:
+            hist_fail(self.name, (r or {}).get("errorMessage") if isinstance(r, dict) else r)
+        cols = [r.get(x) or [] for x in ("timestamp", "open", "high", "low", "close", "volume")]
+        return [c for c in candles(list(zip(*cols))) if start - 86400 <= c[0] <= end]
+
+    def history_budget(self):
+        return (150, 50000)         # Dhan's Data APIs allow 5 a second and 1,00,000 a day
 
 
 # ------------------------------------------------------------------------------------------------ Groww
@@ -661,6 +834,25 @@ class Groww(Broker):
             memo["full"] = time.time()
 
 
+    # ---- history: Groww historical candles (https://groww.in/trade-api/docs/python-sdk/historical-data).
+    # Up to 30 days a request for 1 and 5-minute candles, 180 days for hourly and daily; data from 2020.
+    history_tfs = ("1m", "5m", "60m", "1d")
+    history_span = {"1m": 29, "5m": 29, "60m": 179, "1d": 179}
+    TF = {"1m": "1minute", "5m": "5minute", "60m": "1hour", "1d": "1day"}
+
+    def history(self, k, s, name, tf, start, end):
+        f = "%Y-%m-%d %H:%M:%S"
+        q = urllib.parse.urlencode({"exchange": name.split("_", 1)[0], "segment": "CASH", "groww_symbol": name.replace("_", "-", 1),
+                                    "start_time": ist_text(start, f), "end_time": ist_text(end, f), "candle_interval": self.TF[tf]})
+        r = call(self.name, "https://api.groww.in/v1/historical/candles?" + q, {"Authorization": "Bearer " + s["token"], "X-API-VERSION": "1.0"})
+        if str(r.get("status", "")).upper() not in ("SUCCESS", ""):
+            hist_fail(self.name, (r.get("error") or {}).get("message") if isinstance(r.get("error"), dict) else r.get("error"))
+        return candles((r.get("payload") or {}).get("candles"))
+
+    def history_budget(self):
+        return (100, 20000)
+
+
 # ------------------------------------------------------------------------------------------------ FYERS
 class Fyers(Broker):
     id, name, color = "fyers", "FYERS", "#2563eb"
@@ -698,6 +890,7 @@ class Fyers(Broker):
 
     prime = None              # set by the first round: True on FYERS Prime, False on the free plan
     history_tfs = ("1m", "5m", "60m", "1d")
+    history_span = {"1m": 100, "5m": 100, "60m": 100, "1d": 366}
     RES = {"1m": "1", "5m": "5", "60m": "60", "1d": "1D"}
 
     def history(self, k, s, name, tf, start, end):
@@ -756,7 +949,7 @@ class Fyers(Broker):
             yield read(r)
 
     # ---- the live stream: FYERS "HSM" data socket. The message layout follows FYERS's own Python SDK
-    # (fyers-apiv3 3.3.0, FyersWebsocket/data_ws.py, MIT licence, Copyright (c) FYERS). Free plan: 100 symbols;
+    # (fyers-apiv3 3.3.0, FyersWebsocket/data_ws.py, MIT licence, Copyright (c) 2019 FYERS; see docs/licenses/fyers-apiv3-LICENSE.txt). Free plan: 100 symbols;
     # Prime: 5,000. Symbols beyond the limit stay on the polling above.
     stream = True
     STREAM_URL = "wss://socket.fyers.in/hsm/v1-5/prod"
@@ -957,11 +1150,65 @@ class Kotak(Broker):
         host = urllib.parse.urlparse(base).hostname or ""
         if not base.startswith("https://") or not host.endswith(("kotaksecurities.com", "kotakneo.com")):
             raise Refused("Kotak Neo sent an address that is not its own. Nothing was sent there.")
-        return {"base": base.rstrip("/")}
+        sess = {"base": base.rstrip("/")}
+        feed = str(d.get("feedUrl") or d.get("feed_url") or d.get("wsUrl") or "")
+        fh = urllib.parse.urlparse(feed.replace("https://", "wss://", 1)).hostname or ""
+        if feed and fh.endswith(("kotaksecurities.com", "kotakneo.com")):
+            sess.update(feed=feed.replace("https://", "wss://", 1), sid=d.get("sid") or "", auth=d.get("token") or "", ucc=k["ucc"].upper())
+        return sess
 
     def wire(self, symbols):
         d = nse_list()
         return {**self.IX, **{s: "nse_cm|" + d[s][0] for s in symbols if s in d}}
+
+    # ---- the live stream (Kotak Neo's websocket guide): last price only ("subscribeScripsLite"), up to 3,000
+    # stocks; the polling keeps going for the day's open, high, low and volume. Indices stay on polling.
+    stream = True
+    stream_also_poll = True
+
+    def stream_limit(self):
+        return 3000
+
+    def stream_names(self, symbols):
+        d = nse_list()
+        return {x: "nse_cm|" + d[x][0] for x in symbols if x in d}
+
+    def stream_ws(self, k, s):
+        if not s.get("feed"):
+            raise Refused("Kotak Neo did not give a live stream address with this login. Prices keep coming by polling.")
+        return s["feed"], []
+
+    def stream_open(self, ws, k, s, names):
+        self._kt = {v.split("|")[1]: v for v in names.values()}
+        ws.send(json.dumps({"user": s.get("ucc"), "auth": s.get("sid"), "token": s.get("auth"), "format": "native_batch",
+                            "source": "NEOTRADEAPI", "sdk_version": 1.1, "sdk_date": time.strftime("%Y-%m-%d")}))
+        return False
+
+    def stream_hello(self, msg, ws):
+        text = msg if isinstance(msg, str) else bytes(msg).decode("utf-8", "replace")
+        if "1120" in text:
+            raise Refused("Kotak Neo did not accept the login for live prices. Prices keep coming by polling.")
+        return "1117" in text
+
+    def stream_subscribe(self, ws, names):
+        for part in chunks(list(names.values()), 200):
+            ws.send(json.dumps({"event": "subscribeScripsLite", "inputtoken": ",".join(part)}))
+
+    def stream_parse(self, msg, ws):
+        if isinstance(msg, str):
+            return []
+        msg, off, out, kt = bytes(msg), 0, [], getattr(self, "_kt", {})
+        while off + 6 <= len(msg):
+            ln, code = struct.unpack_from("<HH", msg, off)
+            if ln < 6 or off + ln > len(msg):
+                break
+            if code == 7208 and msg[off + 5] == 1 and ln >= 37:       # mini touch line
+                tok = str(struct.unpack_from("<I", msg, off + 9)[0])
+                ltp = struct.unpack_from("<I", msg, off + 21)[0] / 100.0
+                if tok in kt and ltp:
+                    out.append((kt[tok], {"ltp": round(ltp, 2)}))
+            off += ln
+        return out
 
     def sweep(self, k, s, w, memo):
         for part in chunks(w.items(), 25):
@@ -1041,6 +1288,26 @@ class FivePaisa(Broker):
                 for x in (d if isinstance(d, list) else [d]) if isinstance(x, dict) and x.get("Token") and x.get("LastRate")]
 
 
+    # ---- history: 5paisa historical data (https://xstream.5paisa.com/dev-docs/market-data-system/historical-data).
+    # Intraday candles up to six months a request.
+    history_tfs = ("1m", "5m", "60m", "1d")
+    history_span = {"1m": 30, "5m": 90, "60m": 180, "1d": 365}
+    TF = {"1m": "1m", "5m": "5m", "60m": "60m", "1d": "1d"}
+
+    def history(self, k, s, name, tf, start, end):
+        ex = "B" if int(name) == 999901 else "N"
+        url = (f"https://openapi.5paisa.com/V2/historical/{ex}/C/{int(name)}/{self.TF[tf]}"
+               f"?from={ist_text(start, '%Y-%m-%d')}&end={ist_text(end, '%Y-%m-%d')}")
+        r = call(self.name, url, {"Authorization": "bearer " + s["token"]})
+        d = r.get("data") or {}
+        if not isinstance(d, dict) or "candles" not in d:
+            hist_fail(self.name, r.get("message") or r.get("status"))
+        return [c for c in candles(d.get("candles")) if start <= c[0] <= end]
+
+    def history_budget(self):
+        return (60, 20000)
+
+
 # ------------------------------------------------------------------------------------------------ mStock
 class MStock(Broker):
     id, name, color = "mstock", "mStock (Mirae Asset)", "#f59e0b"
@@ -1099,6 +1366,26 @@ class MStock(Broker):
         return out
 
 
+    # ---- history: Type B "instruments/historical" (https://tradingapi.mstock.com/docs/v1/typeB/Historical-Data/),
+    # the same request as Angel One's SmartAPI. Spans kept short: mStock's page does not state its limits.
+    history_tfs = ("1m", "5m", "60m", "1d")
+    history_span = {"1m": 7, "5m": 30, "60m": 90, "1d": 365}
+    TF = {"1m": "ONE_MINUTE", "5m": "FIVE_MINUTE", "60m": "ONE_HOUR", "1d": "ONE_DAY"}
+
+    def history(self, k, s, name, tf, start, end):
+        h = {"X-Mirae-Version": "1", "Authorization": "Bearer " + s["jwt"], "X-PrivateKey": k["api_key"]}
+        r = call(self.name, "https://api.mstock.trade/openapi/typeb/instruments/historical", h, method="GET",
+                 body={"exchange": "BSE" if str(name) == "51" else "NSE", "symboltoken": str(name), "interval": self.TF[tf],
+                       "fromdate": ist_text(start), "todate": ist_text(end)})
+        d = r.get("data")
+        rows = d.get("candles") if isinstance(d, dict) else d
+        if not r.get("status") or rows is None:
+            hist_fail(self.name, r.get("message") or r.get("errorcode"))
+        return candles(rows)
+
+    def history_budget(self):
+        return (60, 10000)
+
 # ------------------------------------------------------------------------------------------------ Shoonya and Flattrade (the same engine)
 class Noren(Broker):
     daily = True
@@ -1141,6 +1428,37 @@ class Noren(Broker):
         return [(f"{d.get('e')}|{d['tk']}", {"ltp": num(d.get("lp")), "open": num(d.get("o")), "high": num(d.get("h")), "low": num(d.get("l")),
                                              "prev": num(d.get("c")), "vol": num(d.get("v"))})]
 
+    # ---- history: Noren "TPSeries" (time-price series): 1, 5 and 60-minute candles. Daily candles come from
+    # another Noren call that is not used here, so daily history stays on the free data.
+    history_tfs = ("1m", "5m", "60m")
+    history_span = {"1m": 30, "5m": 30, "60m": 30}
+    TF = {"1m": "1", "5m": "5", "60m": "60"}
+    TP = ""
+
+    def _tp(self, k, s, payload):
+        raise NotImplementedError
+
+    def history(self, k, s, name, tf, start, end):
+        exch, token = str(name).split("|", 1)
+        r = self._tp(k, s, {"uid": k["user_id"].upper(), "exch": exch, "token": token, "st": str(int(start)), "et": str(int(end)),
+                            "intrv": self.TF[tf]})
+        if isinstance(r, dict):
+            if r.get("stat") == "Not_Ok" and "no data" in str(r.get("emsg", "")).lower():
+                return []
+            hist_fail(self.name, r.get("emsg") or r.get("stat"))
+        rows = []
+        for x in r or []:
+            try:
+                t = time.strptime(x["time"], "%d-%m-%Y %H:%M:%S")
+                e = _ist_epoch(t)
+                rows.append([e, x.get("into"), x.get("inth"), x.get("intl"), x.get("intc"), x.get("intv") or 0])
+            except (KeyError, ValueError, TypeError):
+                continue
+        return candles(rows)
+
+    def history_budget(self):
+        return (60, 10000)
+
 
 class Shoonya(Noren):
     id, name, color = "shoonya", "Shoonya (Finvasia)", "#0ea5e9"
@@ -1168,6 +1486,9 @@ class Shoonya(Noren):
             raise Refused("Shoonya refused the login: " + (r.get("emsg") or "unknown reason"))
         return {"token": r["access_token"]}
 
+    def _tp(self, k, s, payload):
+        return call(self.name, "https://api.shoonya.com/NorenWClientAPI/TPSeries", {"Authorization": "Bearer " + s["token"]}, body=payload)
+
 
 class Flattrade(Noren):
     id, name, color = "flattrade", "Flattrade", "#22c55e"
@@ -1194,6 +1515,9 @@ class Flattrade(Noren):
         if not r.get("token"):
             raise Refused("Flattrade refused the login: " + (r.get("emsg") or "unknown reason"))
         return {"token": r["token"]}
+
+    def _tp(self, k, s, payload):
+        return call(self.name, "https://piconnect.flattrade.in/PiConnectTP/TPSeries", text="jData=" + json.dumps(payload) + "&jKey=" + s["token"])
 
 
 # ------------------------------------------------------------------------------------------------ Paytm Money

@@ -1,11 +1,12 @@
-"""Candles from your own broker's history API, when the broker in use can give them (FYERS for now; other
-brokers plug in by adding `history` to their class in lab/brokers.py).
+"""Candles from your own broker's history API, when the broker in use can give them (every broker class in
+lab/brokers.py with `history_tfs`: FYERS, Angel One, Zerodha, Upstox, Dhan, Groww, 5paisa, mStock, Shoonya, Flattrade).
 
 Two jobs:
 - Today's missed candles: live candles are built from the broker's prices only from the moment the app is
   open. When it opens after 09:15, this downloads today's 5-minute candles so far, so filters that look at the
   first candles of the day (and every indicator) see the whole day. Stocks the intraday filters scan come first.
-- Intraday history on FYERS Prime: the past hourly and 5-minute candles come from the broker instead of Yahoo.
+- Past intraday candles, where the broker's allowance is big enough (FYERS Prime, Angel One, Zerodha, Upstox,
+  Dhan, Groww, 5paisa): the past hourly and 5-minute candles come from the broker instead of Yahoo.
 
 Every request counts against the broker's own limits, shared with live prices, so this keeps to the budget the
 broker class gives (requests a minute and a day) and counts what it used today in data/ps/broker_usage.json.
@@ -137,26 +138,38 @@ def fill_today(symbols, log=print, history=None, budget=None, save=B.save, now=N
     return n
 
 
-def intraday_history(symbols, log=print, history=None, budget=None, save=B.save, now=None):
-    """FYERS Prime (or any broker with a large budget): 6 months of hourly and 1 month of 5-minute candles."""
+def _span(sym, tf, start, end, budget, history, days):
+    """One symbol's candles between two datetimes, in requests of at most `days` days (newest first)."""
+    out, hi = [], end
+    while hi > start:
+        lo = max(start, hi - dt.timedelta(days=days))
+        df = _get(sym, tf, lo.timestamp(), hi.timestamp(), budget, history)
+        if df is not None and len(df):
+            out.append(df)
+        hi = lo
+    return pd.concat(out).sort_index().pipe(lambda d: d[~d.index.duplicated(keep="last")]) if out else None
+
+
+def intraday_history(symbols, log=print, history=None, budget=None, save=B.save, now=None, span=None):
+    """Brokers with a big enough allowance: about 6 months of hourly and 1 month of 5-minute candles."""
     b = AN.history_broker() if history is None else None
-    if history is None and (b is None or not getattr(b, "prime", False)):
+    if history is None and (b is None or not b.deep_history()):
         return 0
     budget = budget or b.history_budget()
+    span = span or (b.history_span if b else {}) or {}
+    tfs = b.history_tfs if b else ("60m", "5m")
     now = now or M.now_ist()
     n = 0
     try:
         for sym in symbols:
-            h = []
-            for k in (2, 1):              # 100 days a request
-                end = now - dt.timedelta(days=100 * (k - 1))
-                h.append(_get(sym, "60m", (end - dt.timedelta(days=100)).timestamp(), end.timestamp(), budget, history))
-            h = [x for x in h if x is not None and len(x)]
-            if h:
-                save(sym, "60m", pd.concat(h))
-            m5 = _get(sym, "5m", (now - dt.timedelta(days=30)).timestamp(), now.timestamp(), budget, history)
-            if m5 is not None and len(m5):
-                save(sym, "5m", m5)
+            if "60m" in tfs:
+                h = _span(sym, "60m", now - dt.timedelta(days=200), now, budget, history, span.get("60m", 100))
+                if h is not None and len(h):
+                    save(sym, "60m", h)
+            if "5m" in tfs:
+                m5 = _span(sym, "5m", now - dt.timedelta(days=30), now, budget, history, span.get("5m", 30))
+                if m5 is not None and len(m5):
+                    save(sym, "5m", m5)
             n += 1
     except BudgetSpent:
         log(f"panchasutra: broker history allowance used up after {n} stocks")
@@ -169,20 +182,28 @@ def filled_today():
     return set(_usage().get("filled") or [])
 
 
-PRIME = DIR / "broker_prime_history.txt"
+DEEP = DIR / "broker_deep_history.txt"
+PRIME = DEEP                     # older name
 
 
-def prime_history_due():
-    """Weekly on FYERS Prime: refresh the past intraday candles from the broker."""
+def deep_history_due():
+    """Weekly, with a broker whose allowance is big enough: refresh the past intraday candles from the broker."""
     b = AN.history_broker()
-    if b is None or not getattr(b, "prime", False):
+    if b is None or not b.deep_history():
         return False
     try:
-        last = dt.date.fromisoformat(PRIME.read_text().strip())
+        who, last = DEEP.read_text().split()
+        if who != b.id:
+            return True
+        last = dt.date.fromisoformat(last)
     except Exception:
         return True
     return (M.now_ist().date() - last).days >= 7
 
 
-def mark_prime_history():
-    PRIME.write_text(M.now_ist().date().isoformat())
+def mark_deep_history():
+    b = AN.history_broker()
+    DEEP.write_text(f"{b.id if b else 'broker'} {M.now_ist().date().isoformat()}")
+
+
+prime_history_due, mark_prime_history = deep_history_due, mark_deep_history

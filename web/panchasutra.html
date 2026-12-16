@@ -87,7 +87,7 @@ const when = t => t ? new Date(t.length > 10 ? t : t + "T00:00:00+05:30").toLoca
 let TAB = "score", SCOREKIND = "eod", STATUS = null, FILTERS = null;
 
 async function api(path, body) {
-  const r = await fetch(path, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
+  const r = await fetch(path, body ? {method: "POST", headers: {"Content-Type": "application/json", "X-Requested-With": "marketlab"}, body: JSON.stringify(body)} : {});
   const j = await r.json().catch(() => ({}));
   if (!r.ok || j.ok === false) throw new Error(j.error || `Request failed (${r.status})`);
   return j;
