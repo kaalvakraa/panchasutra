@@ -79,3 +79,16 @@ def test_end_to_end_against_a_fake_chartink(monkeypatch):
     assert day["chartink"] == 2 and day["ours"] == len(up) and day["both"] == min(1, len(up))
     assert day["only_ours"] == sorted(up[1:])
     assert "Chartink match" in CM.summarize(json.loads(json.dumps(rep, default=str)))
+
+
+def test_day_alignment_check_spots_a_one_day_shift():
+    d1, d2, d3 = dt.date(2026, 12, 14), dt.date(2026, 12, 15), dt.date(2026, 12, 16)
+    ck = {d1: {1: {"A"}}, d2: {1: {"B"}}, d3: {1: {"C"}}}
+    us = {d1: {1: {"B"}}, d2: {1: {"C"}}, d3: {1: {"D"}}}       # ours is a day early
+    r = CM.shift_check(ck, us)
+    assert r["0"]["recall"] == 0 and r["-1"]["recall"] == 1.0
+
+
+def test_describes_an_answer_shape():
+    lines = CM.describe({"metaData": [{"tradeTimes": [1, 2]}], "aggregatedStockList": [["A", "B"]]})
+    assert lines[0] == "answer: dict with 2 keys" and any("tradeTimes" in x for x in lines)

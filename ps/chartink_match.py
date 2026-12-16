@@ -72,7 +72,27 @@ class Chartink:
     def backtest(self, clause, referer):
         """{date: set of stocks} from Chartink's backtest of this scan (daily screeners). Empty if not offered."""
         d = self.post("/backtest/process", {"scan_clause": clause}, referer)
+        self.last_raw = d
         return parse_backtest(d)
+
+
+def describe(x, depth=0, name="answer"):
+    """The shape of a JSON answer, a line per level, with a short sample (for reading Chartink's format from a log)."""
+    pad = "  " * depth
+    if isinstance(x, dict):
+        out = [f"{pad}{name}: dict with {len(x)} keys"]
+        if depth < 3:
+            for k in list(x)[:12]:
+                out += describe(x[k], depth + 1, repr(k))
+        return out
+    if isinstance(x, list):
+        out = [f"{pad}{name}: list of {len(x)}"]
+        if x and depth < 4:
+            out += describe(x[0], depth + 1, "[0]")
+            if len(x) > 1 and depth < 2:
+                out += describe(x[-1], depth + 1, "[-1]")
+        return out
+    return [f"{pad}{name}: {type(x).__name__} {str(x)[:60]!r}"]
 
 
 def parse_backtest(d):
@@ -185,6 +205,7 @@ def run(days=0, csv_dir=None, only=None, log=print):
         log("chartink match: the market is still open or it is early; run after 15:35 IST for a fair comparison")
     ck = Chartink()
     clauses, live, back, errors = {}, {}, {}, {}
+    shown = False
     for f in fl:
         url = f.get("source")
         try:
@@ -198,6 +219,9 @@ def run(days=0, csv_dir=None, only=None, log=print):
             if days and f["scan"] == "eod":
                 try:
                     back[f["id"]] = ck.backtest(c, url)
+                    if not shown and getattr(ck, "last_raw", None) is not None:
+                        shown = True
+                        log("chartink backtest answer shape (filter #%d):\n%s" % (f["id"], "\n".join(describe(ck.last_raw))))
                 except Exception as e:
                     errors.setdefault(f["id"], {})["backtest"] = str(e)[:200]
         except Exception as e:
@@ -242,14 +266,76 @@ def run(days=0, csv_dir=None, only=None, log=print):
         for dd, st in (from_csv.get(fid) or {}).items():
             by_day.setdefault(dd, {})[fid] = st
     byid = {f["id"]: f for f in fl}
+    ours_by_day = {}
     for dd in sorted(by_day):
         cks = by_day[dd]
         lists = {fid: ((fno if byid[fid]["universe"] == "fno_stocks" else cash) & want) for fid in cks}
         syms = set().union(*lists.values(), *cks.values())
         us = ours(dd, [byid[fid] for fid in cks], syms, today)
+        ours_by_day[dd] = {fid: us.get(fid, set()) & (lists[fid] | ck_set) for fid, ck_set in cks.items()}
         for fid, ck_set in cks.items():
-            report["filters"][fid]["days"][dd.isoformat()] = compare(ck_set, us.get(fid, set()) & (lists[fid] | ck_set), lists[fid])
+            r = compare(ck_set, ours_by_day[dd][fid], lists[fid])
+            r["no_prices"] = sorted(s for s in ck_set & lists[fid] if not _has_bar(s, dd))
+            report["filters"][fid]["days"][dd.isoformat()] = r
+    report["shift"] = shift_check(by_day, ours_by_day)
+    report["live_vs_backtest"] = {fid: _jaccard(live[fid], b[max(b)]) | {"day": max(b).isoformat()}
+                                  for fid, b in back.items() if b and fid in live}
     return report
+
+
+def _has_bar(sym, day):
+    try:
+        d = D._load(sym, "1d")
+        return d is not None and (pd.DatetimeIndex(d.index).date == day).any()
+    except Exception:
+        return False
+
+
+def _jaccard(a, b):
+    return {"a": len(a), "b": len(b), "both": len(a & b), "jaccard": len(a & b) / len(a | b) if a | b else None}
+
+
+def shift_check(by_day, ours_by_day):
+    """Overlap of Chartink's day D with our day D-1, D and D+1, over all filters: if D-1 or D+1 overlaps far more,
+    the two sides are dated differently."""
+    days = sorted(ours_by_day)
+    out = {}
+    for k in (-1, 0, 1):
+        both = ck_n = 0
+        for i, dd in enumerate(days):
+            j = i + k
+            if not 0 <= j < len(days):
+                continue
+            for fid, ck_set in by_day[dd].items():
+                us = ours_by_day[days[j]].get(fid)
+                if us is None:
+                    continue
+                both += len(ck_set & us)
+                ck_n += len(ck_set)
+        out[str(k)] = {"both": both, "chartink": ck_n, "recall": both / ck_n if ck_n else None}
+    return out
+
+
+def samples(rep, n=3):
+    """A few stocks each side disagrees on, on the latest past day, with their last four daily bars."""
+    lines = []
+    for fid, f in sorted(rep["filters"].items()):
+        past = [d for d in sorted(f["days"]) if d < rep["today"]]
+        if not past:
+            continue
+        day = past[-1]
+        r = f["days"][day]
+        for side in ("only_chartink", "only_ours"):
+            for s in r[side][:n]:
+                d = D._load(s, "1d")
+                if d is None:
+                    lines.append(f"#{fid} {day} {side} {s}: no prices")
+                    continue
+                d = d[pd.DatetimeIndex(d.index).date <= dt.date.fromisoformat(day)].tail(4)
+                bars = " | ".join(f"{pd.Timestamp(i).date()} H{row.high:.2f} L{row.low:.2f} C{row.close:.2f} V{row.volume:.0f}"
+                                  for i, row in d.iterrows())
+                lines.append(f"#{fid} {day} {side} {s}: {bars}")
+    return lines
 
 
 def read_csv_dir(path):
@@ -286,6 +372,18 @@ def summarize(rep):
         rec = f"{b / inside:.0%}" if inside else "-"
         pre = f"{b / u:.0%}" if u else "-"
         lines.append(f"| {fid} | {f['title']} | {len(ds)} | {c} | {u} | {b} | {rec} | {pre} |")
+    sh = rep.get("shift") or {}
+    if sh:
+        lines += ["", "Day alignment check (all filters): " + ", ".join(
+            f"our day {'D' if k == '0' else 'D' + ('+1' if k == '1' else '-1')}: {v['recall']:.0%}" for k, v in sh.items() if v["recall"] is not None)]
+    lv = rep.get("live_vs_backtest") or {}
+    if lv:
+        js = [v["jaccard"] for v in lv.values() if v["jaccard"] is not None]
+        if js:
+            lines.append(f"Chartink's own backtest for its latest day vs its live list: average overlap {sum(js) / len(js):.0%}.")
+    nop = sum(len(x.get("no_prices", [])) for f in rep["filters"].values() for x in f["days"].values())
+    if nop:
+        lines.append(f"Chartink stocks with no daily bar in our data on that day: {nop}.")
     if tot["ck"] or tot["us"]:
         lines += ["", f"All filters: recall {tot['both'] / max(tot['ck'], 1):.0%} (Chartink's stocks we also list), "
                       f"precision {tot['both'] / max(tot['us'], 1):.0%} (our stocks Chartink also lists)."]
@@ -302,6 +400,7 @@ def main(argv=None):
     only = {int(x) for x in a.only.split(",")} if a.only else None
     rep = run(days=a.days, csv_dir=a.csv, only=only)
     text = summarize(rep)
+    print("\n".join(samples(rep)))
     print(text)
     if a.json:
         with open(a.json, "w") as f:
