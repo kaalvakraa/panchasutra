@@ -1,0 +1,6 @@
+# Extra packages for the Windows desktop app and its installer build (the server itself needs only requirements.txt)
+-r requirements.txt
+pywebview>=5.3
+keyring>=25
+anthropic>=0.75
+pyinstaller>=6.11

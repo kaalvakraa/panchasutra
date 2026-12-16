@@ -1,0 +1,39 @@
+; Inno Setup script for the Panchasutra Windows installer. Built by .github/workflows/windows-installer.yml:
+;   iscc /DAppVersion=0.1.0 packaging\panchasutra.iss
+; It installs for the current user only (no admin rights needed) and keeps your data
+; (%LOCALAPPDATA%\Panchasutra\data) when you uninstall.
+#ifndef AppVersion
+  #define AppVersion "0.1.0"
+#endif
+
+[Setup]
+AppId={{6F0C3B2E-6A4D-4C59-9B1E-5A8C2D7F3E41}
+AppName=Panchasutra
+AppVersion={#AppVersion}
+AppPublisher=Panchasutra
+DefaultDirName={localappdata}\Programs\Panchasutra
+DefaultGroupName=Panchasutra
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+OutputDir=..\dist
+OutputBaseFilename=Panchasutra-Setup-{#AppVersion}
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+ArchitecturesInstallIn64BitMode=x64compatible
+UninstallDisplayName=Panchasutra
+LicenseFile=..\LICENSE
+
+[Tasks]
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"
+
+[Files]
+Source: "..\dist\Panchasutra\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{group}\Panchasutra"; Filename: "{app}\Panchasutra.exe"
+Name: "{group}\Uninstall Panchasutra"; Filename: "{uninstallexe}"
+Name: "{userdesktop}\Panchasutra"; Filename: "{app}\Panchasutra.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\Panchasutra.exe"; Description: "Start Panchasutra"; Flags: nowait postinstall skipifsilent

@@ -1,3 +1,47 @@
+# Panchasutra: the 28 Panchasutra screeners as a desktop scanner, built on Market Lab
+
+Panchasutra checks NSE stocks against the 28 "panchasutra" screeners from Chartink, on your own computer:
+
+- **Intraday scan every 5 minutes** (09:20 to 15:30 IST) for the 15-minute and 1-hour filters. With your broker
+  connected it builds the candles from your broker's live prices; without one it uses Yahoo's free, delayed
+  5-minute candles for F&O stocks.
+- **End-of-day scan** after the close (16:15 IST by default) for the daily filters, listing the stocks each filter found.
+- **Top 10 score**: every stock is scored by how many filters it matches (bullish and bearish counted apart), and the
+  top 10 are listed with the exact conditions and values that matched, a plain-language explanation, and the filters
+  it was one condition short of. An optional written explanation from Claude uses your own Anthropic API key, kept
+  in your operating system's keychain.
+- **Scan and alert only.** Nothing in this app places, changes or cancels orders.
+
+Every scan is kept in a local SQLite file (`data/ps/panchasutra.db`), so any result can be looked at again.
+
+### Install on Windows
+Download `Panchasutra-Setup-<version>.exe` from the repository's **Releases** page (or from the
+**Windows installer** workflow run's artifacts under **Actions**) and run it. It installs for your user only (no
+admin rights) and keeps its data in `%LOCALAPPDATA%\Panchasutra\data`. The first start downloads about five
+years of daily and six months of hourly history, which takes a while; the screen shows the progress.
+
+### Run from source
+```
+pip install -r requirements.txt          # add keyring and anthropic for the optional AI explanation
+python app.py                            # then open http://localhost:8810/panchasutra.html
+python desktop.py                        # same, in its own window (needs pywebview)
+python -m pytest -q tests                # filter engine, scans and score
+```
+
+### How the filters were turned into code
+The 28 definitions are in `ps/filters/panchasutra_filters.json`, one rule per Chartink condition, and
+`ps/indicators.py` computes the indicators the way Chartink does (Wilder RSI and ADX/DMI, MACD 12/26/9, Ichimoku
+9/26/52 with the cloud shifted 26 bars, session VWAP intraday). Three filters have notes in the app: #15 and #16
+compare a 15-minute bar's volume with the daily 20-day average as written on Chartink (an optional setting fixes
+that), and #22 is a price list rather than a signal, so it is not counted in the score.
+
+### Credit
+Panchasutra is built on [Market Lab](https://github.com/heysanjeevv/market-lab) by its contributors, used under the
+MIT license (see `LICENSE`). Everything below this section is Market Lab's own guide, which still applies: the
+dashboard, the broker connections and the data sources are Market Lab's.
+
+---
+
 # Market Lab: an NSE market dashboard you run on your own computer
 
 A free, open-source dashboard for the Indian stock market. It runs on **your** computer, fetches **public**
