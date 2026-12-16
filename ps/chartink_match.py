@@ -257,7 +257,7 @@ def run(days=0, csv_dir=None, only=None, log=print):
             want |= s
     log(f"chartink match: downloading Yahoo prices for {len(want)} stocks")
     prepare(want, log=log)
-    report = {"today": today.isoformat(), "filters": {}, "errors": errors}
+    report = {"today": today.isoformat(), "filters": {}, "errors": errors, "clauses": clauses}
     days_wanted = sorted({dd for d in back.values() for dd in d if dd < today})[-days:] if days else []
     by_day = {}                       # day -> {filter id: Chartink's stocks}
     for f in fl:
@@ -280,7 +280,9 @@ def run(days=0, csv_dir=None, only=None, log=print):
         ours_by_day[dd] = {fid: us.get(fid, set()) & (lists[fid] | ck_set) for fid, ck_set in cks.items()}
         for fid, ck_set in cks.items():
             r = compare(ck_set, ours_by_day[dd][fid], lists[fid])
-            r["no_prices"] = sorted(s for s in ck_set & lists[fid] if not _has_bar(s, dd))
+            r["no_prices"] = sorted(s for s in ck_set if not _has_bar(s, dd))
+            judged = len(ck_set) - len(r["no_prices"])
+            r["recall"] = r["both"] / judged if judged else None        # every Chartink stock was scanned too
             report["filters"][fid]["days"][dd.isoformat()] = r
     report["shift"] = shift_check(by_day, ours_by_day)
     report["live_vs_backtest"] = {fid: _jaccard(live[fid], b[max(b)]) | {"day": max(b).isoformat()}
@@ -370,13 +372,31 @@ def summarize(rep):
         c = sum(x["chartink"] for x in ds.values())
         u = sum(x["ours"] for x in ds.values())
         b = sum(x["both"] for x in ds.values())
-        inside = sum(x["chartink"] - x["outside_our_list"] for x in ds.values())
+        inside = sum(x["chartink"] - len(x.get("no_prices", [])) for x in ds.values())
         tot["ck"] += inside
         tot["us"] += u
         tot["both"] += b
         rec = f"{b / inside:.0%}" if inside else "-"
         pre = f"{b / u:.0%}" if u else "-"
         lines.append(f"| {fid} | {f['title']} | {len(ds)} | {c} | {u} | {b} | {rec} | {pre} |")
+    days = {}
+    for f in rep["filters"].values():
+        for dd, x in f["days"].items():
+            a = days.setdefault(dd, [0, 0, 0])
+            a[0] += x["chartink"]
+            a[1] += x["ours"]
+            a[2] += x["both"]
+    if days:
+        lines += ["", "| Day | Chartink | Ours | Both |", "|---|---|---|---|"]
+        lines += [f"| {dd} | {a[0]} | {a[1]} | {a[2]} |" for dd, a in sorted(days.items())]
+    weak = []
+    for fid, f in sorted(rep["filters"].items()):
+        ds = f["days"].values()
+        c, u, b = sum(x["chartink"] for x in ds), sum(x["ours"] for x in ds), sum(x["both"] for x in ds)
+        if max(c, u) >= 5 and (b < 0.7 * max(c, u)) and fid in (rep.get("clauses") or {}):
+            weak.append(f"- #{fid} {f['title']}: `{rep['clauses'][fid]}`")
+    if weak:
+        lines += ["", "Chartink's scan for the filters that match least:"] + weak
     sh = rep.get("shift") or {}
     if sh:
         lines += ["", "Day alignment check (all filters): " + ", ".join(
