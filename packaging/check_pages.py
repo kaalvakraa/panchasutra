@@ -19,7 +19,9 @@ def main(base, out):
             errors, warnings, server = [], [], []
             page.on("pageerror", lambda e: errors.append(str(e)[:300]))
             page.on("console", lambda m: warnings.append(m.text[:200]) if m.type == "error" else None)
-            page.on("response", lambda r: server.append(f"{r.status} {r.url}") if r.status >= 500 else None)
+            missing = []
+            page.on("response", lambda r: server.append(f"{r.status} {r.url}") if r.status >= 500 else
+                    (missing.append(f"{r.status} {r.url}") if r.status >= 400 else None))
             resp = page.goto(base + path, wait_until="load", timeout=60000)
             page.wait_for_timeout(6000)                       # let the page's own requests and charts finish
             title = page.title()
@@ -32,6 +34,8 @@ def main(base, out):
                 print("   ", e)
             for w in warnings[:5]:
                 print("    console:", w)
+            for m in missing[:5]:
+                print("    not found:", m)
             if not ok:
                 bad.append(path)
             page.close()

@@ -491,6 +491,10 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if u.path == "/favicon.ico":                 # pages have no icon; answer quietly instead of a 404 in the log
+            self.send_response(204)
+            self.end_headers()
+            return
         try:
             # Panchasutra: the 28 filters, the intraday and EOD scans and the score
             if u.path.startswith("/api/ps/"):
