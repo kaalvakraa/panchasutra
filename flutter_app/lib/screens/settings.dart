@@ -26,6 +26,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final eodTime = TextEditingController();
   String universe = 'fno_stocks';
   bool fixes = false;
+  bool record = false;
   String? brokerMsg, brokerErr, saveMsg, streamMsg;
   bool busy = false;
   Timer? _rtTimer;
@@ -37,6 +38,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final st = app.settings;
       universe = '${st['free_intraday_universe'] ?? 'fno_stocks'}';
       fixes = st['apply_fixes'] == true;
+      record = st['record_ticks'] == true;
       eodTime.text = '${st['eod_time'] ?? '16:15'}';
       await loadBrokers();
       _rtTimer = Timer.periodic(const Duration(seconds: 4), (_) => loadRt());
@@ -156,7 +158,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> saveScan() async {
     try {
-      await app.engine.post('/api/ps/settings', {'free_intraday_universe': universe, 'eod_time': eodTime.text.trim(), 'apply_fixes': fixes});
+      await app.engine.post('/api/ps/settings', {'free_intraday_universe': universe, 'eod_time': eodTime.text.trim(), 'apply_fixes': fixes, 'record_ticks': record});
       await app.refresh();
       setState(() => saveMsg = 'Saved.');
     } on ApiError catch (e) {
@@ -371,6 +373,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             style: t.textTheme.bodySmall),
         value: fixes,
         onChanged: (v) => setState(() => fixes = v),
+      ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text("Record today's prices for replay"),
+        subtitle: Text('Saves every live price from your broker in data/ps/ticks, so a day can be played back to test the scans. About 50 to 100 MB a day.',
+            style: t.textTheme.bodySmall),
+        value: record,
+        onChanged: (v) => setState(() => record = v),
       ),
       Row(children: [
         FilledButton(onPressed: saveScan, child: const Text('Save scan settings')),

@@ -141,7 +141,7 @@ def post(path, body):
         threading.Thread(target=SC.run_quiet, args=(kind,), kwargs={"refresh": bool(body.get("refresh", True))}, daemon=True).start()
         return {"ok": True, "started": kind}
     if path == "/api/ps/settings":
-        ch = {k: body[k] for k in ("apply_fixes", "disabled", "free_intraday_universe", "eod_time") if k in body}
+        ch = {k: body[k] for k in ("apply_fixes", "disabled", "free_intraday_universe", "eod_time", "record_ticks") if k in body}
         if "disabled" in ch:
             ch["disabled"] = [int(x) for x in ch["disabled"]]
         if "free_intraday_universe" in ch and ch["free_intraday_universe"] not in ("fno_stocks", "nse_cash"):
@@ -152,8 +152,9 @@ def post(path, body):
             if not m or not (15 * 60 + 30 <= int(m[1]) * 60 + int(m[2]) <= 23 * 60 + 59):
                 raise ValueError("eod_time must be a time from 15:30 to 23:59, like 16:15")
             ch["eod_time"] = f"{int(m[1]):02d}:{m[2]}"
-        if "apply_fixes" in ch:
-            ch["apply_fixes"] = bool(ch["apply_fixes"])
+        for k in ("apply_fixes", "record_ticks"):
+            if k in ch:
+                ch[k] = bool(ch[k])
         return {"ok": True, "settings": SC.save_settings(ch)}
     if path == "/api/ps/stream":
         raw = body.get("list")

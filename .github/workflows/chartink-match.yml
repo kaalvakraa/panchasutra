@@ -1,0 +1,43 @@
+name: Chartink match
+
+# Compares each of the 28 filters' stock list with Chartink's own results (today, plus past days from Chartink's
+# backtest where it offers one). Runs when the filter logic changes, and by hand from the Actions tab (best after
+# the market closes, 15:35 IST).
+on:
+  pull_request:
+    paths:
+      - "ps/filters/**"
+      - "ps/engine.py"
+      - "ps/indicators.py"
+      - "ps/scanner.py"
+      - "ps/data.py"
+      - "ps/chartink_match.py"
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Past trading days to compare (daily filters, from Chartink's backtest)"
+        default: "25"
+
+permissions:
+  contents: read
+
+jobs:
+  match:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Compare with Chartink
+        env:
+          PANCHASUTRA_DATA: ${{ runner.temp }}/match
+          DAYS: ${{ github.event.inputs.days }}
+        run: python -m ps.chartink_match --days "${DAYS:-25}" --json chartink-match.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chartink-match
+          path: chartink-match.json

@@ -1,0 +1,317 @@
+"""Chartink match: compare each of the 28 filters' stock list with Chartink's own results for the same screener.
+
+    python -m ps.chartink_match                 # today (run after the close), every filter
+    python -m ps.chartink_match --days 25       # also the past 25 trading days from Chartink's backtest (daily filters)
+    python -m ps.chartink_match --csv exports/  # Chartink results you saved yourself: <filter id>_<YYYY-MM-DD>.csv
+
+It reads each screener's scan from its Chartink page, asks Chartink for the stocks it lists, downloads the same
+stocks' prices from Yahoo, runs our filter on them and reports, per filter and day: stocks both list, stocks only
+Chartink lists (we miss them), and stocks only we list (Chartink doesn't). Small differences are expected where
+Yahoo's prices differ from Chartink's (adjusted prices, a late last tick)."""
+import argparse
+import csv
+import datetime as dt
+import html
+import http.cookiejar
+import json
+import os
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import pandas as pd
+
+from sm import market as M
+
+from . import data as D
+from . import scanner as SC
+
+BASE = "https://chartink.com"
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+      "Accept-Language": "en-US,en;q=0.9"}
+
+
+class Chartink:
+    def __init__(self, pause=1.0):
+        self.jar = http.cookiejar.CookieJar()
+        self.op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+        self.pause = pause
+        self.token = None
+
+    def _open(self, url, data=None, headers=None, timeout=40):
+        h = {**UA, **(headers or {})}
+        req = urllib.request.Request(url, data=data, headers=h)
+        with self.op.open(req, timeout=timeout) as r:
+            body = r.read().decode("utf-8", "replace")
+        time.sleep(self.pause)
+        return body
+
+    def page(self, url):
+        body = self._open(url, headers={"Accept": "text/html"})
+        m = re.search(r'<meta\s+name="csrf-token"\s+content="([^"]+)"', body)
+        if m:
+            self.token = m.group(1)
+        return body
+
+    def post(self, path, fields, referer):
+        if not self.token:
+            raise ValueError("no CSRF token from Chartink's page")
+        data = urllib.parse.urlencode(fields).encode()
+        body = self._open(BASE + path, data=data, headers={
+            "X-CSRF-TOKEN": self.token, "X-Requested-With": "XMLHttpRequest", "Referer": referer, "Origin": BASE,
+            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8", "Accept": "application/json, text/javascript, */*; q=0.01"})
+        return json.loads(body)
+
+    def results(self, clause, referer):
+        d = self.post("/screener/process", {"scan_clause": clause}, referer)
+        return {r.get("nsecode") for r in d.get("data") or [] if r.get("nsecode")}
+
+    def backtest(self, clause, referer):
+        """{date: set of stocks} from Chartink's backtest of this scan (daily screeners). Empty if not offered."""
+        d = self.post("/backtest/process", {"scan_clause": clause}, referer)
+        return parse_backtest(d)
+
+
+def parse_backtest(d):
+    out = {}
+    meta = d.get("metaData") or []
+    lists = d.get("aggregatedStockList") or []
+    for i, m in enumerate(meta):
+        stamp = m.get("tradeTimes") if isinstance(m, dict) else None
+        names = lists[i] if i < len(lists) else []
+        for j, ts in enumerate(stamp or []):
+            day = dt.datetime.fromtimestamp(ts / 1000, M.IST).date() if ts > 1e11 else dt.datetime.fromtimestamp(ts, M.IST).date()
+            group = names[j] if j < len(names) and isinstance(names[j], list) else names
+            out.setdefault(day, set()).update(x for x in group if isinstance(x, str) and x.isupper())
+    if not out and isinstance(d.get("groupData"), dict):
+        for k, v in d["groupData"].items():
+            try:
+                out[dt.date.fromisoformat(k[:10])] = {x for x in v if isinstance(x, str)}
+            except ValueError:
+                pass
+    return out
+
+
+def scan_clause(page):
+    """The scan clause Chartink keeps in the screener's page (several places, depending on the page version)."""
+    text = html.unescape(page)
+    pats = [r'name="scan_clause"[^>]*>(.*?)</textarea>', r'"scan_clause"\s*:\s*"((?:[^"\\]|\\.)*)"',
+            r"scan_clause\s*[:=]\s*'((?:[^'\\]|\\.)*)'", r'scan_clause\s*[:=]\s*"((?:[^"\\]|\\.)*)"',
+            r'"atlas_query"\s*:\s*"((?:[^"\\]|\\.)*)"', r'data-scan-clause="([^"]*)"']
+    for p in pats:
+        m = re.search(p, text, re.S)
+        if m and "(" in m.group(1):
+            c = m.group(1)
+            try:
+                c = json.loads(f'"{c}"')
+            except ValueError:
+                pass
+            return c.strip()
+    return None
+
+
+def diagnose(page):
+    i = page.find("scan_clause")
+    return {"length": len(page), "has_scan_clause": i >= 0, "around": page[max(0, i - 200): i + 300] if i >= 0 else page[:300]}
+
+
+def segment(clause):
+    m = re.match(r"\s*\(\s*\{([^}]+)\}", clause or "")
+    return m.group(1) if m else None
+
+
+# ----------------------------------------------------------------------------- our side
+def prepare(symbols, log=print, workers=4):
+    """Yahoo prices for these stocks (daily 5 years, hourly 2 years, 5-minute 60 days)."""
+    D.fetch_many(sorted(symbols), [("1d", "5y"), ("60m", "730d"), ("5m", "60d")], workers=workers, label="Chartink match", log=log, pause=0.1)
+
+
+def _cut(df, day, intraday):
+    if df is None:
+        return None
+    if intraday:
+        return df[df.index.date <= day]
+    return df[pd.DatetimeIndex(df.index).date <= day]
+
+
+def ours(day, filters, symbols, today):
+    """Our hits per filter on `day` (one scan for all the filters), on prices up to and including that day."""
+    def frames_fn(sym, tfs):
+        if day == today:
+            return D.frames(sym, tfs, today=day)
+        orig = D._load
+        D._load = lambda s, tf: _cut(orig(s, tf), day, tf != "1d")
+        try:
+            return D.frames(sym, tfs, today=day)
+        finally:
+            D._load = orig
+
+    u = {"cash": sorted(symbols), "fno": sorted(symbols)}
+    out = {f["id"]: set() for f in filters}
+    old_f = SC.filters
+    for kind in ("eod", "intraday"):
+        fs = [f for f in filters if f["scan"] == kind]
+        if not fs:
+            continue
+        SC.filters = lambda all_=False, fs=fs: fs
+        try:
+            r = SC.scan(kind, frames_fn=frames_fn, universe=u, today=day, save=False, now=pd.Timestamp(f"{day} 16:00", tz=M.IST))
+        finally:
+            SC.filters = old_f
+        for h in r["hits"]:
+            out[h["filter_id"]].add(h["symbol"])
+    return out
+
+
+def compare(ck, us, universe):
+    both = ck & us
+    miss = (ck - us) & universe
+    extra = us - ck
+    outside = ck - universe
+    rec = len(both) / len(ck & universe) if ck & universe else None
+    prec = len(both) / len(us) if us else None
+    return {"chartink": len(ck), "ours": len(us), "both": len(both), "only_chartink": sorted(miss), "only_ours": sorted(extra),
+            "outside_our_list": len(outside), "recall": rec, "precision": prec}
+
+
+# ----------------------------------------------------------------------------- main
+def run(days=0, csv_dir=None, only=None, log=print):
+    fl = [f for f in SC.filters(all_=True) if not only or f["id"] in only]
+    today = M.now_ist().date()
+    if M.now_ist().hour * 60 + M.now_ist().minute < 15 * 60 + 35:
+        log("chartink match: the market is still open or it is early; run after 15:35 IST for a fair comparison")
+    ck = Chartink()
+    clauses, live, back, errors = {}, {}, {}, {}
+    for f in fl:
+        url = f.get("source")
+        try:
+            page = ck.page(url)
+            c = scan_clause(page)
+            if not c:
+                errors[f["id"]] = {"error": "no scan clause on the page", **diagnose(page)}
+                continue
+            clauses[f["id"]] = c
+            live[f["id"]] = ck.results(c, url)
+            if days and f["scan"] == "eod":
+                try:
+                    back[f["id"]] = ck.backtest(c, url)
+                except Exception as e:
+                    errors.setdefault(f["id"], {})["backtest"] = str(e)[:200]
+        except Exception as e:
+            errors[f["id"]] = {"error": str(e)[:300]}
+        log(f"chartink #{f['id']}: {len(live.get(f['id'], []))} stocks" + (f" (error: {errors[f['id']]})" if f["id"] in errors else ""))
+    from_csv = read_csv_dir(csv_dir) if csv_dir else {}
+    # the stock lists: F&O and the cash market as the app knows them, plus everything Chartink listed
+    u = D.universe()
+    fno = set(u.get("fno") or [])
+    seg = {}
+    for fid, c in clauses.items():
+        s = segment(c)
+        if s and s not in seg:
+            try:
+                seg[s] = ck.results(f"( {{{s}}} ( latest close > 0 ) )", BASE)
+            except Exception:
+                seg[s] = set()
+    if not fno:
+        fno = max(seg.values(), key=len, default=set()) if seg else set()
+    cash = set(u.get("cash") or []) | fno
+    want = set(fno) | set().union(*live.values()) if live else set(fno)
+    for d in back.values():
+        for dd, s in d.items():
+            if len(want) < 1500:
+                want |= s
+    for d in from_csv.values():
+        for s in d.values():
+            want |= s
+    log(f"chartink match: downloading Yahoo prices for {len(want)} stocks")
+    prepare(want, log=log)
+    report = {"today": today.isoformat(), "filters": {}, "errors": errors}
+    days_wanted = sorted({dd for d in back.values() for dd in d if dd < today})[-days:] if days else []
+    by_day = {}                       # day -> {filter id: Chartink's stocks}
+    for f in fl:
+        fid = f["id"]
+        report["filters"][fid] = {"title": f["title"], "scan": f["scan"], "days": {}}
+        if fid in live:
+            by_day.setdefault(today, {})[fid] = live[fid]
+        for dd in days_wanted:
+            if dd in back.get(fid, {}):
+                by_day.setdefault(dd, {})[fid] = back[fid][dd]
+        for dd, st in (from_csv.get(fid) or {}).items():
+            by_day.setdefault(dd, {})[fid] = st
+    byid = {f["id"]: f for f in fl}
+    for dd in sorted(by_day):
+        cks = by_day[dd]
+        lists = {fid: ((fno if byid[fid]["universe"] == "fno_stocks" else cash) & want) for fid in cks}
+        syms = set().union(*lists.values(), *cks.values())
+        us = ours(dd, [byid[fid] for fid in cks], syms, today)
+        for fid, ck_set in cks.items():
+            report["filters"][fid]["days"][dd.isoformat()] = compare(ck_set, us.get(fid, set()) & (lists[fid] | ck_set), lists[fid])
+    return report
+
+
+def read_csv_dir(path):
+    """<filter id>_<YYYY-MM-DD>.csv files saved from Chartink (a column named Symbol or nsecode)."""
+    out = {}
+    for p in Path(path).glob("*.csv"):
+        m = re.match(r"(\d+)_(\d{4}-\d{2}-\d{2})", p.stem)
+        if not m:
+            continue
+        with open(p, newline="", encoding="utf-8-sig") as f:
+            rows = list(csv.DictReader(f))
+        col = next((c for c in (rows[0].keys() if rows else []) if c.lower() in ("symbol", "nsecode", "nse code")), None)
+        if col:
+            out.setdefault(int(m[1]), {})[dt.date.fromisoformat(m[2])] = {r[col].strip() for r in rows if r[col].strip()}
+    return out
+
+
+def summarize(rep):
+    lines = [f"### Chartink match ({rep['today']})", "", "| # | Filter | Days | Chartink | Ours | Both | Recall | Precision |", "|---|---|---|---|---|---|---|---|"]
+    tot = {"ck": 0, "us": 0, "both": 0}
+    for fid, f in sorted(rep["filters"].items()):
+        ds = f["days"]
+        if not ds:
+            err = rep["errors"].get(fid, {}).get("error", "no Chartink results")
+            lines.append(f"| {fid} | {f['title']} | 0 | | | | | {err[:60]} |")
+            continue
+        c = sum(x["chartink"] for x in ds.values())
+        u = sum(x["ours"] for x in ds.values())
+        b = sum(x["both"] for x in ds.values())
+        inside = sum(x["chartink"] - x["outside_our_list"] for x in ds.values())
+        tot["ck"] += inside
+        tot["us"] += u
+        tot["both"] += b
+        rec = f"{b / inside:.0%}" if inside else "-"
+        pre = f"{b / u:.0%}" if u else "-"
+        lines.append(f"| {fid} | {f['title']} | {len(ds)} | {c} | {u} | {b} | {rec} | {pre} |")
+    if tot["ck"] or tot["us"]:
+        lines += ["", f"All filters: recall {tot['both'] / max(tot['ck'], 1):.0%} (Chartink's stocks we also list), "
+                      f"precision {tot['both'] / max(tot['us'], 1):.0%} (our stocks Chartink also lists)."]
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="python -m ps.chartink_match", description=__doc__.split("\n\n")[0])
+    ap.add_argument("--days", type=int, default=0, help="also compare this many past days from Chartink's backtest")
+    ap.add_argument("--csv", help="a folder of Chartink exports named <filter id>_<YYYY-MM-DD>.csv")
+    ap.add_argument("--only", help="filter ids, comma separated")
+    ap.add_argument("--json", help="write the full report here")
+    a = ap.parse_args(argv)
+    only = {int(x) for x in a.only.split(",")} if a.only else None
+    rep = run(days=a.days, csv_dir=a.csv, only=only)
+    text = summarize(rep)
+    print(text)
+    if a.json:
+        with open(a.json, "w") as f:
+            json.dump(rep, f, indent=1, default=str)
+    s = os.environ.get("GITHUB_STEP_SUMMARY")
+    if s:
+        with open(s, "a", encoding="utf-8") as f:
+            f.write(text + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

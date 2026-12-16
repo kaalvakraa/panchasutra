@@ -34,3 +34,25 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+
+  replay-and-soak:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt psutil
+      - name: Market replay (a made-up day with faults, checked at every 5-minute mark)
+        env:
+          PANCHASUTRA_DATA: ${{ runner.temp }}/replay
+        run: python -m ps.replay --synthetic 25 --faults
+      - name: Full-day soak test (120 stocks, 09:15 to 15:30)
+        env:
+          PANCHASUTRA_DATA: ${{ runner.temp }}/soak
+        run: python -m ps.soak --stocks 120 --json soak.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: soak-report
+          path: soak.json

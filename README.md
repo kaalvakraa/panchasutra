@@ -37,9 +37,23 @@ python -m pytest -q tests                # all tests (about 120, a few seconds)
   full simulated trading day of the scheduler (75 intraday scans from 09:20 to 15:30, one end-of-day scan).
 - **Integration** (`tests/test_http.py`): the real server on a free port, every Market Lab page, every API route,
   bad input, blocked cross-site requests, and stored bars to scan to score over HTTP.
-- **App:** `flutter analyze` and `flutter test` in `flutter_app/`.
-- **Windows:** the installer workflow builds the setup, installs it, starts the app and checks that the Market Lab
-  pages load, the engine reaches Ready and stops with the app.
+- **Market replay** (`python -m ps.replay`): plays a recorded trading day (turn on Settings > "Record today's prices
+  for replay"; files go to `data/ps/ticks/`) or a made-up one (`--synthetic 25 --faults`) through the live-candle
+  code and checks every 5-minute candle and every intraday scan against the same day computed offline.
+- **Full-day soak test** (`python -m ps.soak --stocks 120`): 09:15 to 15:30 at high speed with scans saved and the
+  screens' API asked at every mark; fails if memory, threads, open files or scan time keep growing.
+- **Look-ahead check** (`tests/test_lookahead.py`): no indicator, filter or SHAP feature uses a later bar, and the
+  SHAP model is trained on older dates and tested on newer ones with no overlap.
+- **Fault injection** (`tests/test_faults.py`): a stream that stops mid-session, repeated and late prices, an
+  expired broker login, NSE down or giving odd answers, and a restart mid-day.
+- **Chartink match** (`python -m ps.chartink_match --days 25`, also the "Chartink match" workflow): each filter's
+  stock list against Chartink's own results for today and past days; it also reads Chartink exports you save
+  (`--csv folder`, files named `<filter id>_<YYYY-MM-DD>.csv`).
+- **App:** `flutter analyze` and `flutter test` in `flutter_app/`; `flutter test integration_test -d windows`
+  clicks through every section against a running engine.
+- **Windows:** the installer workflow builds the setup, then on Windows Server 2022 and 2025 does a clean install,
+  first start, an update from an older version (settings kept) and an uninstall; and opens every Market Lab page
+  in Microsoft Edge, failing on script or server errors.
 
 ### The app (Flutter) and the scanner engine
 The Windows app is a native Flutter app (`flutter_app/`). It starts the scanner, `engine.py`

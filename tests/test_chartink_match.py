@@ -1,0 +1,81 @@
+"""The Chartink match tool, offline: reading a screener page, Chartink's answers, and comparing with our scan."""
+import datetime as dt
+import json
+
+import pandas as pd
+
+from lab import bars as B
+from ps import chartink_match as CM
+from ps import scanner as SC
+
+from helpers import walk
+
+PAGE = ('<html><head><meta name="csrf-token" content="tok123"></head><body>'
+        '<textarea name="scan_clause" style="display:none">( {33489} ( latest close &gt; 1 day ago close ) )</textarea></body></html>')
+
+
+def test_reads_the_scan_and_token_from_a_screener_page():
+    assert CM.scan_clause(PAGE) == "( {33489} ( latest close > 1 day ago close ) )"
+    assert CM.segment(CM.scan_clause(PAGE)) == "33489"
+    js = '<script>var x = {"scan_clause":"( {cash} ( latest rsi( 14 ) \\u003e 60 ) )"};</script>'
+    assert CM.scan_clause(js) == "( {cash} ( latest rsi( 14 ) > 60 ) )"
+    assert CM.scan_clause("<html>nothing</html>") is None
+
+
+def test_reads_a_backtest_answer():
+    ms = int(pd.Timestamp("2026-12-15 15:30", tz="Asia/Kolkata").timestamp() * 1000)
+    d = {"metaData": [{"tradeTimes": [ms, ms + 86400000]}], "aggregatedStockList": [[["AAA", "BBB"], ["CCC"]]]}
+    assert CM.parse_backtest(d) == {dt.date(2026, 12, 15): {"AAA", "BBB"}, dt.date(2026, 12, 16): {"CCC"}}
+
+
+def test_compare_counts_misses_and_extras():
+    r = CM.compare({"A", "B", "X"}, {"A", "C"}, {"A", "B", "C"})
+    assert r["both"] == 1 and r["only_chartink"] == ["B"] and r["only_ours"] == ["C"] and r["outside_our_list"] == 1
+    assert r["recall"] == 0.5 and r["precision"] == 0.5
+
+
+def test_reads_saved_chartink_exports(tmp_path):
+    (tmp_path / "7_2026-12-15.csv").write_text("Sr.,Stock Name,Symbol,% Chg\n1,Aaa Ltd,AAA,2.1\n2,Bbb Ltd,BBB,1.0\n")
+    (tmp_path / "notes.csv").write_text("x\n")
+    assert CM.read_csv_dir(tmp_path) == {7: {dt.date(2026, 12, 15): {"AAA", "BBB"}}}
+
+
+def test_end_to_end_against_a_fake_chartink(monkeypatch):
+    flt = [{"id": 1, "title": "Close up", "scan": "eod", "universe": "fno_stocks", "timeframe": "1d", "bias": "bull",
+            "in_score": True, "enabled": True, "source": "https://chartink.com/screener/x",
+            "all": [{"field": "d.close", "op": ">", "ref": "d.close[-1]"}]}]
+    monkeypatch.setattr(SC, "filters", lambda all_=False: flt)
+    today = dt.date(2026, 12, 16)
+    monkeypatch.setattr(CM.M, "now_ist", lambda: pd.Timestamp("2026-12-16 16:30", tz="Asia/Kolkata"))
+    up = []
+    for i, s in enumerate(["CMA", "CMB", "CMC", "CMD"]):
+        d = walk(300, start="2025-10-01", seed=40 + i)
+        d.index = pd.DatetimeIndex(d.index)
+        d = d[d.index.date <= today]
+        B.path(s, "1d").unlink(missing_ok=True)
+        B.save(s, "1d", d)
+        if d["close"].iloc[-1] > d["close"].iloc[-2]:
+            up.append(s)
+
+    class Fake:
+        def __init__(self, pause=1.0):
+            pass
+
+        def page(self, url):
+            return PAGE
+
+        def results(self, clause, referer):
+            if "latest close > 0" in clause:
+                return {"CMA", "CMB", "CMC", "CMD"}
+            return set(up[:1]) | {"ZZZ"}              # Chartink lists one of ours and one we don't have
+
+        def backtest(self, clause, referer):
+            return {}
+    monkeypatch.setattr(CM, "Chartink", Fake)
+    monkeypatch.setattr(CM, "prepare", lambda syms, log=print, workers=4: None)
+    monkeypatch.setattr(CM.D, "universe", lambda: {"fno": ["CMA", "CMB", "CMC", "CMD"], "cash": []})
+    rep = CM.run(log=lambda *a: None)
+    day = rep["filters"][1]["days"]["2026-12-16"]
+    assert day["chartink"] == 2 and day["ours"] == len(up) and day["both"] == min(1, len(up))
+    assert day["only_ours"] == sorted(up[1:])
+    assert "Chartink match" in CM.summarize(json.loads(json.dumps(rep, default=str)))

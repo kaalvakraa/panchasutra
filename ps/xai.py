@@ -232,7 +232,7 @@ def _path(kind):
 
 def training_rows(kind, symbols, log=print):
     k = KINDS[kind]
-    xs, ys, ts = [], [], []
+    xs, ys, ts, te = [], [], [], []
     for i, sym in enumerate(symbols):
         if i % 20 == 0:
             STATE.update(progress=f"{kind}: reading {i} of {len(symbols)} stocks", done=i, total=2 * len(symbols))
@@ -252,9 +252,17 @@ def training_rows(kind, symbols, log=print):
         xs.append(ft[ok].to_numpy(float))
         ys.append(y[ok].to_numpy(float))
         ts.append(np.asarray(df.index[ok].asi8))
+        # when each row's answer is known: the time of the bar `ahead` bars later
+        te.append(pd.Series(df.index.asi8, index=df.index).shift(-k["ahead"])[ok].to_numpy("int64"))
     if not xs:
         return None
-    return np.vstack(xs), np.concatenate(ys), np.concatenate(ts)
+    return np.vstack(xs), np.concatenate(ys), np.concatenate(ts), np.concatenate(te)
+
+
+def split(t, t_end, test=0.15):
+    """(train mask, test mask): test = the newest `test` share of rows; train = rows whose answer was known by then."""
+    cut = np.quantile(t, 1 - test)
+    return t_end <= cut, t > cut
 
 
 def train(kind, symbols=None, log=print):
@@ -263,9 +271,10 @@ def train(kind, symbols=None, log=print):
     rows = training_rows(kind, symbols, log)
     if rows is None:
         raise ValueError(f"Not enough {kind} price history yet to train the explanation model.")
-    X, y, t = rows
-    cut = np.quantile(t, 0.85)
-    tr, te = t <= cut, t > cut
+    X, y, t, t_end = rows
+    # Train on the older 85% and test on the newer 15%. A training row whose answer (the price `ahead` bars later)
+    # falls after the cut would let the test period leak into training, so those rows are left out of both.
+    tr, te = split(t, t_end)
     STATE["progress"] = f"{kind}: training on {int(tr.sum())} rows"
     half = int(STATE.get("total") or 0) // 2
     model = fit(X[tr], y[tr], on_tree=lambda i, n: STATE.update(done=half + round(half * i / n)))

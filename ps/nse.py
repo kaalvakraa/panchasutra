@@ -24,8 +24,8 @@ from lab import bars as B
 from sm import market as M
 
 from . import connectors as C
-from . import mcp
 
+GIVE_UP = 8          # requests that must all fail before NSE counts as down for this refresh
 STATE = {"source": None, "tool": None, "ok": 0, "failed": 0, "total": 0, "running": False, "last": None, "error": None}
 _LOCK = threading.Lock()
 
@@ -255,12 +255,22 @@ def refresh(symbols, days=40, workers=2, pause=0.4, log=print, today=None):
         return list(symbols)
     name, tool = pt
     STATE.update(source=name, tool=tool["name"], ok=0, failed=0, total=len(symbols), running=True, error=None)
-    end = today or dt.date.today()
+    end = today or M.now_ist().date()
     start = end - dt.timedelta(days=days)
     failed, errors = [], []
     local = threading.local()
+    lock = threading.Lock()
 
     def one(sym):
+        with lock:
+            # NSE down: once the first GIVE_UP requests have all failed, the rest go straight to Yahoo instead of
+            # each waiting for its own timeout
+            down = STATE["ok"] == 0 and STATE["failed"] >= GIVE_UP
+        if down:
+            with lock:
+                failed.append(sym)
+                STATE["failed"] += 1
+            return
         try:
             if getattr(local, "client", None) is None:
                 local.client = C.client(name)
@@ -269,12 +279,14 @@ def refresh(symbols, days=40, workers=2, pause=0.4, log=print, today=None):
             if df is None or not len(df):
                 raise ValueError(f"no daily prices in the answer for {sym}: {(r.get('text') or '')[:120]}")
             merge(sym, df)
-            STATE["ok"] += 1
-        except (mcp.McpError, ValueError, OSError) as e:
+            with lock:
+                STATE["ok"] += 1
+        except Exception as e:                 # any failure, even an odd answer, sends this stock to Yahoo
             local.client = None
-            failed.append(sym)
-            errors.append(str(e))
-            STATE["failed"] += 1
+            with lock:
+                failed.append(sym)
+                errors.append(str(e) or type(e).__name__)
+                STATE["failed"] += 1
         time.sleep(pause)
 
     try:

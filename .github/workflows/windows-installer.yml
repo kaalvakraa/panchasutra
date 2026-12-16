@@ -105,8 +105,86 @@ jobs:
           path: dist/Panchasutra-Setup-*.exe
           if-no-files-found: error
 
+      - name: Build an older-numbered setup to test updating
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist\old | Out-Null
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=0.0.1" "/O$PWD\dist\old" packaging\panchasutra.iss
+          Copy-Item dist\Panchasutra-Setup-${{ steps.ver.outputs.version }}.exe dist\old\Panchasutra-Setup-new.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: install-test
+          path: dist/old/*.exe
+          retention-days: 3
+
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: dist/Panchasutra-Setup-*.exe
+
+  # A clean install on Windows Server 2022 (Windows 10 based) and 2025 (Windows 11 based): first start, an update
+  # from an older version that keeps your data, and an uninstall.
+  install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: install-test
+          path: setup
+      - name: Install, first start, update, uninstall
+        shell: pwsh
+        run: ./packaging/install_test.ps1 -Old setup\Panchasutra-Setup-0.0.1.exe -New setup\Panchasutra-Setup-new.exe
+
+  # Clicks through every section of the real app against a running engine, and opens every Market Lab page in
+  # Microsoft Edge (the browser engine of the app's WebView2), failing on script or server errors.
+  screens:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-desktop.txt playwright
+      - name: Start the engine
+        shell: pwsh
+        run: |
+          $env:PANCHASUTRA_DATA = "$env:RUNNER_TEMP\ps-screens"
+          Start-Process python -ArgumentList 'engine.py','--port','8810' -RedirectStandardOutput "$env:RUNNER_TEMP\engine.out" -RedirectStandardError "$env:RUNNER_TEMP\engine.err"
+          $ok = $false
+          for ($i = 0; $i -lt 60 -and -not $ok; $i++) { Start-Sleep 2; try { Invoke-RestMethod http://127.0.0.1:8810/api/ps/status -TimeoutSec 3 | Out-Null; $ok = $true } catch {} }
+          if (-not $ok) { Get-Content "$env:RUNNER_TEMP\engine.err"; throw "engine did not start" }
+          "Engine is up."
+      - name: Open every Market Lab page in Edge
+        run: python packaging/check_pages.py http://127.0.0.1:8810 shots
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+      - name: Click through every section of the app
+        working-directory: flutter_app
+        env:
+          PANCHASUTRA_ENGINE: http://127.0.0.1:8810
+        run: |
+          flutter pub get
+          flutter test integration_test -d windows
+      - name: Start-up progress reached 100%
+        shell: pwsh
+        run: |
+          $j = Get-Content "$env:RUNNER_TEMP\ps-screens\engine.json" -ErrorAction SilentlyContinue | ConvertFrom-Json
+          if ($j) { "Engine: $($j.stage) $($j.percent)%" ; if ($j.percent -ne 100) { throw "start-up stopped at $($j.percent)%" } }
+          $s = Invoke-RestMethod http://127.0.0.1:8810/api/ps/status -TimeoutSec 5
+          $s.jobs | ConvertTo-Json -Depth 3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-lab-screenshots
+          path: shots

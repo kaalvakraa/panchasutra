@@ -87,7 +87,8 @@ def test_intraday_scan_ignores_yesterdays_candles(monkeypatch):
     monkeypatch.setattr(SC, "filters", lambda all_=False: flt)
     u = {"cash": ["OLD", "NEW"], "fno": []}
     fr = {"OLD": {"m15": _m15("2026-12-15")}, "NEW": {"m15": _m15("2026-12-16", 4)}}
-    r = SC.scan("intraday", frames_fn=lambda s, t: fr[s], universe=u, today=dt.date(2026, 12, 16), save=False)
+    r = SC.scan("intraday", frames_fn=lambda s, t: fr[s], universe=u, today=dt.date(2026, 12, 16), save=False,
+                now=ist("2026-12-16 10:05"))
     assert [h["symbol"] for h in r["hits"]] == ["NEW"]
     assert [s["symbol"] for s in r["stats"]] == ["NEW"]
 

@@ -18,6 +18,7 @@ LIVE = DIR / "live"
 LIVE.mkdir(parents=True, exist_ok=True)
 BARS = {}          # symbol -> {minute_epoch: [o, h, l, c, v]}
 _LAST_VOL = {}     # symbol -> last cumulative volume seen
+_LAST_T = {}       # symbol -> time of the newest price seen
 _DAY = {"d": None}
 _LOCK = threading.Lock()
 
@@ -29,6 +30,7 @@ def _file(day):
 def _load_day(day):
     BARS.clear()
     _LAST_VOL.clear()
+    _LAST_T.clear()
     p = _file(day)
     if p.exists():
         try:
@@ -49,12 +51,24 @@ def _save():
 
 
 def take(sym, ltp, cumvol, t):
-    """One price sample -> today's 1-minute bar for `sym`."""
-    if not ltp:
+    """One price sample -> today's 1-minute bar for `sym`.
+
+    A price that arrives late (older than one already taken) only widens its own minute's high and low: it does
+    not become the close, and its day volume is ignored (the newer prices already count it), so a late or repeated
+    price never adds volume twice. A day volume that drops (the broker restarted its count) starts counting again."""
+    if not ltp or ltp != ltp:
         return
     m = int(t) // 60 * 60
     with _LOCK:
-        row = BARS.setdefault(sym, {}).get(m)
+        late = t < _LAST_T.get(sym, 0)
+        bars = BARS.setdefault(sym, {})
+        row = bars.get(m)
+        if late:
+            if row is not None:
+                row[1] = max(row[1], ltp)
+                row[2] = min(row[2], ltp)
+            return
+        _LAST_T[sym] = t
         dv = 0.0
         if cumvol:
             last = _LAST_VOL.get(sym)
@@ -62,7 +76,7 @@ def take(sym, ltp, cumvol, t):
                 dv = cumvol - last
             _LAST_VOL[sym] = cumvol
         if row is None:
-            BARS[sym][m] = [ltp, ltp, ltp, ltp, dv]
+            bars[m] = [ltp, ltp, ltp, ltp, dv]
         else:
             row[1] = max(row[1], ltp)
             row[2] = min(row[2], ltp)
@@ -112,6 +126,7 @@ def symbols():
 
 
 def run(log=print, every=3.0):
+    from . import replay as RP
     last_save = 0
     unsaved = False
     while True:
@@ -121,6 +136,7 @@ def run(log=print, every=3.0):
                 _load_day(now.date())
             if M.market_status(now) != "open" and unsaved:
                 _save()                       # the last minute before the close
+                RP.RECORDER.close()
                 unsaved = False
             if M.market_status(now) == "open" and AN.enabled():
                 unsaved = True
@@ -128,6 +144,7 @@ def run(log=print, every=3.0):
                     t = k.get("t") or time.time()
                     if abs(time.time() - t) < 120:
                         take(sym, k.get("ltp"), k.get("vol"), t)
+                        RP.RECORDER.add(now.date(), sym, t, k.get("ltp"), k.get("vol"))
                 if time.time() - last_save > 60:
                     _save()
                     last_save = time.time()

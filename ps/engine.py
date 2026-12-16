@@ -37,7 +37,10 @@ def parse(ref):
     m = REF.match(ref)
     if not m:
         raise ValueError(f"bad reference: {ref}")
-    return m.group(1), m.group(2), int(m.group(3) or 0)
+    off = int(m.group(3) or 0)
+    if off > 0:
+        raise ValueError(f"bad reference: {ref} (a filter can only look at the latest bar or earlier ones)")
+    return m.group(1), m.group(2), off
 
 
 def describe(ref):
