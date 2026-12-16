@@ -191,6 +191,8 @@ class _HitRow extends StatelessWidget {
               Text('${h['symbol']}  ', style: const TextStyle(fontWeight: FontWeight.w600)),
               SourcePill('${h['symbol']}'),
               if (h['is_new'] == true) const Pill('new', color: liveColor),
+              if (h['suspect'] != null)
+                Tooltip(message: 'Prices in doubt: ${h['suspect']}', child: Pill('suspect prices', color: t.colorScheme.error)),
             ]),
           ),
           SizedBox(width: 110, child: Text(fmtNum(h['close']), textAlign: TextAlign.right)),
@@ -201,7 +203,14 @@ class _HitRow extends StatelessWidget {
           Text('${conds.length} conditions', style: t.textTheme.bodySmall),
         ]),
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
-        children: [Conditions(conds)],
+        children: [
+          if (h['suspect'] != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text('Self-healing marked this signal: ${h['suspect']}.', style: TextStyle(color: t.colorScheme.error, fontSize: 12)),
+            ),
+          Conditions(conds),
+        ],
       ),
     );
   }

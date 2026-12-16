@@ -88,6 +88,7 @@ Map<String, dynamic> scan(String kind) => {
               'close': 4100.2,
               'rank_value': 2.5,
               'is_new': true,
+              'suspect': 'broker and Yahoo prices 4.0% apart',
               'conditions': [
                 {'text': 'Close > first 15-minute high', 'values': {'lhs': 4100.2, 'rhs': 4090.0}}
               ]
@@ -158,6 +159,23 @@ class Fake {
         '/api/ps/score' => score(r.url.queryParameters['kind'] ?? 'eod'),
         '/api/ps/scan' => scan(r.url.queryParameters['kind'] ?? 'eod'),
         '/api/ps/connectors' => conn(),
+        '/api/ps/health' => {
+            'on': true,
+            'hold': false,
+            'sources': {
+              'broker': {'state': 'recovering', 'since': 1797400000, 'why': 'no prices for 90 seconds'},
+              'yahoo': {'state': 'ok', 'since': null, 'why': null},
+              'nse': {'state': 'down', 'since': 1797400000, 'why': 'NSE gave nothing back'},
+            },
+            'suspect': [
+              {'symbol': 'INFY', 'why': 'broker and Yahoo prices 4.0% apart', 'since': 1797400000, 'kind': 'intraday', 'until': 1797403600}
+            ],
+            'events': [
+              {'t': 1797400100, 'time': '13:45:10', 'kind': 'stream_back', 'level': 'info', 'symbol': null, 'source': 'broker', 'what': 'Broker prices are flowing again', 'done': 'Live prices back in use'},
+              {'t': 1797400000, 'time': '13:31:02', 'kind': 'bad_price', 'level': 'repair', 'symbol': 'TCS', 'source': 'broker', 'what': 'A price 15% away from the last one', 'done': 'Dropped it'},
+            ],
+            'counts': {'bad_price': 1, 'stream_back': 1},
+          },
         '/api/ps/progress' => {
             'jobs': [
               {'id': 'download', 'label': 'Downloading price history (first run)', 'done': 100, 'total': 200, 'percent': 50}
@@ -254,6 +272,28 @@ void main() {
     await t.tap(find.text('Retrain now'));
     await t.pumpAndSettle();
     expect(fake.posts.containsKey('/api/ps/train-explainer'), isTrue);
+  });
+
+  testWidgets('health shows sources, doubtful stocks and what self-healing did, and switches post', (t) async {
+    final (_, fake) = await pumpApp(t);
+    await t.tap(find.text('Health'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Self-healing is on'), findsOneWidget);
+    expect(find.text('Broker: coming back'), findsOneWidget);
+    expect(find.text('NSE: down'), findsOneWidget);
+    expect(find.text('INFY'), findsOneWidget);
+    expect(find.text('TCS: A price 15% away from the last one'), findsOneWidget);
+    expect(find.text('Dropped it'), findsOneWidget);
+    await t.tap(find.text('Hold back signals on doubtful prices'));
+    await t.pumpAndSettle();
+    expect(fake.posts['/api/ps/settings'], {'heal_hold': true});
+  });
+
+  testWidgets('a signal on doubtful prices carries a mark', (t) async {
+    await pumpApp(t);
+    await t.tap(find.text('Intraday'));
+    await t.pumpAndSettle();
+    expect(find.text('suspect prices'), findsOneWidget);
   });
 
   testWidgets('connectors: add a suggested NSE server, test it, see its tools, try one', (t) async {

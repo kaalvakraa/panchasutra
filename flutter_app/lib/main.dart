@@ -10,6 +10,7 @@ import 'screens/filters.dart';
 import 'screens/market_lab.dart';
 import 'screens/scan.dart';
 import 'screens/score.dart';
+import 'screens/health.dart';
 import 'screens/settings.dart';
 import 'state.dart';
 import 'widgets.dart';
@@ -126,6 +127,7 @@ class _ShellState extends State<Shell> {
     NavigationRailDestination(icon: Icon(Icons.nights_stay_outlined), selectedIcon: Icon(Icons.nights_stay), label: Text('End of day')),
     NavigationRailDestination(icon: Icon(Icons.filter_alt_outlined), selectedIcon: Icon(Icons.filter_alt), label: Text('28 filters')),
     NavigationRailDestination(icon: Icon(Icons.hub_outlined), selectedIcon: Icon(Icons.hub), label: Text('Connectors')),
+    NavigationRailDestination(icon: Icon(Icons.health_and_safety_outlined), selectedIcon: Icon(Icons.health_and_safety), label: Text('Health')),
     NavigationRailDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: Text('Settings')),
   ];
 
@@ -151,6 +153,7 @@ class _ShellState extends State<Shell> {
                 ScanScreen(kind: 'eod'),
                 FiltersScreen(),
                 ConnectorsScreen(),
+                HealthScreen(),
                 SettingsScreen(),
               ]),
             ),

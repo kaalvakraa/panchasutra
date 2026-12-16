@@ -93,7 +93,8 @@ def scan_view(kind, scan_id=None):
         groups.append({"id": f["id"], "title": f["title"], "bias": f["bias"], "timeframe": TFL.get(f["timeframe"]), "enabled": f["enabled"],
                        "rank_by": f.get("rank_by"), "hits": [{"symbol": h["symbol"], "close": h["details"].get("close"), "rank_value": h["rank_value"],
                                                              "is_new": bool(h["is_new"]), "conditions": h["details"]["conditions"],
-                                                             "bar_time": h["details"].get("bar_time")} for h in hs]})
+                                                             "bar_time": h["details"].get("bar_time"),
+                                                             "suspect": h["details"].get("suspect")} for h in hs]})
     return {"scan": s, "filters": groups, "history": S.scans(kind, 30)}
 
 
