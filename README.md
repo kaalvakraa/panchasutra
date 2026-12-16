@@ -8,8 +8,8 @@ Panchasutra checks NSE stocks against the 28 "panchasutra" screeners from Charti
 - **End-of-day scan** after the close (16:15 IST by default) for the daily filters, listing the stocks each filter found.
 - **Top 10 score**: every stock is scored by how many filters it matches (bullish and bearish counted apart), and the
   top 10 are listed with the exact conditions and values that matched, a plain-language explanation, and the filters
-  it was one condition short of. An optional written explanation from Claude uses your own Anthropic API key, kept
-  in your operating system's keychain.
+  it was one condition short of. Each one is also explained with **SHAP** values from a model trained on your own
+  price history (see "Explanations" below). No AI service or API key is used.
 - **Scan and alert only.** Nothing in this app places, changes or cancels orders.
 
 Every scan is kept in a local SQLite file (`data/ps/panchasutra.db`), so any result can be looked at again.
@@ -22,11 +22,32 @@ years of daily and six months of hourly history, which takes a while; the screen
 
 ### Run from source
 ```
-pip install -r requirements.txt          # add keyring and anthropic for the optional AI explanation
-python app.py                            # then open http://localhost:8810/panchasutra.html
-python desktop.py                        # same, in its own window (needs pywebview)
+pip install -r requirements.txt
+python engine.py                         # the scanner on its own (no window), at http://127.0.0.1:8810
+python app.py                            # or the full Market Lab server; open http://localhost:8810/panchasutra.html
 python -m pytest -q tests                # filter engine, scans and score
 ```
+
+### The app (Flutter) and the scanner engine
+The Windows app is a native Flutter app (`flutter_app/`). It starts the scanner, `engine.py`
+(`engine\panchasutra-engine.exe` in the installed app), as a separate background program and reads the results
+from it, so the window stays smooth while a scan or a history download runs. The engine closes when the app
+closes. The engine runs only live prices and the Panchasutra scans, not the rest of Market Lab.
+
+To run the app from source: install Flutter, start `python engine.py`, then in `flutter_app/` run
+`flutter run -d windows` (it finds the engine on port 8810; or set `PANCHASUTRA_REPO` to this folder and it
+starts `engine.py` itself).
+
+### Explanations (SHAP)
+The 28 filters are fixed rules, so the app trains a small model to explain against: gradient-boosted trees, on
+this computer, from your downloaded price history. For the end-of-day score it estimates the chance a stock
+closes higher 5 trading days later (daily bars); for the intraday score, one hour later (hourly bars). Its
+inputs are the indicators the filters check (RSI, ADX and DMI, MACD, the EMAs, the Ichimoku cloud, volume, the
+bar's range and recent change). Each top 10 stock then gets exact SHAP values: which indicators pushed its
+chance above or below the average stock's, and by how many percentage points. The model is retrained every week
+after the end-of-day scan and tested on the most recent 15% of dates it did not train on; that test score (AUC,
+0.5 is a coin toss) is shown with every explanation. The ranking itself is still the number of filters matched.
+The code is in `ps/xai.py` and needs no extra library.
 
 ### Your broker: live stream, polling and history
 With a broker connected, prices come from that broker; Yahoo is used only where the broker cannot help, and the

@@ -16,7 +16,7 @@ from . import store as S
 BUILTIN = Path(__file__).resolve().parent / "filters" / "panchasutra_filters.json"
 USER_FILTERS = D.DIR / "filters.json"          # optional: your own edited copy, used instead of the built-in one
 SETTINGS = D.DIR / "settings.json"
-DEFAULTS = {"apply_fixes": False, "disabled": [], "free_intraday_universe": "fno_stocks", "eod_time": "16:15", "llm_model": ""}
+DEFAULTS = {"apply_fixes": False, "disabled": [], "free_intraday_universe": "fno_stocks", "eod_time": "16:15"}
 RUNNING = {"intraday": False, "eod": False}
 _RUN_LOCK = threading.Lock()
 

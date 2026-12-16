@@ -6,12 +6,12 @@ from lab import prices as AN
 from . import brokerdata as BD
 from . import data as D
 from . import engine as E
-from . import explain as X
 from . import live as LIVE
 from . import scanner as SC
 from . import scheduler as SCH
 from . import score as SCORE
 from . import store as S
+from . import xai as XAI
 
 TFL = {"15m": "15-minute", "1h": "1-hour", "1d": "daily"}
 
@@ -21,7 +21,7 @@ def status():
     src = LIVE.describe() if LIVE.active() else ("broker selected but not connected: Yahoo, delayed" if AN.enabled() else "Yahoo (free, delayed about 15 minutes)")
     return {"data": {**D.STATE}, "source": src, "broker_history": {**BD.STATE},
             "broker_state": AN.STATUS.get("state"), "running": dict(SC.RUNNING), "next_intraday": SCH.STATE["next_intraday"],
-            "last": {k: S.latest_scan(k) for k in ("intraday", "eod")}, "settings": st, "ai_key": X.has_key(),
+            "last": {k: S.latest_scan(k) for k in ("intraday", "eod")}, "settings": st, "explainer": XAI.status(),
             "error": SCH.STATE["last_error"], "stream": AN.public_status().get("stream"), "sources": AN.sources()}
 
 
@@ -75,7 +75,12 @@ def get(path, q):
     if path == "/api/ps/scan":
         return scan_view(q.get("kind", "eod"), q.get("id"))
     if path == "/api/ps/score":
-        return SCORE.top(q.get("kind", "eod"), int(q.get("n", 10)))
+        return SCORE.top(q.get("kind", "eod"), int(q.get("n", 10)), why=q.get("why", "1") != "0")
+    if path == "/api/ps/why":
+        kind, sym = q.get("kind", "eod"), q.get("symbol", "").upper()
+        if kind not in ("eod", "intraday", "combined") or not sym:
+            raise ValueError("Give kind (eod, intraday or combined) and a symbol.")
+        return {"why": XAI.explain(sym, kind), "model": XAI.summary("eod" if kind == "combined" else kind)}
     return None
 
 
@@ -89,7 +94,7 @@ def post(path, body):
         threading.Thread(target=SC.run_now, args=(kind,), kwargs={"refresh": bool(body.get("refresh", True))}, daemon=True).start()
         return {"ok": True, "started": kind}
     if path == "/api/ps/settings":
-        ch = {k: body[k] for k in ("apply_fixes", "disabled", "free_intraday_universe", "eod_time", "llm_model") if k in body}
+        ch = {k: body[k] for k in ("apply_fixes", "disabled", "free_intraday_universe", "eod_time") if k in body}
         if "disabled" in ch:
             ch["disabled"] = [int(x) for x in ch["disabled"]]
         if "free_intraday_universe" in ch and ch["free_intraday_universe"] not in ("fno_stocks", "nse_cash"):
@@ -102,16 +107,9 @@ def post(path, body):
         if not isinstance(raw, list):
             raise ValueError("Send the stocks to stream as a list.")
         return {"ok": True, "list": AN.set_stream_list(raw)}
-    if path == "/api/ps/ai-key":
-        X.set_key(str(body.get("key") or ""))
-        return {"ok": True, "ai_key": X.has_key()}
-    if path == "/api/ps/explain":
-        kind, sym = body.get("kind", "eod"), str(body.get("symbol", "")).upper()
-        if kind == "combined":
-            raise ValueError("Pick the EOD or intraday score to ask for an AI explanation.")
-        t = SCORE.top(kind, 50)
-        e = next((x for x in t["top"] if x["symbol"] == sym), None)
-        if not e:
-            raise ValueError(f"{sym} is not in the latest {kind} score.")
-        return {"ok": True, "text": X.explain(e, t["scans"][0]["id"])}
+    if path == "/api/ps/train-explainer":
+        if XAI.STATE["training"]:
+            return {"ok": True, "busy": True}
+        threading.Thread(target=XAI.train_due, kwargs={"force": True}, daemon=True).start()
+        return {"ok": True, "started": True}
     return None

@@ -565,7 +565,10 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
 
-def boot():
+def boot(scanner_only=False):
+    """Start the background jobs. `scanner_only` (the Panchasutra desktop app) starts just live prices and the
+    Panchasutra scans, and leaves out Sector Map, Smart Money, Strategy Lab and the news, which the desktop app
+    does not show and which would otherwise share the computer's time with the scans."""
     log = lambda m: print(m, flush=True)
     try:
         U.U["list"] = U.nifty500()
@@ -573,17 +576,25 @@ def boot():
         log(f"Nifty 500 list not reachable yet ({str(e)[:80]}); will retry")
     if U.CLS.exists():
         U.U["cls"] = json.loads(U.CLS.read_text())
-    threading.Thread(target=L.run, kwargs={"log": log}, daemon=True).start()
-    threading.Thread(target=F.run, kwargs={"log": log}, daemon=True).start()
-    threading.Thread(target=LV.run, kwargs={"log": log}, daemon=True).start()
-    threading.Thread(target=SW.run, kwargs={"log": log}, daemon=True).start()
+    if not scanner_only:
+        threading.Thread(target=L.run, kwargs={"log": log}, daemon=True).start()
+        threading.Thread(target=F.run, kwargs={"log": log}, daemon=True).start()
+        threading.Thread(target=LV.run, kwargs={"log": log}, daemon=True).start()
+        threading.Thread(target=SW.run, kwargs={"log": log}, daemon=True).start()
 
     def live_symbols():
         syms = {p.stem for p in (M.DATA / "bars" / "1d").glob("*.pkl")} | set(U.U.get("list") or {}) | set(F.STATE.get("meta") or {})
+        try:                                         # the Panchasutra universe (F&O stocks and the Nifty 500)
+            from ps import data as PSD
+            syms |= set(PSD.universe()["cash"])
+        except Exception as e:
+            log(f"live prices: Panchasutra stock list not available ({str(e)[:80]})")
         return sorted(s for s in syms if s not in AN.INDEX_TOKENS and s != "INDIAVIX" and not s.startswith("NIFTY"))[:990]
     threading.Thread(target=AN.run, args=(live_symbols,), kwargs={"log": log}, daemon=True).start()
     threading.Thread(target=PSS.run, kwargs={"log": log}, daemon=True).start()
     log("live prices: " + ("your own broker API" if AN.enabled() else "free public data (change it with the Live prices button)"))
+    if scanner_only:
+        return
 
 
     def slow():
@@ -619,9 +630,9 @@ class Server(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
-def serve(port=PORT):
+def serve(port=PORT, scanner_only=False):
     """Start the background jobs and return the local server (call serve_forever on it)."""
-    boot()
+    boot(scanner_only)
     return Server(("127.0.0.1", port), Handler)
 
 

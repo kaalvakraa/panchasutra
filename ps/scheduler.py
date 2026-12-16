@@ -11,6 +11,7 @@ from . import data as D
 from . import live as LIVE
 from . import scanner as SC
 from . import store as S
+from . import xai as XAI
 
 STATE = {"next_intraday": None, "last_error": None}
 
@@ -88,6 +89,7 @@ def run(log=print):
         D.bootstrap(u, log=log)
     if not S.scans("eod", 1):
         _bg(SC.run_now, "eod", log=log, refresh=False)
+    _bg(XAI.train_due, log=log)                  # the SHAP explanation models: trained if missing or a week old
     done = set()
     filled_day = None
     while True:
@@ -105,6 +107,7 @@ def run(log=print):
                 _bg(SC.run_now, "intraday", log=log)
             if _eod_due(now) and not SC.RUNNING["eod"]:
                 SC.run_now("eod", log=log)
+                _bg(XAI.train_due, log=log)
         except Exception as e:
             STATE["last_error"] = str(e)[:200]
             log(f"panchasutra scheduler: {e}")

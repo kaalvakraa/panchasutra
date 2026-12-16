@@ -10,6 +10,7 @@ from sm import market as M
 from . import data as D
 from . import scanner as SC
 from . import store as S
+from . import xai as XAI
 
 
 def _lean(bull, bear):
@@ -25,7 +26,7 @@ def _lean(bull, bear):
 
 
 def explain(entry):
-    """A short explanation from the matched conditions alone (no AI needed)."""
+    """A short explanation from the matched conditions alone."""
     sym, k, n = entry["symbol"], entry["matched"], entry["of"]
     parts = [f"{sym} matches {k} of the {n} {entry['kind_label']} filters that apply to it"]
     if entry["bull"] or entry["bear"]:
@@ -48,9 +49,9 @@ def _applicable(sym, kind, fl, u):
     return [f for f in fl if f["scan"] == kind and f.get("in_score", True) and sym in set(D.members(u, f["universe"]))]
 
 
-def top(kind="eod", n=10, scan_id=None):
+def top(kind="eod", n=10, scan_id=None, why=False):
     """Top n stocks of the latest scan of `kind` ('eod' or 'intraday'), or 'combined' (latest EOD plus today's
-    latest intraday scan, counted together)."""
+    latest intraday scan, counted together). With `why`, each stock also gets its SHAP explanation (ps.xai)."""
     fl = {f["id"]: f for f in SC.filters(all_=True)}
     u = D.universe()
     kinds = ["eod", "intraday"] if kind == "combined" else [kind]
@@ -92,7 +93,14 @@ def top(kind="eod", n=10, scan_id=None):
         a["kind_label"] = label
         a["closeness"] = round(100 * a["cond_passed"] / a["cond_total"]) if a["cond_total"] else None
         a["explanation"] = explain(a)
-        if len(scans) == 1:
-            a["ai_explanation"] = S.explanation(scans[0]["id"], a["symbol"])
+        if why:
+            try:
+                a["why"] = XAI.explain(a["symbol"], kind)
+            except Exception as e:
+                a["why"] = None
+                a["why_error"] = str(e)[:120]
         out.append(a)
-    return {"kind": kind, "scans": scans, "top": out, "ranked": len(rows)}
+    res = {"kind": kind, "scans": scans, "top": out, "ranked": len(rows)}
+    if why:
+        res["model"] = XAI.summary("eod" if kind == "combined" else kind)
+    return res

@@ -115,14 +115,3 @@ def add_news(symbol, items):
 def news(symbol, limit=8):
     with conn() as c:
         return [dict(r) for r in c.execute("SELECT * FROM news WHERE symbol=? ORDER BY time DESC LIMIT ?", (symbol, limit))]
-
-
-def save_explanation(scan_id, symbol, text):
-    with _LOCK, conn() as c:
-        c.execute("INSERT OR REPLACE INTO explanations VALUES (?,?,?,?)", (scan_id, symbol, text, time.time()))
-
-
-def explanation(scan_id, symbol):
-    with conn() as c:
-        r = c.execute("SELECT text FROM explanations WHERE scan_id=? AND symbol=?", (scan_id, symbol)).fetchone()
-        return r[0] if r else None

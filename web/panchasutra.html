@@ -113,6 +113,20 @@ function srcPill(sym) {
   if (s === "poll") return ` <span class="pill poll" title="Price asked from your broker every round (about once a minute on FYERS' free plan)">polled</span>`;
   return "";
 }
+function whyBox(w) {
+  if (!w) return `<div class="small mut" style="margin-top:8px">SHAP explanation: the model is not trained yet (it trains on your price history after the first download).</div>`;
+  const rows = w.items.map(i => `<tr><td>${esc(i.label)}</td><td class="num">${esc(i.shown)}</td><td class="num" style="color:${i.points >= 0 ? "var(--bull)" : "var(--bear)"}">${i.points >= 0 ? "+" : ""}${num(i.points, 1)} pts</td></tr>`).join("");
+  return `<div class="ai"><b>Why, by SHAP:</b> ${esc(w.text)}<table style="margin-top:6px">${rows}</table>
+    <div class="small mut">Model trained on ${w.model.rows} past bars of ${w.model.stocks} stocks; test AUC ${w.model.auc ?? "n/a"} (0.5 is a coin toss).</div></div>`;
+}
+function explainerCard() {
+  const x = STATUS?.explainer || {}, ms = x.models || {};
+  const line = (k, l) => { const m = ms[k]; return m ? `<li>${l}: trained ${when(new Date(m.trained * 1000).toISOString())} on ${m.rows} bars, test AUC ${m.auc ?? "n/a"}</li>` : `<li>${l}: not trained yet</li>`; };
+  return `<div class="card"><h3 style="margin-top:0">Explanations (SHAP)</h3>
+    <p class="small">Each top 10 stock is explained with SHAP values from a model trained on your own price history, on this computer. It estimates the chance the stock closes higher 5 trading days later (end of day) or one hour later (intraday), and SHAP shows which indicators push that chance up or down. It retrains every week after the end-of-day scan.</p>
+    <ul class="small">${line("eod", "End of day")}${line("intraday", "Intraday")}</ul>
+    ${x.training ? `<div class="small">Training now: ${esc(x.progress || x.training)}</div>` : `<button class="act" id="retrain">Retrain now</button>`}${x.error ? `<div class="err">${esc(x.error)}</div>` : ""}</div>`;
+}
 function biasPill(b) { return b === "bull" ? `<span class="pill bull">bullish</span>` : b === "bear" ? `<span class="pill bear">bearish</span>` : `<span class="pill">neutral</span>`; }
 function conds(list) { return `<ul class="conds">${list.map(c => `<li>${esc(c.text)}${c.values && c.values.lhs != null ? ` <span>(${num(c.values.lhs)} vs ${num(c.values.rhs)})</span>` : ""}</li>`).join("")}</ul>`; }
 
@@ -134,17 +148,10 @@ async function showScore() {
           ${e.filters.map(f => `<div style="margin-top:8px"><b>#${f.id} ${esc(f.title)}</b> ${biasPill(f.bias)}${f.is_new ? `<span class="pill new">new today</span>` : ""}${conds(f.conditions)}</div>`).join("")}
           ${e.near.length ? `<div class="small mut" style="margin-top:8px">One condition short: ${e.near.map(n => `#${n.filter_id} ${esc(n.title)} (failed: ${esc(n.missing)})`).join("; ")}</div>` : ""}
         </details>
-        ${SCOREKIND !== "combined" ? `<div id="ai-${esc(e.symbol)}">${e.ai_explanation ? `<div class="ai">${esc(e.ai_explanation)}</div>` : `<button class="act small" data-ai="${esc(e.symbol)}" style="margin-top:8px">Explain with AI</button>`}</div>` : ""}
+        ${whyBox(e.why)}
       </div>
       <div class="score">${e.matched}<small>of ${e.of} filters</small>${e.closeness != null ? `<small>${e.closeness}% of conditions</small>` : ""}</div>
     </div>`).join("");
-  m.querySelectorAll("[data-ai]").forEach(b => b.onclick = async () => {
-    const sym = b.dataset.ai, box = document.getElementById("ai-" + sym);
-    if (!STATUS?.ai_key) { box.innerHTML = `<div class="err">Add your Anthropic API key and a model name in Settings first.</div>`; return; }
-    b.disabled = true; b.textContent = "Asking…";
-    try { const r = await api("/api/ps/explain", {kind: SCOREKIND, symbol: sym}); box.innerHTML = `<div class="ai">${esc(r.text)}</div>`; }
-    catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
-  });
 }
 
 async function showScan(kind) {
@@ -198,13 +205,7 @@ function showSettings() {
     <div class="card"><h3 style="margin-top:0">Filters</h3>
       <div class="row"><label for="fix">Fix known Chartink quirks</label><input type="checkbox" id="fix" ${st.apply_fixes ? "checked" : ""}> <span class="small mut">Off keeps every filter exactly as written on Chartink. On changes filters #15 and #16 to compare 15-minute volume with its own 20-bar average.</span></div>
     </div>
-    <div class="card"><h3 style="margin-top:0">AI explanations (optional)</h3>
-      <p class="small">The top 10 always comes with an explanation built from the matched conditions. To also get a written explanation from Claude, add your own Anthropic API key. It is kept in your computer's secure store (Windows Credential Manager), never in a file and never sent anywhere except Anthropic.</p>
-      <div class="row"><label for="key">Anthropic API key</label><input type="password" id="key" placeholder="${STATUS?.ai_key ? "Saved. Type a new one to replace it" : "sk-ant-…"}" style="min-width:280px">
-        <button class="act" id="savekey">Save key</button>${STATUS?.ai_key ? `<button class="act" id="delkey">Remove key</button>` : ""}</div>
-      <div class="row"><label for="model">Claude model name</label><input type="text" id="model" value="${esc(st.llm_model || "")}" placeholder="for example claude-sonnet-5-5" style="min-width:280px"></div>
-      <div class="small mut" id="keymsg"></div>
-    </div>
+    ${explainerCard()}
     <button class="act primary" id="save">Save settings</button> <span class="small" id="savemsg"></span>`;
   $("#fu").value = st.free_intraday_universe || "fno_stocks";
   if ($("#savestream")) $("#savestream").onclick = async () => {
@@ -212,15 +213,12 @@ function showSettings() {
     catch (e) { $("#streammsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
   };
   $("#save").onclick = async () => {
-    try { await api("/api/ps/settings", {free_intraday_universe: $("#fu").value, eod_time: $("#eodt").value, apply_fixes: $("#fix").checked, llm_model: $("#model").value.trim()});
+    try { await api("/api/ps/settings", {free_intraday_universe: $("#fu").value, eod_time: $("#eodt").value, apply_fixes: $("#fix").checked});
       $("#savemsg").textContent = "Saved."; await refreshStatus(); } catch (e) { $("#savemsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
   };
-  $("#savekey").onclick = async () => {
-    const k = $("#key").value.trim(); if (!k) return;
-    try { await api("/api/ps/ai-key", {key: k}); $("#key").value = ""; await refreshStatus(); showSettings(); $("#keymsg").textContent = "Key saved in your computer's secure store."; }
-    catch (e) { $("#keymsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  if ($("#retrain")) $("#retrain").onclick = async () => {
+    try { await api("/api/ps/train-explainer", {}); $("#retrain").disabled = true; $("#retrain").textContent = "Training…"; } catch (e) { alert(e.message); }
   };
-  if ($("#delkey")) $("#delkey").onclick = async () => { try { await api("/api/ps/ai-key", {key: ""}); await refreshStatus(); showSettings(); } catch (e) { alert(e.message); } };
 }
 
 function streamCard() {
