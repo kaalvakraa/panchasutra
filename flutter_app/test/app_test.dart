@@ -245,7 +245,8 @@ void main() {
     expect(find.text('Scans'), findsOneWidget);
     await t.tap(find.text('Save scan settings'));
     await t.pumpAndSettle();
-    expect(fake.posts['/api/ps/settings']!.keys.toSet(), {'free_intraday_universe', 'eod_time', 'apply_fixes'});
+    expect(fake.posts['/api/ps/settings']!.keys.toSet(), {'free_intraday_universe', 'eod_time', 'apply_fixes', 'record_ticks'});
+    expect(find.text("Record today's prices for replay", skipOffstage: false), findsOneWidget);
     await t.scrollUntilVisible(find.text('Retrain now'), 200, scrollable: list);
     await t.ensureVisible(find.text('Retrain now'));
     await t.pumpAndSettle();
