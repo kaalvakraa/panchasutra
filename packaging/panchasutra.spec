@@ -1,21 +1,23 @@
-# PyInstaller build for the Panchasutra desktop app (one folder, windowed). Run from the repository root:
+# PyInstaller build for the Panchasutra engine (the scanner, live prices and the local data service, no window).
+# The Flutter app (flutter_app/) starts it from engine\\panchasutra-engine.exe next to Panchasutra.exe.
+# Run from the repository root:
 #   pyinstaller packaging/panchasutra.spec --noconfirm
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_submodules
 
 ROOT = Path(SPECPATH).parent
 hidden = collect_submodules("lab") + collect_submodules("sm") + collect_submodules("sx") + collect_submodules("ps")
-hidden += ["keyring.backends.Windows", "webview.platforms.edgechromium", "app"]
+hidden += ["app", "desktop"]
 
 a = Analysis(
-    [str(ROOT / "desktop.py")],
+    [str(ROOT / "engine.py")],
     pathex=[str(ROOT)],
     datas=[(str(ROOT / "web"), "web"), (str(ROOT / "ps" / "filters"), "ps/filters"), (str(ROOT / "LICENSE"), ".")],
     hiddenimports=hidden,
-    excludes=["tkinter", "matplotlib", "IPython", "pytest"],
+    excludes=["tkinter", "matplotlib", "IPython", "pytest", "webview", "keyring", "anthropic"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Panchasutra", console=False,
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="panchasutra-engine", console=False,
           icon=None, version=None)
-coll = COLLECT(exe, a.binaries, a.datas, name="Panchasutra")
+coll = COLLECT(exe, a.binaries, a.datas, name="engine")

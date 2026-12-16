@@ -1,5 +1,6 @@
 ; Inno Setup script for the Panchasutra Windows installer. Built by .github/workflows/windows-installer.yml:
 ;   iscc /DAppVersion=0.1.0 packaging\panchasutra.iss
+; dist\Panchasutra holds the Flutter app (Panchasutra.exe) and the scanner engine (engine\panchasutra-engine.exe).
 ; It installs for the current user only (no admin rights needed) and keeps your data
 ; (%LOCALAPPDATA%\Panchasutra\data) when you uninstall.
 #ifndef AppVersion
@@ -34,6 +35,9 @@ Source: "..\dist\Panchasutra\*"; DestDir: "{app}"; Flags: ignoreversion recurses
 Name: "{group}\Panchasutra"; Filename: "{app}\Panchasutra.exe"
 Name: "{group}\Uninstall Panchasutra"; Filename: "{uninstallexe}"
 Name: "{userdesktop}\Panchasutra"; Filename: "{app}\Panchasutra.exe"; Tasks: desktopicon
+
+[UninstallRun]
+Filename: "{cmd}"; Parameters: "/C taskkill /IM panchasutra-engine.exe /F"; Flags: runhidden; RunOnceId: "StopEngine"
 
 [Run]
 Filename: "{app}\Panchasutra.exe"; Description: "Start Panchasutra"; Flags: nowait postinstall skipifsilent

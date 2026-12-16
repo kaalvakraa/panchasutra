@@ -5,7 +5,8 @@ Panchasutra checks NSE stocks against the 28 "panchasutra" screeners from Charti
 - **Intraday scan every 5 minutes** (09:20 to 15:30 IST) for the 15-minute and 1-hour filters. With your broker
   connected it builds the candles from your broker's live prices; without one it uses Yahoo's free, delayed
   5-minute candles for F&O stocks.
-- **End-of-day scan** after the close (16:15 IST by default) for the daily filters, listing the stocks each filter found.
+- **End-of-day scan** after the close (16:15 IST by default) for the daily filters, listing the stocks each filter
+  found. Its daily prices come from NSE's own data server when you add it under **Connectors**, and from Yahoo otherwise.
 - **Top 10 score**: every stock is scored by how many filters it matches (bullish and bearish counted apart), and the
   top 10 are listed with the exact conditions and values that matched, a plain-language explanation, and the filters
   it was one condition short of. Each one is also explained with **SHAP** values from a model trained on your own
@@ -37,6 +38,25 @@ closes. The engine runs only live prices and the Panchasutra scans, not the rest
 To run the app from source: install Flutter, start `python engine.py`, then in `flutter_app/` run
 `flutter run -d windows` (it finds the engine on port 8810; or set `PANCHASUTRA_REPO` to this folder and it
 starts `engine.py` itself).
+
+### Connectors (NSE's data servers)
+The **Connectors** section lists data servers that speak MCP (the Model Context Protocol). Add one by name and
+address, press **Test**, and the app shows what it offers; **Try** runs one of its tools with inputs you type.
+NSE's two servers are suggested:
+
+| Name | Address | What it gives |
+|---|---|---|
+| nse-bhavcopy | `https://mcp.nseindia.in/bhavcopy/cm/mcp` | End-of-day prices for listed equities |
+| cm-market | `https://mcp.nseindia.in/cmmkt/mcp` | Quotes delayed 1 to 3 minutes, index history, movers, corporate actions |
+
+Once an NSE connector is tested, the end-of-day refresh asks it for each stock's last 40 days of daily prices (one
+request per stock, once a day, with a pause between requests). The tool is found by its name and inputs; you can
+pick another with **Use for daily prices**. Any stock it misses comes from Yahoo, and the reason shows under
+Connectors. NSE's prices are not adjusted for splits and bonus issues, so an overnight jump that matches a usual
+ratio (2:1, 5:1, 10:1, 1:1 bonus ...) rescales the earlier days. 5-minute intraday candles still come from your
+broker, or from Yahoo without one. NSE says this data is for information and learning, not for real-time trading
+or commercial products. Servers that need a sign-in are not supported yet. The code is in `ps/mcp.py`,
+`ps/connectors.py` and `ps/nse.py`.
 
 ### Explanations (SHAP)
 The 28 filters are fixed rules, so the app trains a small model to explain against: gradient-boosted trees, on
@@ -519,7 +539,7 @@ Then open **http://localhost:8810** (it opens by itself). Keep the window runnin
 Refresh the data and backtest any time with `.venv/bin/python -m lab.setup` (Windows: `.venv\Scripts\python -m lab.setup`).
 
 ## Data sources
-NSE's public website (index members, quotes, company filings), Yahoo Finance (price history), Google News RSS
+NSE's public website (index members, quotes, company filings), NSE's MCP data servers when you add them (end-of-day prices), Yahoo Finance (price history), Google News RSS
 (headlines) and Wikipedia (company summaries), each fetched politely from your own computer for your own use. Optional: market data from your own broker, with **your own** keys (see Live prices above). The public NSE instrument list comes from Upstox's or Zerodha's published file. Check each source's terms before using the data for anything else.
 
 ## Updating from an older version

@@ -1,0 +1,274 @@
+// Every section of the app, against a fake engine that answers like the real one (fixtures/ holds real answers
+// from engine.py for the filters, brokers and status).
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:panchasutra/api.dart';
+import 'package:panchasutra/main.dart';
+import 'package:panchasutra/state.dart';
+
+Map<String, dynamic> fixture(String name) => jsonDecode(File('test/fixtures/$name.json').readAsStringSync()) as Map<String, dynamic>;
+
+final why = {
+  'method': 'SHAP',
+  'chance': 0.61,
+  'average': 0.52,
+  'what': 'close higher 5 trading days later',
+  'text': 'The model gives RELIANCE a 61% chance to close higher 5 trading days later, against 52% for the average stock.',
+  'items': [
+    {'feature': 'rsi14', 'label': 'RSI (14)', 'value': 63.2, 'shown': '63', 'shap': 0.21, 'points': 5.1},
+    {'feature': 'rvol', 'label': 'Volume vs its 20-bar average', 'value': 2.4, 'shown': '2.4x', 'shap': 0.12, 'points': 2.9},
+    {'feature': 'ret5', 'label': 'Change over the last 5 bars', 'value': 6.0, 'shown': '+6.0%', 'shap': -0.04, 'points': -1.0},
+  ],
+  'model': {'trained': 1797400000, 'rows': 380000, 'auc': 0.54, 'stocks': 480},
+};
+
+Map<String, dynamic> score(String kind) => {
+      'kind': kind,
+      'scans': [
+        {'id': 3, 'kind': 'eod', 'as_of': '2026-12-15 15:30', 'n_symbols': 480, 'n_hits': 41}
+      ],
+      'ranked': 37,
+      'top': [
+        for (var i = 1; i <= 10; i++)
+          {
+            'rank': i,
+            'symbol': i == 1 ? 'RELIANCE' : 'STOCK$i',
+            'matched': 12 - i,
+            'of': 21,
+            'bull': 9 - (i ~/ 2),
+            'bear': i % 3,
+            'lean': 'mostly bullish',
+            'close': 1234.5 + i,
+            'rvol': 1.8,
+            'closeness': 80,
+            'explanation': 'Matches several daily filters.',
+            'filters': [
+              {
+                'id': 4,
+                'title': 'Daily breakout',
+                'bias': 'bull',
+                'timeframe': '1d',
+                'is_new': i == 1,
+                'conditions': [
+                  {'text': 'Close > 20 EMA', 'values': {'lhs': 1250.0, 'rhs': 1200.0}}
+                ]
+              }
+            ],
+            'near': [
+              {'filter_id': 9, 'title': 'Volume burst', 'missing': 'Volume > 2 x 20-day average'}
+            ],
+            'why': i == 2 ? null : why,
+          }
+      ],
+      'model': why['model'],
+    };
+
+Map<String, dynamic> scan(String kind) => {
+      'scan': {'id': 5, 'kind': kind, 'as_of': '2026-12-15 15:25', 'n_symbols': 210, 'n_hits': 3, 'source': 'Yahoo'},
+      'history': [
+        {'id': 5, 'as_of': '2026-12-15 15:25', 'n_hits': 3},
+        {'id': 4, 'as_of': '2026-12-15 15:20', 'n_hits': 2},
+      ],
+      'filters': [
+        {
+          'id': 1,
+          'title': 'Opening range breakout',
+          'bias': 'bull',
+          'timeframe': '15-minute',
+          'enabled': true,
+          'rank_by': 'rvol',
+          'hits': [
+            {
+              'symbol': 'TCS',
+              'close': 4100.2,
+              'rank_value': 2.5,
+              'is_new': true,
+              'conditions': [
+                {'text': 'Close > first 15-minute high', 'values': {'lhs': 4100.2, 'rhs': 4090.0}}
+              ]
+            }
+          ]
+        },
+        {'id': 2, 'title': 'Hourly squeeze', 'bias': 'bear', 'timeframe': '1-hour', 'enabled': false, 'hits': []},
+      ],
+    };
+
+class Fake {
+  final posts = <String, Map<String, dynamic>>{};
+  final connectors = <Map<String, dynamic>>[];
+  Map<String, dynamic> conn() => {
+        'connectors': connectors,
+        'suggested': [
+          for (final s in [
+            {'name': 'nse-bhavcopy', 'url': 'https://mcp.nseindia.in/bhavcopy/cm/mcp', 'about': 'NSE end-of-day prices'},
+            {'name': 'cm-market', 'url': 'https://mcp.nseindia.in/cmmkt/mcp', 'about': 'NSE cash market'},
+          ])
+            if (!connectors.any((c) => c['url'] == s['url'])) s
+        ],
+        'eod_tool': null,
+        'eod_source': connectors.any((c) => c['test'] != null) ? {'connector': 'nse-bhavcopy', 'tool': 'get_equity_history'} : null,
+        'nse': {'error': null},
+      };
+  late final client = MockClient((r) async {
+    final p = r.url.path;
+    Map<String, dynamic> body;
+    if (r.method == 'POST') {
+      posts[p] = jsonDecode(r.body) as Map<String, dynamic>;
+      expect(r.headers['X-Requested-With'], 'marketlab');
+      final b = posts[p]!;
+      if (p == '/api/ps/connectors/add') {
+        connectors.add({'name': b['name'], 'url': b['url'], 'enabled': true, 'test': null});
+      } else if (p == '/api/ps/connectors/test') {
+        connectors.firstWhere((c) => c['name'] == b['name'])['test'] = {
+          'ok': true,
+          'server': {'name': 'nse'},
+          'tools': [
+            {'name': 'get_equity_history', 'description': 'Daily prices', 'inputs': [{'name': 'symbol', 'required': true}]},
+            {'name': 'get_quote', 'description': 'Delayed quote', 'inputs': []},
+          ],
+        };
+      } else if (p == '/api/ps/connectors/call') {
+        body = {'ok': true, 'text': 'RELIANCE close 1,512.40', 'data': null};
+        return http.Response(jsonEncode(body), 200, headers: {'content-type': 'application/json; charset=utf-8'});
+      }
+      body = {'ok': true, if (p == '/api/ps/stream') 'list': ['RELIANCE', 'TCS'], 'started': 'eod'};
+    } else {
+      body = switch (p) {
+        '/api/ps/status' => {
+            ...fixture('ps_status'),
+            'sources': {'RELIANCE': 'stream', 'TCS': 'poll'},
+            'explainer': {
+              'training': null,
+              'progress': '',
+              'error': null,
+              'models': {'eod': why['model'], 'intraday': null}
+            },
+          },
+        '/api/ps/filters' => fixture('ps_filters'),
+        '/api/rt/brokers' => fixture('rt_brokers'),
+        '/api/rt/status' => fixture('rt_status'),
+        '/api/ps/score' => score(r.url.queryParameters['kind'] ?? 'eod'),
+        '/api/ps/scan' => scan(r.url.queryParameters['kind'] ?? 'eod'),
+        '/api/ps/connectors' => conn(),
+        _ => {'error': 'not found'},
+      };
+    }
+    return http.Response(jsonEncode(body), body['error'] != null ? 404 : 200, headers: {'content-type': 'application/json; charset=utf-8'});
+  });
+}
+
+Future<(AppState, Fake)> pumpApp(WidgetTester t) async {
+  t.view.physicalSize = const Size(1500, 1000);
+  t.view.devicePixelRatio = 1;
+  addTearDown(t.view.reset);
+  final fake = Fake();
+  final app = AppState(Engine.forTest('http://127.0.0.1:8810', fake.client));
+  await app.refresh();
+  await t.pumpWidget(PanchasutraApp(home: AppScope(state: app, child: const Shell())));
+  await t.pumpAndSettle();
+  return (app, fake);
+}
+
+void main() {
+  testWidgets('top 10 shows the ranking, the source tag and the SHAP explanation', (t) async {
+    await pumpApp(t);
+    expect(find.text('Top 10 score'), findsOneWidget);
+    expect(find.text('RELIANCE'), findsOneWidget);
+    expect(find.text('live stream'), findsOneWidget);
+    expect(find.text('Why, by SHAP'), findsWidgets);
+    expect(find.textContaining('61% chance'), findsWidgets);
+    expect(find.text('+5.1 pts'), findsWidgets);
+    expect(find.text('-1.0 pts'), findsWidgets);
+    expect(find.textContaining('model is not trained yet'), findsOneWidget);
+    await t.tap(find.text('Both'));
+    await t.pumpAndSettle();
+    expect(find.text('RELIANCE'), findsOneWidget);
+  });
+
+  testWidgets('intraday and end of day scans list the hits and run on demand', (t) async {
+    final (_, fake) = await pumpApp(t);
+    await t.tap(find.text('Intraday'));
+    await t.pumpAndSettle();
+    expect(find.text('Intraday scan (every 5 minutes)'), findsOneWidget);
+    expect(find.textContaining('#1 Opening range breakout'), findsOneWidget);
+    expect(find.text('TCS  '), findsOneWidget);
+    expect(find.text('polled'), findsOneWidget);
+    await t.tap(find.text('Run now').hitTestable());
+    await t.pumpAndSettle();
+    expect(fake.posts['/api/ps/run'], {'kind': 'intraday'});
+    await t.tap(find.text('End of day').first);
+    await t.pumpAndSettle();
+    expect(find.text('End-of-day scan'), findsOneWidget);
+  });
+
+  testWidgets('the 28 filters section lists every filter and switches one off', (t) async {
+    final (_, fake) = await pumpApp(t);
+    await t.tap(find.text('28 filters'));
+    await t.pumpAndSettle();
+    expect(find.text('The 28 filters'), findsOneWidget);
+    expect(find.textContaining('28 of 28 switched on'), findsOneWidget);
+    await t.tap(find.byType(Switch).first);
+    await t.pumpAndSettle();
+    expect((fake.posts['/api/ps/settings']!['disabled'] as List).length, 1);
+    await t.enterText(find.byType(TextField).first, 'zzzz-no-such-filter');
+    await t.pumpAndSettle();
+    expect(find.byType(Switch), findsNothing);
+  });
+
+  testWidgets('settings has the broker, stream, scan and SHAP sections and no AI key', (t) async {
+    final (_, fake) = await pumpApp(t);
+    await t.tap(find.text('Settings'));
+    await t.pumpAndSettle();
+    expect(find.text('Your broker (live prices)'), findsOneWidget);
+    expect(find.textContaining('Anthropic', skipOffstage: false), findsNothing);
+    expect(find.textContaining('API key for', skipOffstage: false), findsNothing);
+    final list = find.ancestor(of: find.text('Your broker (live prices)'), matching: find.byType(Scrollable)).first;
+    await t.scrollUntilVisible(find.text('Save scan settings'), 200, scrollable: list);
+    await t.ensureVisible(find.text('Save scan settings'));
+    await t.pumpAndSettle();
+    expect(find.text('Scans'), findsOneWidget);
+    await t.tap(find.text('Save scan settings'));
+    await t.pumpAndSettle();
+    expect(fake.posts['/api/ps/settings']!.keys.toSet(), {'free_intraday_universe', 'eod_time', 'apply_fixes'});
+    await t.scrollUntilVisible(find.text('Retrain now'), 200, scrollable: list);
+    await t.ensureVisible(find.text('Retrain now'));
+    await t.pumpAndSettle();
+    expect(find.text('Explanations (SHAP)'), findsOneWidget);
+    await t.tap(find.text('Retrain now'));
+    await t.pumpAndSettle();
+    expect(fake.posts.containsKey('/api/ps/train-explainer'), isTrue);
+  });
+
+  testWidgets('connectors: add a suggested NSE server, test it, see its tools, try one', (t) async {
+    final (_, fake) = await pumpApp(t);
+    await t.tap(find.text('Connectors'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('End of day: Yahoo'), findsOneWidget);
+    expect(find.text('No connectors yet.'), findsOneWidget);
+    await t.tap(find.text('Add nse-bhavcopy'));
+    await t.pumpAndSettle();
+    expect(fake.posts['/api/ps/connectors/add'], {'name': 'nse-bhavcopy', 'url': 'https://mcp.nseindia.in/bhavcopy/cm/mcp'});
+    expect(fake.posts['/api/ps/connectors/test'], {'name': 'nse-bhavcopy'});
+    expect(find.text('Add nse-bhavcopy'), findsNothing);
+    expect(find.text('nse · 2 tools'), findsOneWidget);
+    expect(find.textContaining('End of day: NSE, through nse-bhavcopy'), findsOneWidget);
+    await t.tap(find.text('What it offers'));
+    await t.pumpAndSettle();
+    expect(find.text('get_equity_history'), findsOneWidget);
+    await t.tap(find.text('Try').first);
+    await t.pumpAndSettle();
+    await t.enterText(find.widgetWithText(TextField, 'symbol (needed)'), 'RELIANCE');
+    await t.tap(find.text('Run'));
+    await t.pumpAndSettle();
+    expect(fake.posts['/api/ps/connectors/call'], {'name': 'nse-bhavcopy', 'tool': 'get_equity_history', 'arguments': {'symbol': 'RELIANCE'}});
+    expect(find.text('RELIANCE close 1,512.40'), findsOneWidget);
+    await t.tap(find.text('Close'));
+    await t.pumpAndSettle();
+    await t.enterText(find.widgetWithText(TextField, 'Address'), 'http://example.com');
+  });
+}

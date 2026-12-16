@@ -152,7 +152,9 @@ def run_now(kind, log=print, refresh=True):
         else:
             if refresh:
                 D.refresh_eod(u, log=log)
-            res = scan("eod", source="Yahoo daily bars")
+            from . import nse
+            src = f"NSE daily bars ({nse.STATE['source']})" if nse.STATE.get("source") and nse.STATE.get("ok") else "Yahoo daily bars"
+            res = scan("eod", source=src)
         log(f"panchasutra: {kind} scan done: {res}")
         return res
     finally:

@@ -4,6 +4,7 @@ import threading
 from lab import prices as AN
 
 from . import brokerdata as BD
+from . import connectors as CONN
 from . import data as D
 from . import engine as E
 from . import live as LIVE
@@ -22,7 +23,12 @@ def status():
     return {"data": {**D.STATE}, "source": src, "broker_history": {**BD.STATE},
             "broker_state": AN.STATUS.get("state"), "running": dict(SC.RUNNING), "next_intraday": SCH.STATE["next_intraday"],
             "last": {k: S.latest_scan(k) for k in ("intraday", "eod")}, "settings": st, "explainer": XAI.status(),
-            "error": SCH.STATE["last_error"], "stream": AN.public_status().get("stream"), "sources": AN.sources()}
+            "error": SCH.STATE["last_error"], "nse": _nse_state(), "stream": AN.public_status().get("stream"), "sources": AN.sources()}
+
+
+def _nse_state():
+    from . import nse
+    return dict(nse.STATE)
 
 
 def filter_list():
@@ -68,6 +74,8 @@ def scan_view(kind, scan_id=None):
 
 
 def get(path, q):
+    if path.startswith("/api/ps/connectors"):
+        return CONN.get(path, q)
     if path == "/api/ps/status":
         return status()
     if path == "/api/ps/filters":
@@ -85,6 +93,8 @@ def get(path, q):
 
 
 def post(path, body):
+    if path.startswith("/api/ps/connectors"):
+        return CONN.post(path, body)
     if path == "/api/ps/run":
         kind = body.get("kind")
         if kind not in ("intraday", "eod"):

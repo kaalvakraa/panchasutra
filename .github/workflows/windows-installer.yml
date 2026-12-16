@@ -35,10 +35,32 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF#refs/tags/v}"; else v="0.1.0.${GITHUB_RUN_NUMBER}"; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
-      - name: Build the app with PyInstaller
+      - name: Build the scanner engine with PyInstaller
         run: pyinstaller packaging/panchasutra.spec --noconfirm --distpath dist --workpath build
 
-      - name: Check the built app starts and answers
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+
+      - name: Test and build the Flutter app
+        working-directory: flutter_app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+          flutter build windows --release --build-name 0.2.0 --build-number ${{ github.run_number }}
+
+      - name: Put the app and the engine together
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist\Panchasutra | Out-Null
+          Copy-Item -Recurse -Force flutter_app\build\windows\x64\runner\Release\* dist\Panchasutra\
+          Copy-Item -Recurse -Force dist\engine dist\Panchasutra\engine
+          Get-ChildItem dist\Panchasutra | Select-Object Name
+
+      - name: Check the built app starts its engine and the engine answers
         shell: pwsh
         run: |
           $env:PANCHASUTRA_DATA = "$env:RUNNER_TEMP\ps-smoke"
@@ -48,8 +70,20 @@ jobs:
             Start-Sleep -Seconds 2
             try { $r = Invoke-RestMethod http://127.0.0.1:8810/api/ps/status -TimeoutSec 3; $ok = $true; $r | ConvertTo-Json -Depth 3 } catch {}
           }
+          if ($ok) {
+            $c = Invoke-RestMethod http://127.0.0.1:8810/api/ps/connectors -TimeoutSec 5
+            "Suggested connectors: " + (($c.suggested | ForEach-Object { $_.name }) -join ', ')
+          }
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          if (-not $ok) { Get-Content "$env:PANCHASUTRA_DATA\panchasutra.log" -ErrorAction SilentlyContinue; throw "The built app did not answer on port 8810" }
+          if (-not $ok) { Get-Content "$env:PANCHASUTRA_DATA\engine.log" -ErrorAction SilentlyContinue; throw "The app did not start its engine on port 8810" }
+          # closing the app must stop the engine it started
+          $gone = $false
+          for ($i = 0; $i -lt 15 -and -not $gone; $i++) {
+            Start-Sleep -Seconds 1
+            try { Invoke-RestMethod http://127.0.0.1:8810/api/ps/status -TimeoutSec 2 | Out-Null } catch { $gone = $true }
+          }
+          if (-not $gone) { Get-Process panchasutra-engine -ErrorAction SilentlyContinue | Stop-Process -Force; throw "The engine kept running after the app closed" }
+          "Engine stopped with the app."
 
       - name: Install Inno Setup
         shell: pwsh

@@ -118,7 +118,17 @@ def bootstrap(u, log=print):
 
 
 def refresh_eod(u, log=print):
-    fetch_many(sorted(set(u["cash"])), [("1d", "1mo"), ("60m", "5d"), ("5m", "5d")], label="Refreshing today's daily bars", log=log)
+    """Daily bars from NSE's connector when one is set up (Yahoo for any stock it misses), hourly and 5-minute
+    bars from Yahoo."""
+    from . import nse
+    syms = sorted(set(u["cash"]))
+    daily_from_yahoo = syms
+    if nse.available():
+        STATE.update(progress="Getting today's daily bars from NSE", done=0, total=len(syms))
+        daily_from_yahoo = nse.refresh(syms, log=log)
+    fetch_many(syms, [("60m", "5d"), ("5m", "5d")], label="Refreshing hourly and 5-minute bars", log=log)
+    if daily_from_yahoo:
+        fetch_many(daily_from_yahoo, [("1d", "1mo")], label="Refreshing daily bars from Yahoo", log=log)
 
 
 def refresh_today_free(syms, log=print):
