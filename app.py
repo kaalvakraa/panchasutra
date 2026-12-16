@@ -494,7 +494,10 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             # Panchasutra: the 28 filters, the intraday and EOD scans and the score
             if u.path.startswith("/api/ps/"):
-                out = PS.get(u.path, q)
+                try:
+                    out = PS.get(u.path, q)
+                except ValueError as e:              # a bad question (kind, id, number): say what was wrong
+                    return self.send_json({"error": str(e)}, 400)
                 if out is not None:
                     return self.send_json(out)
             # Smart Money

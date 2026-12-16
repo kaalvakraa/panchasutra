@@ -23,7 +23,7 @@ def status():
     return {"data": {**D.STATE}, "source": src, "broker_history": {**BD.STATE},
             "broker_state": AN.STATUS.get("state"), "running": dict(SC.RUNNING), "next_intraday": SCH.STATE["next_intraday"],
             "last": {k: S.latest_scan(k) for k in ("intraday", "eod")}, "settings": st, "explainer": XAI.status(),
-            "error": SCH.STATE["last_error"], "nse": _nse_state(), "jobs": jobs(), "stream": AN.public_status().get("stream"), "sources": AN.sources()}
+            "error": SC.ERRORS["eod"] or SC.ERRORS["intraday"] or SCH.STATE["last_error"], "nse": _nse_state(), "jobs": jobs(), "stream": AN.public_status().get("stream"), "sources": AN.sources()}
 
 
 def _nse_state():
@@ -107,9 +107,20 @@ def get(path, q):
     if path == "/api/ps/filters":
         return {"filters": filter_list()}
     if path == "/api/ps/scan":
-        return scan_view(q.get("kind", "eod"), q.get("id"))
+        kind = q.get("kind", "eod")
+        if kind not in ("eod", "intraday"):
+            raise ValueError("kind must be eod or intraday")
+        if q.get("id") and not str(q["id"]).isdigit():
+            raise ValueError("id must be a scan number")
+        return scan_view(kind, q.get("id"))
     if path == "/api/ps/score":
-        return SCORE.top(q.get("kind", "eod"), int(q.get("n", 10)), why=q.get("why", "1") != "0")
+        kind = q.get("kind", "eod")
+        if kind not in ("eod", "intraday", "combined"):
+            raise ValueError("kind must be eod, intraday or combined")
+        n = q.get("n", "10")
+        if not str(n).isdigit() or not 1 <= int(n) <= 100:
+            raise ValueError("n must be a number from 1 to 100")
+        return SCORE.top(kind, int(n), why=q.get("why", "1") != "0")
     if path == "/api/ps/why":
         kind, sym = q.get("kind", "eod"), q.get("symbol", "").upper()
         if kind not in ("eod", "intraday", "combined") or not sym:
@@ -127,7 +138,7 @@ def post(path, body):
             raise ValueError("kind must be intraday or eod")
         if SC.RUNNING[kind]:
             return {"ok": True, "busy": True}
-        threading.Thread(target=SC.run_now, args=(kind,), kwargs={"refresh": bool(body.get("refresh", True))}, daemon=True).start()
+        threading.Thread(target=SC.run_quiet, args=(kind,), kwargs={"refresh": bool(body.get("refresh", True))}, daemon=True).start()
         return {"ok": True, "started": kind}
     if path == "/api/ps/settings":
         ch = {k: body[k] for k in ("apply_fixes", "disabled", "free_intraday_universe", "eod_time") if k in body}
@@ -135,6 +146,14 @@ def post(path, body):
             ch["disabled"] = [int(x) for x in ch["disabled"]]
         if "free_intraday_universe" in ch and ch["free_intraday_universe"] not in ("fno_stocks", "nse_cash"):
             raise ValueError("free_intraday_universe must be fno_stocks or nse_cash")
+        if "eod_time" in ch:
+            import re
+            m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(ch["eod_time"]).strip())
+            if not m or not (15 * 60 + 30 <= int(m[1]) * 60 + int(m[2]) <= 23 * 60 + 59):
+                raise ValueError("eod_time must be a time from 15:30 to 23:59, like 16:15")
+            ch["eod_time"] = f"{int(m[1]):02d}:{m[2]}"
+        if "apply_fixes" in ch:
+            ch["apply_fixes"] = bool(ch["apply_fixes"])
         return {"ok": True, "settings": SC.save_settings(ch)}
     if path == "/api/ps/stream":
         raw = body.get("list")

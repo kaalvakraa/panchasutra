@@ -19,6 +19,7 @@ SETTINGS = D.DIR / "settings.json"
 DEFAULTS = {"apply_fixes": False, "disabled": [], "free_intraday_universe": "fno_stocks", "eod_time": "16:15"}
 RUNNING = {"intraday": False, "eod": False}
 PROGRESS = {"intraday": {"done": 0, "total": 0}, "eod": {"done": 0, "total": 0}}
+ERRORS = {"intraday": None, "eod": None}     # why the last run of each kind failed (None after a good run)
 _RUN_LOCK = threading.Lock()
 
 
@@ -59,8 +60,14 @@ def _base_tf(f):
     return {"15m": "m15", "1h": "h1"}.get(f["timeframe"], "d")
 
 
-def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, symbols=None):
-    """Run one scan. frames_fn(sym, tfs) -> {tf: indicator table}; defaults to the stored and live bars."""
+class NotOutYet(RuntimeError):
+    """Today's closing prices haven't reached the app yet (NSE publishes them in the evening)."""
+
+
+def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, symbols=None, need_today=False):
+    """Run one scan. frames_fn(sym, tfs) -> {tf: indicator table}; defaults to the stored and live bars.
+    need_today (end of day): refuse to save a scan when most stocks have no daily bar for today yet, so the
+    scheduler tries again later instead of filing yesterday's prices as today's results."""
     started = time.time()
     today = today or M.now_ist().date()
     fl = [f for f in filters() if f["scan"] == kind]
@@ -76,7 +83,7 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
             by_sym.setdefault(s, []).append(f)
     if symbols is not None:
         by_sym = {s: v for s, v in by_sym.items() if s in symbols}
-    hits, stats = [], []
+    hits, stats, fresh = [], [], 0
     prog = PROGRESS.get(kind, {})
     prog.update(done=0, total=len(by_sym))
     for sym, fs in sorted(by_sym.items()):
@@ -90,11 +97,16 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
             continue
         st = {"symbol": sym, "matched": 0, "bull": 0, "bear": 0, "cond_passed": 0, "cond_total": 0, "near": [], "close": None, "rvol": None}
         any_data = False
+        d = fr.get("d")
+        if d is not None and len(d) and _day(d.index[-1]) == today:
+            fresh += 1
         for f in fs:
+            base = fr.get(_base_tf(f))
+            if kind == "intraday" and base is not None and len(base) and _day(base.index[-1]) != today:
+                continue        # no candle from today yet (early, or a holiday): yesterday's bars are not today's signal
             r = E.evaluate(fr, f)
             if r["passed"] or not r["missing"]:
                 any_data = True
-            base = fr.get(_base_tf(f))
             last = base.iloc[-1] if base is not None and len(base) else None
             if last is not None and st["close"] is None:
                 st["close"] = _f(last.get("close"))
@@ -116,6 +128,8 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
                 st["near"].append({"filter_id": f["id"], "missing": miss})
         if any_data:
             stats.append(st)
+    if need_today and kind == "eod" and stats and fresh < len(stats) / 2:
+        raise NotOutYet(f"today's closing prices are in for only {fresh} of {len(stats)} stocks; trying again later")
     as_of = M.now_ist().isoformat(timespec="seconds") if kind == "intraday" else today.isoformat()
     if not save:
         return {"hits": hits, "stats": stats}
@@ -126,12 +140,28 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
     return {"id": sid, "hits": len(hits), "symbols": len(stats), "seconds": round(time.time() - started, 1)}
 
 
+def _day(ts):
+    try:
+        return (ts.tz_convert(M.IST) if ts.tzinfo else ts).date()
+    except AttributeError:
+        return ts.date()
+
+
 def _f(x):
     try:
         x = float(x)
         return None if x != x else round(x, 2)
     except (TypeError, ValueError):
         return None
+
+
+def run_quiet(kind, log=print, refresh=True):
+    """run_now for a background thread: a failure is logged and shown on the status line, not raised."""
+    try:
+        return run_now(kind, log=log, refresh=refresh)
+    except Exception as e:
+        log(f"panchasutra: {kind} scan failed: {e}")
+        return {"error": str(e)[:200]}
 
 
 def run_now(kind, log=print, refresh=True):
@@ -158,9 +188,14 @@ def run_now(kind, log=print, refresh=True):
                 D.refresh_eod(u, log=log)
             from . import nse
             src = f"NSE daily bars ({nse.STATE['source']})" if nse.STATE.get("source") and nse.STATE.get("ok") else "Yahoo daily bars"
-            res = scan("eod", source=src)
+            now = M.now_ist()
+            res = scan("eod", source=src, need_today=refresh and M.is_trading_day(now.date()) and now.hour < 22)
         log(f"panchasutra: {kind} scan done: {res}")
+        ERRORS[kind] = None
         return res
+    except Exception as e:
+        ERRORS[kind] = str(e)[:200]
+        raise
     finally:
         RUNNING[kind] = False
 

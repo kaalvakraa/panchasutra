@@ -113,12 +113,17 @@ def symbols():
 
 def run(log=print, every=3.0):
     last_save = 0
+    unsaved = False
     while True:
         try:
             now = M.now_ist()
             if _DAY["d"] != now.date():
                 _load_day(now.date())
+            if M.market_status(now) != "open" and unsaved:
+                _save()                       # the last minute before the close
+                unsaved = False
             if M.market_status(now) == "open" and AN.enabled():
+                unsaved = True
                 for sym, k in AN.snapshot().items():
                     t = k.get("t") or time.time()
                     if abs(time.time() - t) < 120:
@@ -126,6 +131,7 @@ def run(log=print, every=3.0):
                 if time.time() - last_save > 60:
                     _save()
                     last_save = time.time()
+                    unsaved = False
         except Exception as e:
             log(f"panchasutra live bars: {e}")
         time.sleep(every)

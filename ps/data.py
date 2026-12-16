@@ -19,11 +19,25 @@ DIR.mkdir(parents=True, exist_ok=True)
 UNIV = DIR / "universe.json"
 STATE = {"bootstrap": "idle", "progress": "", "done": 0, "total": 0, "last_fetch": None, "errors": 0, "running": False}
 _LOCK = threading.Lock()
+_COUNT = threading.Lock()
 
 
 # ----------------------------------------------------------------------------- universe
+_UNIV_MEM = {"d": None, "until": 0.0}
+
+
 def universe(refresh=False):
-    """{"fno": [...], "cash": [...]} from NSE's own lists, refreshed weekly. cash = Nifty 500 plus F&O."""
+    """{"fno": [...], "cash": [...]} from NSE's own lists, refreshed weekly. cash = Nifty 500 plus F&O.
+    Kept in memory for a few minutes; when NSE cannot be reached it is not asked again for an hour."""
+    if not refresh and _UNIV_MEM["d"] is not None and time.time() < _UNIV_MEM["until"]:
+        return _UNIV_MEM["d"]
+    d = _universe(refresh)
+    fresh = time.time() - (d.get("fetched") or 0) < 7 * 86400
+    _UNIV_MEM.update(d=d, until=time.time() + (300 if fresh else 3600))
+    return d
+
+
+def _universe(refresh=False):
     try:
         d = json.loads(UNIV.read_text())
         if not refresh and time.time() - d["fetched"] < 7 * 86400 and d.get("fno"):
@@ -81,7 +95,8 @@ def fetch(sym, tf, rng, log=print):
                 log(f"panchasutra: 429 from Yahoo, waiting 60s ({sym} {tf})")
                 time.sleep(60)
                 continue
-            STATE["errors"] += 1
+            with _COUNT:
+                STATE["errors"] += 1
             return False
     return False
 
@@ -94,7 +109,8 @@ def fetch_many(syms, jobs, workers=4, label="", log=print, pause=0.25):
         for tf, rng in jobs:
             fetch(s, tf, rng, log)
             time.sleep(pause)
-        STATE["done"] += 1
+        with _COUNT:
+            STATE["done"] += 1
 
     try:
         with ThreadPoolExecutor(workers) as ex:

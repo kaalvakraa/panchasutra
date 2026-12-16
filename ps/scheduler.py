@@ -14,6 +14,7 @@ from . import store as S
 from . import xai as XAI
 
 STATE = {"next_intraday": None, "last_error": None}
+EOD_RETRY = 20 * 60          # after an end-of-day run that failed, wait this long before trying again
 
 
 def _slot(now):
@@ -28,6 +29,8 @@ def _next_slot(now):
     if not M.is_trading_day(now.date()) or m > 15 * 60 + 30:
         return None
     nxt = max(9 * 60 + 20, (m // 5 + 1) * 5)
+    if nxt > 15 * 60 + 30:
+        return None
     return f"{nxt // 60:02d}:{nxt % 60:02d}"
 
 
@@ -88,27 +91,36 @@ def run(log=print):
         log("panchasutra: first run, downloading price history for the filters (keep the app open, about 20-40 minutes)")
         D.bootstrap(u, log=log)
     if not S.scans("eod", 1):
-        _bg(SC.run_now, "eod", log=log, refresh=False)
+        _bg(SC.run_quiet, "eod", log=log, refresh=False)
     _bg(XAI.train_due, log=log)                  # the SHAP explanation models: trained if missing or a week old
-    done = set()
-    filled_day = None
+    st = {"done": set(), "filled_day": None, "eod_tried": 0.0, "u_day": M.now_ist().date(), "u": u}
     while True:
         try:
-            now = M.now_ist()
-            # once a day, as soon as the broker is live after the open: today's candles so far from its history
-            if (filled_day != now.date() and M.is_trading_day(now.date()) and now.hour * 60 + now.minute >= 9 * 60 + 16
-                    and LIVE.active() and BD.STATE["running"] is False):
-                filled_day = now.date()
-                _bg(_broker_fill, u, log)
-            STATE["next_intraday"] = _next_slot(now)
-            slot = _slot(now) if M.is_trading_day(now.date()) else None
-            if slot and slot not in done and now.second >= 15:
-                done.add(slot)
-                _bg(SC.run_now, "intraday", log=log)
-            if _eod_due(now) and not SC.RUNNING["eod"]:
-                SC.run_now("eod", log=log)
-                _bg(XAI.train_due, log=log)
+            tick(st, M.now_ist(), log)
         except Exception as e:
             STATE["last_error"] = str(e)[:200]
             log(f"panchasutra scheduler: {e}")
         time.sleep(5)
+
+
+def tick(st, now, log=print, clock=time.time):
+    """One pass of the scheduler loop (every 5 s): start whatever is due at `now`."""
+    if now.date() != st["u_day"]:                  # a new day: the stock lists may have changed (refreshed weekly)
+        st["u_day"], st["done"] = now.date(), set()
+        st["u"] = D.universe()
+    u = st["u"]
+    # once a day, as soon as the broker is live after the open: today's candles so far from its history
+    if (st["filled_day"] != now.date() and M.is_trading_day(now.date()) and now.hour * 60 + now.minute >= 9 * 60 + 16
+            and LIVE.active() and BD.STATE["running"] is False):
+        st["filled_day"] = now.date()
+        _bg(_broker_fill, u, log)
+    STATE["next_intraday"] = _next_slot(now)
+    slot = _slot(now) if M.is_trading_day(now.date()) else None
+    if slot and slot not in st["done"] and now.second >= 15:
+        st["done"].add(slot)
+        _bg(SC.run_quiet, "intraday", log=log)
+    if _eod_due(now) and not SC.RUNNING["eod"] and clock() - st["eod_tried"] > EOD_RETRY:
+        st["eod_tried"] = clock()                  # a failed run (network down, say) is retried later, not every 5 s
+        SC.run_now("eod", log=log)
+        STATE["last_error"] = None
+        _bg(XAI.train_due, log=log)

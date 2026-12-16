@@ -4,6 +4,7 @@ import json
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 
 from .data import DIR
 
@@ -27,15 +28,21 @@ CREATE TABLE IF NOT EXISTS explanations (scan_id INTEGER, symbol TEXT, text TEXT
 _READY = False
 
 
+@contextmanager
 def conn():
+    """One connection for one block: committed when the block ends without an error, and always closed."""
     global _READY
     DB.parent.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(DB, timeout=30, check_same_thread=False)
     c.row_factory = sqlite3.Row
-    if not _READY:
-        c.executescript(SCHEMA)
-        _READY = True
-    return c
+    try:
+        if not _READY:
+            c.executescript(SCHEMA)
+            _READY = True
+        with c:
+            yield c
+    finally:
+        c.close()
 
 
 def init():

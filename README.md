@@ -26,8 +26,20 @@ years of daily and six months of hourly history, which takes a while; the screen
 pip install -r requirements.txt
 python engine.py                         # the scanner on its own (no window), at http://127.0.0.1:8810
 python app.py                            # or the full Market Lab server; open http://localhost:8810/panchasutra.html
-python -m pytest -q tests                # filter engine, scans and score
+python -m pytest -q tests                # all tests (about 120, a few seconds)
 ```
+
+### Tests
+- **Unit:** the filter engine and every one of the 28 filters, indicators (RSI, DMI/ADX, Ichimoku, VWAP, Wilder
+  smoothing), score and top 10, SHAP explanations, NSE and broker candles, the connector module.
+- **Edge cases** (`tests/test_reliability.py`): market holidays and weekends, NSE unreachable, early morning before
+  the first candle, new listings with short history, closing prices not out yet, a failed end-of-day run, and a
+  full simulated trading day of the scheduler (75 intraday scans from 09:20 to 15:30, one end-of-day scan).
+- **Integration** (`tests/test_http.py`): the real server on a free port, every Market Lab page, every API route,
+  bad input, blocked cross-site requests, and stored bars to scan to score over HTTP.
+- **App:** `flutter analyze` and `flutter test` in `flutter_app/`.
+- **Windows:** the installer workflow builds the setup, installs it, starts the app and checks that the Market Lab
+  pages load, the engine reaches Ready and stops with the app.
 
 ### The app (Flutter) and the scanner engine
 The Windows app is a native Flutter app (`flutter_app/`). It starts the scanner, `engine.py`

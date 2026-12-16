@@ -28,21 +28,30 @@ def get_json(url, timeout=20):
     return json.loads(get(url, timeout))
 
 
+_HOLI_MEM = {"days": None, "until": 0.0}
+
+
 def holidays():
-    """NSE trading holidays from NSE's public list, refreshed once a week."""
+    """NSE trading holidays from NSE's public list, refreshed once a week. Kept in memory, and a failed download
+    is not tried again for an hour (callers ask every few seconds)."""
+    if _HOLI_MEM["days"] is not None and time.time() < _HOLI_MEM["until"]:
+        return _HOLI_MEM["days"]
     try:
         d = json.loads(HOLI.read_text())
         if time.time() - d["fetched"] < 7 * 86400:
-            return set(d["days"])
+            _HOLI_MEM.update(days=set(d["days"]), until=time.time() + 600)
+            return _HOLI_MEM["days"]
     except Exception:
         d = None
     try:
         rows = get_json("https://www.nseindia.com/api/holiday-master?type=trading", 15).get("CM", [])
         days = sorted({datetime.strptime(r["tradingDate"], "%d-%b-%Y").date().isoformat() for r in rows})
         HOLI.write_text(json.dumps({"days": days, "fetched": time.time()}))
-        return set(days)
+        _HOLI_MEM.update(days=set(days), until=time.time() + 600)
+        return _HOLI_MEM["days"]
     except Exception:
-        return set(d["days"]) if d else set()
+        _HOLI_MEM.update(days=set(d["days"]) if d else set(), until=time.time() + 3600)
+        return _HOLI_MEM["days"]
 
 
 def now_ist():
