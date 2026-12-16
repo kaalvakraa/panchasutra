@@ -59,7 +59,7 @@ python -m pytest -q tests                # all tests (about 120, a few seconds)
   in Microsoft Edge, failing on script or server errors.
 
 ### Self-healing (data only)
-Panchasutra repairs its data, never its own code. With Settings > Health > "Self-healing" on (the default):
+Panchasutra repairs its data, never its own code. With "Self-healing" on in the app's Health section (the default):
 - **Bad prices:** a price that jumps more than 8% from the last one is held until the next price confirms it (a real
   move) or not (dropped).
 - **Silent or stuck feeds:** no prices from the broker for a minute means its stream is restarted with the same
