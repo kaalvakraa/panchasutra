@@ -26,12 +26,15 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
   String? error;
   static bool _envReady = false;
 
+  /// The page viewer is a Windows-only native view; widget tests have no such view, so they skip it.
+  static bool get useWebView => Platform.isWindows && !Platform.environment.containsKey('FLUTTER_TEST');
+
   String get home => '${app.engine.base}${widget.path}';
 
   @override
   void initState() {
     super.initState();
-    if (Platform.isWindows) WidgetsBinding.instance.addPostFrameCallback((_) => _start());
+    if (useWebView) WidgetsBinding.instance.addPostFrameCallback((_) => _start());
   }
 
   Future<void> _start() async {
@@ -95,7 +98,7 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
       ),
     );
     Widget body;
-    if (!Platform.isWindows) {
+    if (!useWebView) {
       body = Message('Market Lab opens inside the app on Windows. Here, open it in your browser.', onRetry: () => openLink(home));
     } else if (error != null) {
       body = Message(error!, error: true, onRetry: () {
