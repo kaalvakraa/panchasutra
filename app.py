@@ -518,6 +518,12 @@ class Handler(SimpleHTTPRequestHandler):
             n = -1
         if not 0 <= n <= 100000:                    # unreadable or too big: answer and drop the connection
             self.close_connection = True
+            left = n if n <= 2_000_000 else 0         # read and drop a body of up to 2 MB first, so the sender gets
+            while left > 0:                           # the answer (Windows resets a socket closed with unread data)
+                got = self.rfile.read(min(left, 65536))
+                if not got:
+                    break
+                left -= len(got)
             return self.send_json({"error": "request too large"}, 413)
         raw = self.rfile.read(n) if n else b""        # always read the whole body, so the next question on this connection starts clean
         if not self._local():
