@@ -65,6 +65,7 @@ class _FiltersScreenState extends State<FiltersScreen> {
     final on = filters.where((f) => f['enabled'] == true).length;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       ScreenHeader(
+        icon: Icons.filter_alt,
         title: 'The 28 filters',
         info: filters.isEmpty
             ? null
@@ -95,7 +96,7 @@ class _FiltersScreenState extends State<FiltersScreen> {
         child: error != null
             ? Message(error!, error: true, onRetry: load)
             : ListView.builder(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
                 itemCount: shown.length,
                 itemBuilder: (_, i) => _FilterCard(shown[i], onToggle: (v) => toggle(shown[i], v)),
               ),

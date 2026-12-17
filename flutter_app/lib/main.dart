@@ -2,6 +2,7 @@
 // (the engine); this app only shows the results, so it stays smooth while a scan runs.
 import 'dart:ui';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
@@ -13,6 +14,7 @@ import 'screens/score.dart';
 import 'screens/health.dart';
 import 'screens/settings.dart';
 import 'state.dart';
+import 'theme.dart';
 import 'widgets.dart';
 
 void main() => runApp(const PanchasutraApp());
@@ -25,16 +27,12 @@ class PanchasutraApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    ThemeData theme(Brightness b) => ThemeData(
-          useMaterial3: true,
-          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2856D8), brightness: b),
-          visualDensity: VisualDensity.compact,
-        );
+    final theme = buildTheme();
     return MaterialApp(
       title: 'Panchasutra',
       debugShowCheckedModeBanner: false,
-      theme: theme(Brightness.light),
-      darkTheme: theme(Brightness.dark),
+      theme: theme,
+      darkTheme: theme,
       themeMode: ThemeMode.dark,
       home: home ?? const StartUp(),
     );
@@ -131,38 +129,78 @@ class _ShellState extends State<Shell> {
     NavigationRailDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: Text('Settings')),
   ];
 
+  void _go(int i) {
+    if (i != tab && i >= 0 && i < _dests.length) setState(() => tab = i);
+  }
+
   @override
   Widget build(BuildContext context) {
-    // Each section is built once and kept, so switching between them is instant.
-    return Scaffold(
-      body: Column(children: [
-        Expanded(
-          child: Row(children: [
-            NavigationRail(
-              selectedIndex: tab,
-              labelType: NavigationRailLabelType.all,
-              onDestinationSelected: (i) => setState(() => tab = i),
-              destinations: _dests,
-            ),
-            const VerticalDivider(width: 1),
+    // Each section is built once and kept, so switching between them is instant. Ctrl+1 to Ctrl+8 jump to a section.
+    return CallbackShortcuts(
+      bindings: {
+        for (var i = 0; i < _dests.length; i++)
+          SingleActivator(LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i), control: true): () => _go(i),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          body: Column(children: [
             Expanded(
-              child: IndexedStack(index: tab, children: const [
-                MarketLabScreen(),
-                ScoreScreen(),
-                ScanScreen(kind: 'intraday'),
-                ScanScreen(kind: 'eod'),
-                FiltersScreen(),
-                ConnectorsScreen(),
-                HealthScreen(),
-                SettingsScreen(),
+              child: Row(children: [
+                NavigationRail(
+                  selectedIndex: tab,
+                  labelType: NavigationRailLabelType.all,
+                  minWidth: 84,
+                  groupAlignment: -1,
+                  leading: const Padding(padding: EdgeInsets.only(top: Gap.sm, bottom: Gap.md), child: _Brand()),
+                  onDestinationSelected: _go,
+                  destinations: _dests,
+                ),
+                const VerticalDivider(width: 1),
+                Expanded(
+                  child: IndexedStack(index: tab, children: [
+                    for (final (i, w) in const <Widget>[
+                      MarketLabScreen(),
+                      ScoreScreen(),
+                      ScanScreen(kind: 'intraday'),
+                      ScanScreen(kind: 'eod'),
+                      FiltersScreen(),
+                      ConnectorsScreen(),
+                      HealthScreen(),
+                      SettingsScreen(),
+                    ].indexed)
+                      // a hidden section neither paints nor ticks its animations
+                      TickerMode(enabled: i == tab, child: RepaintBoundary(child: w)),
+                  ]),
+                ),
               ]),
             ),
+            const StatusBar(),
           ]),
         ),
-        const StatusBar(),
-      ]),
+      ),
     );
   }
+}
+
+/// The mark at the top of the side bar.
+class _Brand extends StatelessWidget {
+  const _Brand();
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: 'Panchasutra',
+        child: Container(
+          width: 40,
+          height: 40,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(colors: [Color(0xFF2856D8), Color(0xFF7AA2FF)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+            borderRadius: BorderRadius.circular(Radii.md),
+          ),
+          child: const Text('P5', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Colors.white, letterSpacing: -0.5)),
+        ),
+      );
 }
 
 /// One line at the bottom: where prices come from, the next intraday scan, downloads and problems.
@@ -182,8 +220,9 @@ class StatusBar extends StatelessWidget {
     final err = app.error ?? (s['error'] as String?);
     return Material(
       color: t.colorScheme.surfaceContainer,
+      shape: const Border(top: BorderSide(color: Palette.border)),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: Gap.lg, vertical: 6),
         child: Row(children: [
           Icon(Icons.circle, size: 10, color: app.error != null ? bearColor : bullColor),
           const SizedBox(width: 8),
@@ -194,11 +233,13 @@ class StatusBar extends StatelessWidget {
                 style: t.textTheme.bodySmall?.copyWith(color: err != null ? t.colorScheme.error : null)),
           ),
           for (final j in jobs.take(2))
-            Padding(
-              padding: const EdgeInsets.only(left: 16),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 440),
-                child: PercentBar(dense: true, fraction: (j['percent'] as num? ?? 0) / 100, label: '${j['label']} (${j['done']} of ${j['total']})'),
+            Flexible(
+              child: Padding(
+                padding: const EdgeInsets.only(left: 16),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
+                  child: PercentBar(dense: true, fraction: (j['percent'] as num? ?? 0) / 100, label: '${j['label']} (${j['done']} of ${j['total']})'),
+                ),
               ),
             ),
           if (jobs.length > 2) Padding(padding: const EdgeInsets.only(left: 8), child: Text('+${jobs.length - 2} more', style: t.textTheme.bodySmall)),

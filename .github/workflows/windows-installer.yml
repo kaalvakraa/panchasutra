@@ -166,3 +166,25 @@ jobs:
         with:
           name: market-lab-screenshots
           path: shots
+
+  # Frame timings (profile build on Windows) for scrolling the big lists and switching sections, on the redesign
+  # and on the app as it was before it, so the smoothness change is measured, not guessed.
+  smoothness:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+      - name: Frame timings, now and before the redesign
+        shell: pwsh
+        run: ./packaging/perf_ci.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frame-timings
+          path: ${{ runner.temp }}/perf-*.json

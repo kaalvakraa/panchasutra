@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:http/http.dart' as http;
 
@@ -109,10 +110,16 @@ class Engine {
 
   static const _headers = {'Content-Type': 'application/json', 'X-Requested-With': 'marketlab'};
 
-  dynamic _decode(http.Response r) {
+  /// Answers bigger than this are decoded on a background thread, so a long scan list never stalls a frame.
+  static const bigAnswer = 64 * 1024;
+
+  static Object? _parse(List<int> bytes) => jsonDecode(utf8.decode(bytes));
+
+  Future<dynamic> _decode(http.Response r) async {
     Object? j;
     try {
-      j = jsonDecode(utf8.decode(r.bodyBytes));
+      final bytes = r.bodyBytes;
+      j = bytes.length > bigAnswer ? await Isolate.run(() => _parse(bytes)) : _parse(bytes);
     } catch (_) {
       throw ApiError('The scanner sent an answer the app does not understand (${r.statusCode}).');
     }
@@ -126,7 +133,7 @@ class Engine {
   Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) async {
     try {
       final r = await _client.get(Uri.parse('$base$path').replace(queryParameters: query)).timeout(const Duration(seconds: 30));
-      return Map<String, dynamic>.from(_decode(r) as Map);
+      return Map<String, dynamic>.from(await _decode(r) as Map);
     } on ApiError {
       rethrow;
     } on TimeoutException {
@@ -141,7 +148,7 @@ class Engine {
       final r = await _client
           .post(Uri.parse('$base$path'), headers: _headers, body: jsonEncode(body))
           .timeout(const Duration(seconds: 60));
-      return Map<String, dynamic>.from(_decode(r) as Map);
+      return Map<String, dynamic>.from(await _decode(r) as Map);
     } on ApiError {
       rethrow;
     } on TimeoutException {

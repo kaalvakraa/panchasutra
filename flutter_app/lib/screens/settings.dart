@@ -169,9 +169,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const ScreenHeader(title: 'Settings'),
+      const ScreenHeader(icon: Icons.settings, title: 'Settings'),
       Expanded(
-        child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 32), children: [
+        child: ListView(padding: const EdgeInsets.fromLTRB(24, 4, 24, 32), children: [
           _brokerCard(context),
           _streamCard(context),
           _scanCard(context),

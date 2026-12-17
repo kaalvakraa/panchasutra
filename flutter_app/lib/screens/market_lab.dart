@@ -59,6 +59,7 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
       await c.setPopupWindowPolicy(WebviewPopupWindowPolicy.allow);
       await c.setBackgroundColor(Colors.transparent);
       await c.loadUrl(home);
+      if (!_shown) await c.suspend().catchError((Object _) {});
       if (mounted) setState(() => web = c);
     } catch (e) {
       if (mounted) {
@@ -66,6 +67,21 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
             'If it is missing, install "WebView2 Runtime" from Microsoft. ($e)');
       }
     }
+  }
+
+  /// Market Lab sits in a stack with the other sections. When another section is in front, the page viewer is
+  /// suspended (its timers and polls stop, and it uses no processor time); it resumes when Market Lab is shown.
+  bool _shown = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final shown = TickerMode.valuesOf(context).enabled;
+    if (shown == _shown) return;
+    _shown = shown;
+    final c = web;
+    if (c == null) return;
+    (shown ? c.resume() : c.suspend()).catchError((Object _) {});
   }
 
   @override

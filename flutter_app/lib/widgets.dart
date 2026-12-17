@@ -3,10 +3,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'state.dart';
+import 'theme.dart';
 
-const bullColor = Color(0xFF3CCF7C);
-const bearColor = Color(0xFFFF6B6B);
-const liveColor = Color(0xFF5AB0FF);
+const bullColor = Palette.bull;
+const bearColor = Palette.bear;
+const liveColor = Palette.live;
 
 String fmtNum(Object? v, [int digits = 2]) {
   if (v is! num) return '';
@@ -55,12 +56,16 @@ class Pill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = color ?? Theme.of(context).colorScheme.onSurfaceVariant;
+    final c = color ?? Palette.text2;
     return Container(
       margin: const EdgeInsets.only(right: 6, top: 2, bottom: 2),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(border: Border.all(color: c.withValues(alpha: 0.6)), borderRadius: BorderRadius.circular(20)),
-      child: Text(text, style: TextStyle(fontSize: 12, color: c)),
+      decoration: BoxDecoration(
+        color: color == null ? Palette.card2 : Palette.tint(c),
+        border: Border.all(color: color == null ? Palette.border : c.withValues(alpha: 0.35)),
+        borderRadius: BorderRadius.circular(Radii.pill),
+      ),
+      child: Text(text, style: TextStyle(fontSize: 12, height: 1.3, color: c, fontWeight: FontWeight.w500)),
     );
   }
 }
@@ -146,28 +151,99 @@ class Message extends StatelessWidget {
 
 /// The bar at the top of each screen: a title, a line of facts and optional buttons.
 class ScreenHeader extends StatelessWidget {
-  const ScreenHeader({super.key, required this.title, this.info, this.actions = const []});
+  const ScreenHeader({super.key, required this.title, this.info, this.actions = const [], this.icon});
   final String title;
   final String? info;
   final List<Widget> actions;
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 16, 8),
-      child: Row(children: [
+      padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.lg + 2, Gap.xl, Gap.md),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+        if (icon != null) ...[
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(color: Palette.tint(Palette.accent, 0.18), borderRadius: BorderRadius.circular(Radii.md)),
+            child: Icon(icon, size: 20, color: Palette.accent),
+          ),
+          const SizedBox(width: Gap.md),
+        ],
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: t.textTheme.titleLarge),
+            Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.textTheme.titleLarge),
             if (info != null && info!.isNotEmpty)
-              Padding(padding: const EdgeInsets.only(top: 2), child: Text(info!, style: t.textTheme.bodySmall)),
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Tooltip(
+                  message: info!,
+                  child: Text(info!, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.textTheme.bodySmall),
+                ),
+              ),
           ]),
         ),
-        ...actions,
+        if (actions.isNotEmpty)
+          Flexible(
+            flex: 0,
+            child: ConstrainedBox(
+              // On a narrow window the actions wrap onto a second line rather than run off the edge.
+              constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.55),
+              child: Padding(
+                padding: const EdgeInsets.only(left: Gap.sm),
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: Gap.sm,
+                  runSpacing: Gap.sm,
+                  children: actions,
+                ),
+              ),
+            ),
+          ),
       ]),
     );
   }
+}
+
+/// A small figure with its label, for the summary row above a list ("Hits 12").
+class Stat extends StatelessWidget {
+  const Stat(this.label, this.value, {super.key, this.color});
+  final String label;
+  final String value;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: Gap.md, vertical: Gap.sm),
+      decoration: BoxDecoration(color: Palette.card, border: Border.all(color: Palette.border), borderRadius: BorderRadius.circular(Radii.md)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text(label.toUpperCase(), style: t.textTheme.labelSmall),
+        const SizedBox(height: 2),
+        Text(value, style: t.textTheme.titleMedium?.copyWith(color: color, fontFeatures: tabular)),
+      ]),
+    );
+  }
+}
+
+/// A heading above a group of things on a screen ("PRICE SOURCES").
+class SectionLabel extends StatelessWidget {
+  const SectionLabel(this.text, {super.key, this.trailing});
+  final String text;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: Gap.lg, bottom: Gap.sm),
+        child: Row(children: [
+          Expanded(child: Text(text.toUpperCase(), style: Theme.of(context).textTheme.labelSmall)),
+          ?trailing,
+        ]),
+      );
 }
 
 /// A progress bar with its percentage, and what it is doing above it.

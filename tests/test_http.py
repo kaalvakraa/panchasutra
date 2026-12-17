@@ -165,3 +165,20 @@ def test_pages_outside_the_web_folder_are_not_served(base):
     r = c.getresponse()
     assert r.status in (400, 403, 404) or b"import" not in r.read()
     c.close()
+
+
+@pytest.mark.parametrize("page", ["/", "/smart.html", "/sector.html", "/lab.html", "/panchasutra.html"])
+def test_every_page_loads_the_shared_finish_first(base, page):
+    with urllib.request.urlopen(base + page) as r:
+        html = r.read().decode("utf-8")
+    head = html[: html.lower().index("</head>")]
+    assert '<link rel="stylesheet" href="/polish.css">' in head
+    # the pause-while-hidden helper must run before any of the page's own scripts start their timers
+    assert head.index("/polish.js") < head.index("<script>") if "<script>" in head else True
+
+
+@pytest.mark.parametrize("path,kind", [("/polish.css", "text/css"), ("/polish.js", "javascript")])
+def test_the_shared_finish_files_are_served(base, path, kind):
+    with urllib.request.urlopen(base + path) as r:
+        assert r.status == 200 and kind in r.headers.get("Content-Type", "")
+        assert len(r.read()) > 200

@@ -80,13 +80,42 @@ The Windows app is a native Flutter app (`flutter_app/`). It starts the scanner,
 (`engine\panchasutra-engine.exe` in the installed app), as a separate background program and reads the results
 from it, so the window stays smooth while a scan or a history download runs. The engine closes when the app
 closes. The **Market Lab** section shows every original Market Lab page (dashboard, Smart Money, Sector Map, Swing
-Lab, live prices and broker setup) unchanged, through Microsoft Edge WebView2, and the engine runs Market Lab's
+Lab, live prices and broker setup) with all their features, through Microsoft Edge WebView2, and the engine runs Market Lab's
 background work as before (`python engine.py --scanner-only` leaves it out). Start-up, price downloads, NSE prices,
 scans and model training show a progress bar with a percentage at the bottom of the window.
 
 To run the app from source: install Flutter, start `python engine.py`, then in `flutter_app/` run
 `flutter run -d windows` (it finds the engine on port 8810; or set `PANCHASUTRA_REPO` to this folder and it
 starts `engine.py` itself).
+
+### Speed and smoothness
+Measured with `python -m ps.speedbench --stocks 300` (300 made-up stocks, same machine), before and after the
+December polish:
+
+| | Before | After |
+|---|---|---|
+| Intraday scan | 9.6 s | 2.5 s |
+| End-of-day scan | 6.2 s | 3.1 s |
+| Top 10 answer | 24 ms | 7 ms |
+| 28 filters answer sent | 15.3 KB | 2.5 KB (gzip) |
+| Smart Money page sent | 106 KB | 33 KB (gzip) |
+| Connections for 300 asks | 300 | 1 (kept open) |
+
+What changed: indicators are computed with numpy, stored price tables stay in memory once read, the engine keeps
+connections open and gzips its answers and pages, Yahoo downloads reuse one connection per thread with gzip and
+run 6 at a time, and one shared pause handles Yahoo's "too many requests". In the app, long lists are built
+lazily (only the rows on screen), big answers are decoded off the main thread, the window redraws only when the
+engine's status really changed, hidden sections stop animating, and Market Lab is suspended while another
+section is open (its pages also skip their timers while hidden, and catch up when shown).
+CI runs the same speed test on the code before and after, and a profile-mode frame-timing test on Windows
+(`flutter_app/perf/`) on both the old and new app.
+
+### The look
+A dark theme with one set of colours, spacing and corner sizes (`flutter_app/lib/theme.dart`); all text meets
+WCAG AA contrast. Top 10 shows all ten stocks at once with the chosen one's details beside them (arrow keys move
+through the list); the scan lists have column labels, a stock search, a "hide filters with no hits" switch and
+summary figures; Ctrl+1 to Ctrl+8 switch sections. Every Market Lab page keeps its layout and features and gets a
+shared finishing layer (`web/polish.css`, `web/polish.js`). Pictures: `docs/design/`.
 
 ### Connectors (NSE's data servers)
 The **Connectors** section lists data servers that speak MCP (the Model Context Protocol). Add one by name and

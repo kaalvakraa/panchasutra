@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
 import '../state.dart';
+import '../theme.dart';
 import '../widgets.dart';
 
 class HealthScreen extends StatefulWidget {
@@ -74,6 +75,7 @@ class _HealthScreenState extends State<HealthScreen> {
       children: [
         ScreenHeader(
           title: 'Health',
+          icon: Icons.health_and_safety,
           info: on
               ? 'Self-healing is on: bad prices are dropped, gaps filled from Yahoo, a silent broker stream restarted, and '
                     'signals on doubtful prices ${d['hold'] == true ? 'held back' : 'marked'}. ${events.length} events today.'
@@ -81,57 +83,69 @@ class _HealthScreenState extends State<HealthScreen> {
           actions: [IconButton(tooltip: 'Refresh', onPressed: load, icon: const Icon(Icons.refresh))],
         ),
         Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-            children: [
-              Card(
-                child: Column(
+          // a CustomScrollView builds the day's events only as they scroll into view (there can be hundreds)
+          child: CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.xs, Gap.xl, 0),
+                sliver: SliverList.list(
                   children: [
-                    SwitchListTile(
-                      title: const Text('Self-healing'),
-                      subtitle: const Text(
-                        'Check and repair prices, switch sources when one fails, retrain the model when the market drifts',
+                    Card(
+                      child: Column(
+                        children: [
+                          SwitchListTile(
+                            title: const Text('Self-healing'),
+                            subtitle: const Text(
+                              'Check and repair prices, switch sources when one fails, retrain the model when the market drifts',
+                            ),
+                            value: on,
+                            onChanged: (v) => setOpt('heal', v),
+                          ),
+                          const Divider(indent: Gap.lg, endIndent: Gap.lg),
+                          SwitchListTile(
+                            title: const Text('Hold back signals on doubtful prices'),
+                            subtitle: const Text(
+                              'Off: such signals are shown with a "suspect prices" mark. On: they are left out of the scan.',
+                            ),
+                            value: d['hold'] == true,
+                            onChanged: on ? (v) => setOpt('heal_hold', v) : null,
+                          ),
+                        ],
                       ),
-                      value: on,
-                      onChanged: (v) => setOpt('heal', v),
                     ),
-                    SwitchListTile(
-                      title: const Text('Hold back signals on doubtful prices'),
-                      subtitle: const Text(
-                        'Off: such signals are shown with a "suspect prices" mark. On: they are left out of the scan.',
+                    const SectionLabel('Price sources'),
+                    Wrap(
+                      children: [
+                        for (final e in sources.entries) _SourceChip(e.key, Map<String, dynamic>.from(e.value as Map)),
+                      ],
+                    ),
+                    if (suspect.isNotEmpty) ...[
+                      SectionLabel('Stocks with prices in doubt (${suspect.length})'),
+                      Card(
+                        child: Column(children: [
+                          for (final s in suspect)
+                            ListTile(
+                              dense: true,
+                              leading: const Icon(Icons.report_problem_outlined, color: Palette.warn),
+                              title: Text('${s['symbol']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                              subtitle: Text('${s['why']} (${s['kind'] == 'eod' ? 'end of day' : 'intraday'})'),
+                            ),
+                        ]),
                       ),
-                      value: d['hold'] == true,
-                      onChanged: on ? (v) => setOpt('heal_hold', v) : null,
-                    ),
+                    ],
+                    const SectionLabel('What self-healing did today'),
+                    if (events.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.all(Gap.md),
+                        child: Text('Nothing yet: every price so far looked right.', style: t.textTheme.bodySmall),
+                      ),
                   ],
                 ),
               ),
-              const SizedBox(height: 8),
-              Text('Price sources', style: t.textTheme.titleSmall),
-              Wrap(
-                children: [
-                  for (final e in sources.entries) _SourceChip(e.key, Map<String, dynamic>.from(e.value as Map)),
-                ],
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, Gap.xl),
+                sliver: SliverList.builder(itemCount: events.length, itemBuilder: (_, i) => _EventRow(events[i])),
               ),
-              if (suspect.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text('Stocks with prices in doubt (${suspect.length})', style: t.textTheme.titleSmall),
-                for (final s in suspect)
-                  ListTile(
-                    dense: true,
-                    leading: Icon(Icons.report_problem_outlined, color: t.colorScheme.error),
-                    title: Text('${s['symbol']}'),
-                    subtitle: Text('${s['why']} (${s['kind'] == 'eod' ? 'end of day' : 'intraday'})'),
-                  ),
-              ],
-              const SizedBox(height: 12),
-              Text('What self-healing did today', style: t.textTheme.titleSmall),
-              if (events.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Text('Nothing yet: every price so far looked right.', style: t.textTheme.bodySmall),
-                ),
-              for (final e in events) _EventRow(e),
             ],
           ),
         ),
@@ -160,8 +174,8 @@ class _SourceChip extends StatelessWidget {
         }[state] ??
         state;
     final color = state == 'ok'
-        ? liveColor
-        : (state == 'down' ? cs.error : (state == 'recovering' ? Colors.orange : cs.onSurfaceVariant));
+        ? Palette.bull
+        : (state == 'down' ? cs.error : (state == 'recovering' ? Palette.warn : cs.onSurfaceVariant));
     return Tooltip(
       message: '${s['why'] ?? ''}',
       child: Pill('$label: $words', color: color),
@@ -180,9 +194,10 @@ class _EventRow extends StatelessWidget {
     final icon = level == 'info'
         ? Icons.check_circle_outline
         : (level == 'guard' ? Icons.shield_outlined : Icons.build_circle_outlined);
-    final color = level == 'info' ? liveColor : (level == 'guard' ? Colors.orange : t.colorScheme.primary);
+    final color = level == 'info' ? Palette.bull : (level == 'guard' ? Palette.warn : Palette.accent);
     return ListTile(
       dense: true,
+      shape: const Border(bottom: BorderSide(color: Palette.border)),
       leading: Icon(icon, color: color),
       title: Text(e['symbol'] != null ? '${e['symbol']}: ${e['what']}' : '${e['what']}'),
       subtitle: Text('${e['done']}'),

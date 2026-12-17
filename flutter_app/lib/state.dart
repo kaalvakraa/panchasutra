@@ -1,5 +1,6 @@
 // The engine's status, read every few seconds and shared by every screen.
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -13,6 +14,15 @@ class AppState extends ChangeNotifier {
   String? error;
   Timer? _timer, _fast;
   bool _busy = false, _fastBusy = false;
+  String _seen = '';
+
+  /// Tells the screens only when something they show changed, so a quiet poll rebuilds nothing.
+  void _changed() {
+    final now = '${error ?? ''}|${jsonEncode(status)}';
+    if (now == _seen) return;
+    _seen = now;
+    notifyListeners();
+  }
 
   /// Bumped when a scan finishes, so the open screen reloads its results.
   final ValueNotifier<int> scansDone = ValueNotifier(0);
@@ -33,7 +43,7 @@ class AppState extends ChangeNotifier {
     try {
       final p = await engine.get('/api/ps/progress');
       status = {...status, 'jobs': p['jobs']};
-      notifyListeners();
+      _changed();
     } catch (_) {
     } finally {
       _fastBusy = false;
@@ -54,7 +64,7 @@ class AppState extends ChangeNotifier {
       error = e.toString();
     } finally {
       _busy = false;
-      notifyListeners();
+      _changed();
     }
   }
 

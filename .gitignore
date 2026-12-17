@@ -8,3 +8,6 @@ settings.json
 secrets.json
 .env
 .coverage
+
+# local screenshots from test/shots (SHOTS=1)
+flutter_app/test/shots/out/

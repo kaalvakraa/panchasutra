@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -207,16 +208,40 @@ void main() {
     await t.tap(find.text('Top 10'));
     await t.pumpAndSettle();
     expect(find.text('Top 10 score'), findsOneWidget);
-    expect(find.text('RELIANCE'), findsOneWidget);
+    // all ten in the ranked list, the first one's details beside it
+    for (final s in ['RELIANCE', 'STOCK2', 'STOCK10']) {
+      expect(find.text(s), findsWidgets);
+    }
     expect(find.text('live stream'), findsOneWidget);
-    expect(find.text('Why, by SHAP'), findsWidgets);
-    expect(find.textContaining('61% chance'), findsWidgets);
-    expect(find.text('+5.1 pts'), findsWidgets);
-    expect(find.text('-1.0 pts'), findsWidgets);
+    expect(find.text('Why, by SHAP'), findsOneWidget);
+    expect(find.textContaining('61% chance'), findsOneWidget);
+    expect(find.text('+5.1 pts'), findsOneWidget);
+    expect(find.text('-1.0 pts'), findsOneWidget);
+    expect(find.text('#4 Daily breakout'), findsOneWidget);
+    expect(find.textContaining('One condition short'), findsOneWidget);
+    await t.tap(find.text('STOCK2'));
+    await t.pumpAndSettle();
     expect(find.textContaining('model is not trained yet'), findsOneWidget);
+    // the arrow keys move through the list
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await t.pumpAndSettle();
+    expect(find.textContaining('61% chance'), findsOneWidget);
+    expect(find.text('STOCK3'), findsNWidgets(2));
     await t.tap(find.text('Both'));
     await t.pumpAndSettle();
+    expect(find.text('RELIANCE'), findsWidgets);
+  });
+
+  testWidgets('top 10 on a narrow window shows one card per stock', (t) async {
+    await pumpApp(t);
+    t.view.physicalSize = const Size(1050, 1000);
+    await t.tap(find.text('Top 10'));
+    await t.pumpAndSettle();
     expect(find.text('RELIANCE'), findsOneWidget);
+    expect(find.text('Why, by SHAP, and the matched filters'), findsWidgets);
+    await t.tap(find.text('Why, by SHAP, and the matched filters').first);
+    await t.pumpAndSettle();
+    expect(find.textContaining('61% chance'), findsOneWidget);
   });
 
   testWidgets('intraday and end of day scans list the hits and run on demand', (t) async {
@@ -225,8 +250,27 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Intraday scan (every 5 minutes)'), findsOneWidget);
     expect(find.textContaining('#1 Opening range breakout'), findsOneWidget);
-    expect(find.text('TCS  '), findsOneWidget);
+    expect(find.text('TCS'), findsOneWidget);
     expect(find.text('polled'), findsOneWidget);
+    expect(find.text('STOCK'), findsOneWidget);                       // column labels
+    expect(find.text('1 condition'), findsOneWidget);
+    await t.tap(find.text('TCS'));
+    await t.pumpAndSettle();
+    expect(find.text('Self-healing marked this signal: broker and Yahoo prices 4.0% apart.'), findsOneWidget);
+    expect(find.textContaining('Close > first 15-minute high'), findsOneWidget);
+    // search and hiding empty filters
+    await t.enterText(find.widgetWithText(TextField, 'Find a stock'), 'INFY');
+    await t.pumpAndSettle();
+    expect(find.text('TCS'), findsNothing);
+    await t.enterText(find.widgetWithText(TextField, 'Find a stock'), '');
+    await t.tap(find.text('Hide filters with no hits'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('#2 Hourly squeeze'), findsNothing);
+    expect(find.text('TCS'), findsOneWidget);
+    // folding a filter
+    await t.tap(find.textContaining('#1 Opening range breakout'));
+    await t.pumpAndSettle();
+    expect(find.text('TCS'), findsNothing);
     await t.tap(find.text('Run now').hitTestable());
     await t.pumpAndSettle();
     expect(fake.posts['/api/ps/run'], {'kind': 'intraday'});

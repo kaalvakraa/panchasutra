@@ -103,9 +103,9 @@ class _ConnectorsScreenState extends State<ConnectorsScreen> {
     final src = data['eod_source'] as Map?;
     final nse = (data['nse'] as Map?) ?? const {};
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const ScreenHeader(title: 'Connectors', info: 'Data servers (MCP) the app can use. Add one by name and address, then test it to see what it offers.'),
+      const ScreenHeader(icon: Icons.hub, title: 'Connectors', info: 'Data servers (MCP) the app can use. Add one by name and address, then test it to see what it offers.'),
       Expanded(
-        child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
+        child: ListView(padding: const EdgeInsets.fromLTRB(24, 4, 24, 24), children: [
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
