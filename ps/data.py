@@ -7,8 +7,10 @@ import json
 import threading
 import time
 import urllib.parse
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
+import numpy as np
 import pandas as pd
 
 from lab import bars as B
@@ -82,8 +84,20 @@ def _download(sym, tf, rng):
     return df[~df.index.duplicated(keep="last")]
 
 
+_GATE = {"until": 0.0}                       # after a 429 every download thread waits, not just the one that saw it
+
+
+def _wait_gate():
+    while True:
+        left = _GATE["until"] - time.time()
+        if left <= 0:
+            return
+        time.sleep(min(left, 1.0))
+
+
 def fetch(sym, tf, rng, log=print):
     for attempt in range(4):
+        _wait_gate()
         try:
             df = _download(sym, tf, rng)
             if df is not None and len(df):
@@ -92,8 +106,10 @@ def fetch(sym, tf, rng, log=print):
             return True
         except Exception as e:
             if "429" in str(e):
-                log(f"panchasutra: 429 from Yahoo, waiting 60s ({sym} {tf})")
-                time.sleep(60)
+                with _COUNT:
+                    if _GATE["until"] < time.time():
+                        log(f"panchasutra: 429 from Yahoo, pausing downloads for 60s ({sym} {tf})")
+                    _GATE["until"] = max(_GATE["until"], time.time() + 60)
                 continue
             with _COUNT:
                 STATE["errors"] += 1
@@ -101,8 +117,9 @@ def fetch(sym, tf, rng, log=print):
     return False
 
 
-def fetch_many(syms, jobs, workers=4, label="", log=print, pause=0.25):
-    """jobs: [(tf, range)]. Runs a few symbols at a time, with a short pause per request."""
+def fetch_many(syms, jobs, workers=6, label="", log=print, pause=0.1):
+    """jobs: [(tf, range)]. Runs a few symbols at a time over reused connections, with a short pause per request;
+    a 429 (too many requests) pauses every thread for a minute."""
     STATE.update(done=0, total=len(syms), progress=label, running=True)
 
     def one(s):
@@ -155,7 +172,24 @@ def refresh_today_free(syms, log=print):
 
 
 # ----------------------------------------------------------------------------- frames
+_BARS = OrderedDict()        # (symbol, timeframe) -> (file time, file size, table): stored bars kept in memory
+_BARS_MAX = 2400             # tables (about 500 stocks with three timeframes, plus room)
+
+
 def _load(sym, tf):
+    """Stored bars, oldest first, in IST. Kept in memory and read again only when the file changes on disk, so the
+    scan every 5 minutes does not unpickle every stock's history again."""
+    p = B.path(sym, tf)
+    try:
+        st = p.stat()
+    except OSError:
+        _BARS.pop((sym, tf), None)
+        return None
+    key = (sym, tf)
+    hit = _BARS.get(key)
+    if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+        _BARS.move_to_end(key)
+        return hit[2]
     df = B.load(sym, tf)
     if df is None or not len(df):
         return None
@@ -163,13 +197,35 @@ def _load(sym, tf):
         df.index = df.index.tz_localize(M.IST)
     else:
         df.index = df.index.tz_convert(M.IST)
-    return df.sort_index()
+    df = df.sort_index()
+    with _LOCK:
+        _BARS[key] = (st.st_mtime_ns, st.st_size, df)
+        while len(_BARS) > _BARS_MAX:
+            _BARS.popitem(last=False)
+    return df
 
 
 def _resample(df, rule, offset=None):
-    agg = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
-    out = df.resample(rule, label="left", closed="left", offset=offset).agg(agg)
-    return out.dropna(subset=["close"])
+    """Bars of `rule` (like "15min") from shorter bars, labelled by their start, in the bars' own clock (IST). Done
+    with numpy on sorted bars; tables with a missing price go through pandas' resample instead."""
+    cols = ("open", "high", "low", "close", "volume")
+    if not len(df) or df[["open", "high", "low", "close"]].isna().to_numpy().any() or not df.index.is_monotonic_increasing:
+        agg = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+        out = df.resample(rule, label="left", closed="left", offset=offset).agg(agg)
+        return out.dropna(subset=["close"])
+    step = pd.Timedelta(rule).value
+    off = pd.Timedelta(offset).value if offset else 0
+    tz = df.index.tz
+    wall = (df.index.tz_localize(None) if tz is not None else df.index).as_unit("ns").asi8
+    bucket = (wall - off) // step * step + off
+    starts = np.flatnonzero(np.r_[True, bucket[1:] != bucket[:-1]])
+    ends = np.r_[starts[1:], len(bucket)] - 1
+    o, h, l, c, v = (df[k].to_numpy(dtype=float) for k in cols)
+    idx = pd.DatetimeIndex(bucket[starts].astype("datetime64[ns]")).as_unit(df.index.unit)
+    if tz is not None:
+        idx = idx.tz_localize(tz)
+    return pd.DataFrame({"open": o[starts], "high": np.maximum.reduceat(h, starts), "low": np.minimum.reduceat(l, starts),
+                         "close": c[ends], "volume": np.add.reduceat(np.nan_to_num(v), starts)}, index=idx)
 
 
 def _period(d, freq):

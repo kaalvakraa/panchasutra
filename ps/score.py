@@ -45,8 +45,21 @@ def explain(entry):
     return " ".join(parts)
 
 
-def _applicable(sym, kind, fl, u):
-    return [f for f in fl if f["scan"] == kind and f.get("in_score", True) and sym in set(D.members(u, f["universe"]))]
+def _applicable(sym, kind, fl, u, members=None):
+    """Filters of this scan kind that count in the score and whose universe holds `sym`. `members` caches each
+    universe's set of symbols, so a scan of hundreds of stocks builds every set once instead of once per stock."""
+    if members is None:
+        members = {}
+    out = []
+    for f in fl:
+        if f["scan"] != kind or not f.get("in_score", True):
+            continue
+        m = members.get(f["universe"])
+        if m is None:
+            m = members[f["universe"]] = set(D.members(u, f["universe"]))
+        if sym in m:
+            out.append(f)
+    return out
 
 
 def top(kind="eod", n=10, scan_id=None, why=False):
@@ -63,6 +76,7 @@ def top(kind="eod", n=10, scan_id=None, why=False):
     if not scans:
         return {"kind": kind, "scans": [], "top": []}
     agg = {}
+    members = {}
     for s in scans:
         hits = S.hits(s["id"])
         for st in S.stats(s["id"]):
@@ -70,7 +84,7 @@ def top(kind="eod", n=10, scan_id=None, why=False):
                                                "close": st["close"], "rvol": st["rvol"], "filters": [], "near": [], "of": 0})
             for key in ("matched", "bull", "bear", "cond_passed", "cond_total"):
                 a[key] += st[key] or 0
-            a["of"] += len(_applicable(st["symbol"], s["kind"], fl.values(), u))
+            a["of"] += len(_applicable(st["symbol"], s["kind"], fl.values(), u, members))
             if a["rvol"] is None:
                 a["rvol"] = st["rvol"]
             for nm in st["near"]:

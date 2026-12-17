@@ -1,7 +1,12 @@
 """NSE clock in IST (hours, holidays) and plain HTTP helpers shared by the app."""
+import gzip
+import http.client
 import json
 import os
+import ssl
+import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime
@@ -18,10 +23,60 @@ DATA.mkdir(parents=True, exist_ok=True)
 HOLI = DATA / "holidays.json"
 
 
-def get(url, timeout=20):
-    req = urllib.request.Request(url, headers=UA)
+_POOL = threading.local()                  # each download thread keeps one open connection per website
+
+
+def _plain_get(url, timeout):
+    """The simple way: a new connection for every request (used behind a proxy, after a redirect, or on error)."""
+    old = os.environ.get("PANCHASUTRA_PLAIN_HTTP") == "old"      # the benchmark's "before": no gzip either
+    req = urllib.request.Request(url, headers=UA if old else {**UA, "Accept-Encoding": "gzip"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
+        body = r.read()
+        return gzip.decompress(body) if r.headers.get("Content-Encoding") == "gzip" else body
+
+
+def get(url, timeout=20):
+    """Download `url`. Reuses this thread's open HTTPS connection to the same website (no new TLS handshake per
+    request) and asks for gzip, which makes Yahoo's and NSE's JSON several times smaller on the wire."""
+    u = urllib.parse.urlsplit(url)
+    if u.scheme != "https" or urllib.request.getproxies().get("https") or os.environ.get("PANCHASUTRA_PLAIN_HTTP"):
+        return _plain_get(url, timeout)
+    conns = getattr(_POOL, "conns", None)
+    if conns is None:
+        conns = _POOL.conns = {}
+    path = u.path + ("?" + u.query if u.query else "")
+    for attempt in (0, 1):
+        c = conns.get(u.netloc)
+        if c is None:
+            c = conns[u.netloc] = http.client.HTTPSConnection(u.netloc, timeout=timeout, context=_ssl_context())
+        c.timeout = timeout
+        try:
+            c.request("GET", path, headers={**UA, "Accept-Encoding": "gzip", "Connection": "keep-alive"})
+            r = c.getresponse()
+            body = r.read()
+        except (http.client.HTTPException, OSError):
+            c.close()
+            conns.pop(u.netloc, None)
+            if attempt:
+                raise
+            continue                                 # the website closed an idle connection: open a new one once
+        if r.getheader("Connection", "").lower() == "close" or r.will_close:
+            c.close()
+            conns.pop(u.netloc, None)
+        if 300 <= r.status < 400:
+            return _plain_get(url, timeout)          # let urllib follow redirects
+        if r.status >= 400:
+            raise urllib.error.HTTPError(url, r.status, r.reason, r.headers, None)
+        return gzip.decompress(body) if r.getheader("Content-Encoding") == "gzip" else body
+
+
+_SSL = {}
+
+
+def _ssl_context():
+    if "ctx" not in _SSL:
+        _SSL["ctx"] = ssl.create_default_context()
+    return _SSL["ctx"]
 
 
 def get_json(url, timeout=20):

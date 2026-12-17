@@ -39,6 +39,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -55,6 +57,17 @@ jobs:
         env:
           PANCHASUTRA_DATA: ${{ runner.temp }}/heal
         run: python -m ps.healbench --stocks 40 --every 1 --json heal.json
+      - name: Speed benchmark before (the code as it was at 4570df7, same machine, same made-up stocks)
+        env:
+          PANCHASUTRA_DATA: ${{ runner.temp }}/speed-before
+        run: |
+          git worktree add ../before 4570df7
+          cp ps/speedbench.py ../before/ps/speedbench.py
+          cd ../before && python -m ps.speedbench --stocks 300 --json ../speed-before.json
+      - name: Speed benchmark now (scans, every engine answer, and Yahoo downloads the old and the new way)
+        env:
+          PANCHASUTRA_DATA: ${{ runner.temp }}/speed
+        run: python -m ps.speedbench --stocks 300 --yahoo 40 --json speed.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -62,3 +75,4 @@ jobs:
           path: |
             soak.json
             heal.json
+            speed.json

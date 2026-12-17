@@ -114,3 +114,54 @@ def test_bars_on_disk_to_score_end_to_end(base, monkeypatch):
     for row in top["top"]:
         assert row["matched"] >= 1 and row["explanation"].startswith(row["symbol"])
     assert S.latest_scan("eod")["source"] == "test bars"
+
+
+def test_one_connection_answers_many_questions_and_big_answers_are_gzipped(base):
+    import gzip
+    import http.client
+    port = int(base.rsplit(":", 1)[1])
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    for path in ("/api/ps/status", "/api/ps/filters", "/smart.html", "/api/ps/filters", "/"):
+        c.request("GET", path, headers={"Accept-Encoding": "gzip"})
+        r = c.getresponse()
+        raw = r.read()
+        assert r.status == 200 and r.version == 11
+        if r.getheader("Content-Encoding") == "gzip":
+            raw = gzip.decompress(raw)
+        if path == "/api/ps/filters":
+            assert r.getheader("Content-Encoding") == "gzip" and len(json.loads(raw)["filters"]) == 28
+        if path.endswith(".html") or path == "/":
+            assert r.getheader("Content-Encoding") == "gzip" and b"<html" in raw.lower()
+    sock = c.sock
+    c.request("GET", "/api/ps/status")
+    r = c.getresponse()
+    assert r.getheader("Content-Encoding") is None and json.loads(r.read())
+    assert c.sock is sock                                         # still the same connection
+    c.close()
+
+
+def test_a_refused_post_still_reads_its_body_so_the_next_question_works(base):
+    import http.client
+    port = int(base.rsplit(":", 1)[1])
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    c.request("POST", "/api/rt/mode", body=b'{"mode":"auto"}' * 50, headers={"Content-Type": "application/json"})
+    r = c.getresponse()
+    assert r.status == 403 and json.loads(r.read())["error"] == "forbidden"
+    c.request("GET", "/api/ps/status")
+    r = c.getresponse()
+    assert r.status == 200 and isinstance(json.loads(r.read()), dict)
+    c.request("POST", "/api/ps/settings", body=b"x" * 200001, headers={"X-Requested-With": "marketlab"})
+    r = c.getresponse()
+    assert r.status == 413
+    r.read()
+    c.close()
+
+
+def test_pages_outside_the_web_folder_are_not_served(base):
+    import http.client
+    port = int(base.rsplit(":", 1)[1])
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    c.request("GET", "/../app.py", headers={"Accept-Encoding": "gzip"})
+    r = c.getresponse()
+    assert r.status in (400, 403, 404) or b"import" not in r.read()
+    c.close()

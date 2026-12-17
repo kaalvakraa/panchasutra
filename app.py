@@ -4,6 +4,7 @@ Run ./run.sh, then open http://localhost:8810.
 
 Two data engines run side by side: sm/ (the Smart Money tape) and sx/ (the Sector Map)."""
 import html
+import gzip
 import json
 import os
 import threading
@@ -375,9 +376,27 @@ def tick(syms):
     return {"stocks": out, "sectors": ix, "nifty": {"v": r2(n.get("pct")), "last": n.get("last")}, "time": L.S["time"], "market": M.market_status()}
 
 
+_GZ = {}                                     # page path -> (mtime, size, gzipped bytes)
+_GZ_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+             ".css": "text/css; charset=utf-8", ".json": "application/json", ".svg": "image/svg+xml"}
+
+
+def _gzip(body):
+    return gzip.compress(body, compresslevel=5, mtime=0)
+
+
 class Handler(SimpleHTTPRequestHandler):
+    # HTTP/1.1 lets the app and Market Lab reuse one connection for many questions instead of
+    # opening a new one each time; idle connections are closed after 30 s.
+    protocol_version = "HTTP/1.1"
+    timeout = 30
+    disable_nagle_algorithm = True               # send each answer at once (otherwise a reused connection waits ~40 ms)
+
     def __init__(self, *a, **k):
         super().__init__(*a, directory=str(ROOT / "web"), **k)
+
+    def _wants_gzip(self):
+        return "gzip" in (self.headers.get("Accept-Encoding") or "")
 
     def log_message(self, *a):
         pass
@@ -388,15 +407,37 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def send_json(self, obj, code=200):
-        body = json.dumps(obj, default=str).encode()
+        body = json.dumps(obj, default=str, separators=(",", ":")).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
+        if len(body) > 1400 and self._wants_gzip():     # big answers travel 5 to 10 times smaller
+            body = _gzip(body)
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
+    def send_page(self, path):
+        """A Market Lab page or script from web/, gzipped once and kept until the file changes."""
+        st = path.stat()
+        hit = _GZ.get(path)
+        if not hit or hit[:2] != (st.st_mtime_ns, st.st_size):
+            hit = (st.st_mtime_ns, st.st_size, _gzip(path.read_bytes()))
+            _GZ[path] = hit
+        body = hit[2]
+        self.send_response(200)
+        self.send_header("Content-Type", _GZ_TYPES[path.suffix])
+        self.send_header("Content-Encoding", "gzip")
+        self.send_header("Vary", "Accept-Encoding")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
     def stream(self):
+        self.close_connection = True                 # an open-ended answer: the connection ends with it
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
@@ -447,6 +488,19 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _page(self, path):
+        """The web/ file a page address points to, when it is one that is worth gzipping."""
+        name = "index.html" if path == "/" else path.lstrip("/")
+        if not name or ".." in name or "\\" in name:
+            return None
+        f = (ROOT / "web" / name)
+        try:
+            f = f.resolve()
+            f.relative_to((ROOT / "web").resolve())
+        except (ValueError, OSError):
+            return None
+        return f if f.suffix in _GZ_TYPES and f.is_file() else None
+
     def _local(self):
         """Settings may be changed only by a page served from this computer (stops other websites from
         posting to it through your browser)."""
@@ -458,11 +512,18 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         u = urlparse(self.path)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if not 0 <= n <= 100000:                    # unreadable or too big: answer and drop the connection
+            self.close_connection = True
+            return self.send_json({"error": "request too large"}, 413)
+        raw = self.rfile.read(n) if n else b""        # always read the whole body, so the next question on this connection starts clean
         if not self._local():
             return self.send_json({"error": "forbidden"}, 403)
         try:
-            n = min(int(self.headers.get("Content-Length") or 0), 10000)
-            body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+            body = json.loads(raw or b"{}")
             if u.path == "/api/rt/keys":
                 url = AN.save_keys(body)                  # daily brokers: the address of their login page
                 return self.send_json({"ok": True, "login_url": url, **AN.public_status()})
@@ -495,6 +556,9 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
+        page = self._page(u.path)
+        if page is not None and self._wants_gzip():
+            return self.send_page(page)
         try:
             # Panchasutra: the 28 filters, the intraday and EOD scans and the score
             if u.path.startswith("/api/ps/"):
