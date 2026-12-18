@@ -38,6 +38,7 @@ def conn():
     try:
         if not _READY:
             c.executescript(SCHEMA)
+            _migrate(c)
             _READY = True
         with c:
             yield c
@@ -48,32 +49,54 @@ def conn():
 def init():
     with _LOCK, conn() as c:
         c.executescript(SCHEMA)
+        _migrate(c)
 
 
-def save_scan(kind, started, as_of, source, hits, stats, note=""):
+MIGRATIONS = (("scans", "missing", "TEXT"), ("stock_stats", "extra", "TEXT"))
+
+
+def _migrate(c):
+    """Columns added after the first release: stocks an EOD scan left out, and per-stock numbers for the tags."""
+    for table, col, typ in MIGRATIONS:
+        have = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+        if col not in have:
+            c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+
+
+def save_scan(kind, started, as_of, source, hits, stats, note="", missing=()):
     with _LOCK, conn() as c:
-        cur = c.execute("INSERT INTO scans(kind, started, finished, as_of, source, n_symbols, n_hits, note) VALUES (?,?,?,?,?,?,?,?)",
-                        (kind, started, time.time(), as_of, source, len(stats), len(hits), note))
+        cur = c.execute("INSERT INTO scans(kind, started, finished, as_of, source, n_symbols, n_hits, note, missing) VALUES (?,?,?,?,?,?,?,?,?)",
+                        (kind, started, time.time(), as_of, source, len(stats), len(hits), note, json.dumps(list(missing))))
         sid = cur.lastrowid
         c.executemany("INSERT INTO hits VALUES (?,?,?,?,?,?,?)",
                       [(sid, h["filter_id"], h["symbol"], h["bias"], h.get("rank_value"), int(h.get("is_new", 1)), json.dumps(h["details"])) for h in hits])
-        c.executemany("INSERT INTO stock_stats VALUES (?,?,?,?,?,?,?,?,?,?)",
+        c.executemany("INSERT INTO stock_stats(scan_id, symbol, matched, bull, bear, cond_passed, cond_total, close, rvol, near, extra)"
+                      " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                       [(sid, s["symbol"], s["matched"], s["bull"], s["bear"], s["cond_passed"], s["cond_total"], s.get("close"), s.get("rvol"),
-                        json.dumps(s.get("near", []))) for s in stats])
+                        json.dumps(s.get("near", [])), json.dumps(s.get("extra") or {})) for s in stats])
         return sid
+
+
+def _scan_row(r):
+    d = dict(r)
+    try:
+        d["missing"] = json.loads(d.get("missing") or "[]")
+    except ValueError:
+        d["missing"] = []
+    return d
 
 
 def latest_scan(kind, day=None):
     q = "SELECT * FROM scans WHERE kind=?" + (" AND as_of LIKE ?" if day else "") + " ORDER BY id DESC LIMIT 1"
     with conn() as c:
         r = c.execute(q, (kind, f"{day}%") if day else (kind,)).fetchone()
-        return dict(r) if r else None
+        return _scan_row(r) if r else None
 
 
 def scans(kind=None, limit=50):
     with conn() as c:
         q = "SELECT * FROM scans" + (" WHERE kind=?" if kind else "") + " ORDER BY id DESC LIMIT ?"
-        return [dict(r) for r in c.execute(q, (kind, limit) if kind else (limit,))]
+        return [_scan_row(r) for r in c.execute(q, (kind, limit) if kind else (limit,))]
 
 
 def hits(scan_id):
@@ -92,6 +115,7 @@ def stats(scan_id):
         for r in c.execute("SELECT * FROM stock_stats WHERE scan_id=?", (scan_id,)):
             d = dict(r)
             d["near"] = json.loads(d["near"] or "[]")
+            d["extra"] = json.loads(d.get("extra") or "{}")
             out.append(d)
         return out
 
@@ -111,6 +135,22 @@ def last_hits_today(kind, day):
         return set()
     with conn() as c:
         return {(x[0], x[1]) for x in c.execute("SELECT filter_id, symbol FROM hits WHERE scan_id=?", (s["id"],))}
+
+
+def first_seen_today(kind, day):
+    """(filter_id, symbol) -> when the hit was first seen today, for the hits of today's latest scan."""
+    s = latest_scan(kind, day)
+    if not s:
+        return {}
+    out = {}
+    with conn() as c:
+        for fid, sym, det in c.execute("SELECT filter_id, symbol, details FROM hits WHERE scan_id=?", (s["id"],)):
+            try:
+                first = json.loads(det).get("first_seen")
+            except ValueError:
+                first = None
+            out[(fid, sym)] = first or s["as_of"]
+    return out
 
 
 def add_news(symbol, items):

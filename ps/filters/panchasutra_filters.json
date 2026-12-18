@@ -24,7 +24,8 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "dmi"
  },
  {
   "id": 2,
@@ -56,7 +57,8 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "rsi"
  },
  {
   "id": 3,
@@ -88,7 +90,8 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "rsi"
  },
  {
   "id": 4,
@@ -158,7 +161,8 @@
   "schedule": "every 5 min, on 15m bars, 09:30-15:15",
   "cooldown": "1 bar",
   "scan": "intraday",
-  "in_score": true
+  "in_score": true,
+  "family": "breakout"
  },
  {
   "id": 5,
@@ -228,7 +232,8 @@
   "schedule": "every 5 min, on 15m bars, 09:30-15:15",
   "cooldown": "1 bar",
   "scan": "intraday",
-  "in_score": true
+  "in_score": true,
+  "family": "breakout"
  },
  {
   "id": 6,
@@ -250,7 +255,8 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "range"
  },
  {
   "id": 7,
@@ -320,7 +326,8 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "breakout"
  },
  {
   "id": 8,
@@ -409,7 +416,8 @@
   "cooldown": "1 bar",
   "scan": "eod",
   "in_score": true,
-  "note": "Chartink also lists 'close > previous high'; it is covered by 'close > highest high of the last 10 days as of yesterday'."
+  "note": "Chartink also lists 'close > previous high'; it is covered by 'close > highest high of the last 10 days as of yesterday'.",
+  "family": "breakout"
  },
  {
   "id": 9,
@@ -497,7 +505,8 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "breakout"
  },
  {
   "id": 10,
@@ -525,7 +534,8 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "dmi"
  },
  {
   "id": 11,
@@ -547,7 +557,8 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "range"
  },
  {
   "id": 12,
@@ -569,7 +580,8 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "range"
  },
  {
   "id": 13,
@@ -619,7 +631,8 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "ichimoku"
  },
  {
   "id": 14,
@@ -669,7 +682,8 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "ichimoku"
  },
  {
   "id": 15,
@@ -725,7 +739,8 @@
    "replace_refs": {
     "d.vol_sma20": "m15.vol_sma20"
    }
-  }
+  },
+  "family": "ichimoku"
  },
  {
   "id": 16,
@@ -781,7 +796,8 @@
    "replace_refs": {
     "d.vol_sma20": "m15.vol_sma20"
    }
-  }
+  },
+  "family": "ichimoku"
  },
  {
   "id": 17,
@@ -816,7 +832,8 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "ema_rsi"
  },
  {
   "id": 18,
@@ -856,7 +873,8 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "ema_rsi"
  },
  {
   "id": 19,
@@ -894,7 +912,8 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "candles"
  },
  {
   "id": 20,
@@ -932,7 +951,8 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "candles"
  },
  {
   "id": 21,
@@ -1002,7 +1022,8 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "breakout"
  },
  {
   "id": 22,
@@ -1025,7 +1046,8 @@
   "cooldown": "1 bar",
   "scan": "eod",
   "in_score": false,
-  "note": "Only one condition is switched on at Chartink (close > 3000), so this works as a list of high-priced F&O stocks rather than a signal. It is left out of the score by default."
+  "note": "Only one condition is switched on at Chartink (close > 3000), so this works as a list of high-priced F&O stocks rather than a signal. It is left out of the score by default.",
+  "family": null
  },
  {
   "id": 23,
@@ -1060,7 +1082,8 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "rsi"
  },
  {
   "id": 24,
@@ -1095,7 +1118,8 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "rsi"
  },
  {
   "id": 25,
@@ -1130,7 +1154,8 @@
   "schedule": "every 5 min, on 15m bars, 09:30-15:15",
   "cooldown": "1 bar",
   "scan": "intraday",
-  "in_score": true
+  "in_score": true,
+  "family": "rsi"
  },
  {
   "id": 26,
@@ -1165,7 +1190,8 @@
   "schedule": "every 5 min, on 15m bars, 09:30-15:15",
   "cooldown": "1 bar",
   "scan": "intraday",
-  "in_score": true
+  "in_score": true,
+  "family": "rsi"
  },
  {
   "id": 27,
@@ -1193,7 +1219,8 @@
   "cooldown": "1 bar",
   "scan": "intraday",
   "in_score": true,
-  "note": "As written on Chartink both conditions read the same candle and contradict, so it can never return a stock. This uses the intended version: -DI crosses above +DI on the 1-hour chart ([-1] on the second condition)."
+  "note": "As written on Chartink both conditions read the same candle and contradict, so it can never return a stock. This uses the intended version: -DI crosses above +DI on the 1-hour chart ([-1] on the second condition).",
+  "family": "dmi"
  },
  {
   "id": 28,
@@ -1220,6 +1247,7 @@
   "schedule": "eod 16:15 IST",
   "cooldown": "1 bar",
   "scan": "eod",
-  "in_score": true
+  "in_score": true,
+  "family": "dmi"
  }
 ]

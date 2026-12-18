@@ -101,8 +101,9 @@ def fetch(sym, tf, rng, log=print):
         try:
             df = _download(sym, tf, rng)
             if df is not None and len(df):
+                from . import adjust as ADJ
                 with _LOCK:
-                    B.save(sym, tf, df)
+                    ADJ.save(sym, tf, df, "yahoo")       # stored bars put on Yahoo's scale if a split came in between
             return True
         except Exception as e:
             if "429" in str(e):
@@ -290,15 +291,35 @@ def daily_with_today(sym, m5, today):
     return d
 
 
-def frames(sym, tfs, live_1m=None, today=None, build=None):
-    """{tf: indicator table} for the timeframes asked for. `build(df, intraday)` makes the indicator table."""
+def bar_end(start, minutes):
+    """When an intraday bar that starts at `start` closes: `minutes` later, but never after 15:30 (the day's last
+    hourly bar, 15:15 to 15:30, is only 15 minutes long)."""
+    end = start + pd.Timedelta(minutes=minutes)
+    close = start.normalize() + pd.Timedelta(hours=15, minutes=30)
+    return min(end, close)
+
+
+def sealed(df, minutes, cutoff):
+    """Only the bars that had closed by `cutoff` (a time in IST). The forming bar is dropped, so a filter does not
+    fire on a candle that can still change and then vanish."""
+    if df is None or not len(df) or cutoff is None:
+        return df
+    keep = len(df)
+    while keep and bar_end(df.index[keep - 1], minutes) > cutoff:
+        keep -= 1
+    return df.iloc[:keep]
+
+
+def frames(sym, tfs, live_1m=None, today=None, build=None, closed_by=None):
+    """{tf: indicator table} for the timeframes asked for. `build(df, intraday)` makes the indicator table.
+    closed_by: a time in IST; 15-minute and hourly bars that had not closed by then are left out."""
     from . import indicators as I
     build = build or I.build
     today = today or M.now_ist().date()
     out = {}
     m5 = intraday_5m(sym, live_1m) if (tfs & {"m15", "h1", "d", "w", "mo"}) else None
     if "m15" in tfs and m5 is not None:
-        out["m15"] = build(_resample(m5, "15min").iloc[-500:], True)
+        out["m15"] = build(sealed(_resample(m5, "15min"), 15, closed_by).iloc[-500:], True)
     if "h1" in tfs:
         h = _load(sym, "60m")
         if m5 is not None and len(m5):
@@ -307,7 +328,7 @@ def frames(sym, tfs, live_1m=None, today=None, build=None):
                 hh = _resample(t, "60min", offset="15min")
                 h = hh if h is None else pd.concat([h[h.index.date < today], hh])
         if h is not None:
-            out["h1"] = build(h.iloc[-400:], True)
+            out["h1"] = build(sealed(h, 60, closed_by).iloc[-400:], True)
     if tfs & {"d", "w", "mo"}:
         d = daily_with_today(sym, m5, today)
         if d is not None and len(d):

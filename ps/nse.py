@@ -201,7 +201,7 @@ def to_frame(result):
 
 
 # ----------------------------------------------------------------------------- splits and saving
-def adjust_splits(df, since=None):
+def adjust_splits(df, since=None, found=None):
     """Rescale the days before a split or bonus jump. Only jumps of 30% or more that sit within 3.5% of a usual
     ratio count, so a big real move is left alone. `since`: only look for jumps from this day on."""
     df = df.astype(float)
@@ -218,6 +218,8 @@ def adjust_splits(df, since=None):
         before = df.index < df.index[i]
         df.loc[before, ["open", "high", "low", "close"]] /= r
         df.loc[before, "volume"] *= r
+        if found is not None:
+            found.append((df.index[i], 1 / r))
         gap = df["close"].shift(1) / df["open"]
     return df
 
@@ -235,9 +237,16 @@ def merge(sym, new):
     else:
         df = new
     since = new.index[0] - pd.Timedelta(days=1)
-    df = adjust_splits(df, since=since)
+    found = []
+    df = adjust_splits(df, since=since, found=found)
     with _LOCK:
         df.to_pickle(p)
+    if found:
+        from . import adjust as ADJ
+        for ex, factor in found:
+            row = ADJ.record(sym, ex, factor, "nse 1d jump", ["1d"])
+            done = [x for x in ("60m", "5m") if x not in row["timeframes"] and ADJ.rescale(sym, x, ex, factor)]
+            ADJ.record(sym, ex, factor, "nse 1d jump", done)
     return df
 
 

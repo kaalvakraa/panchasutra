@@ -1,4 +1,5 @@
-"""When the scans run: the intraday scan on every 5-minute mark from 09:20 to 15:30 IST on trading days, and the
+"""When the scans run: the intraday scan on every 5-minute mark from 09:20 to 15:30 IST on trading days (a few
+seconds after the mark, once the candle that closed on it has sealed), and the
 EOD scan once after the EOD time (16:15 IST by default). On the first start it downloads the price history the
 filters need, then runs an EOD scan on it so the screen has results straight away."""
 import threading
@@ -34,6 +35,13 @@ def _next_slot(now):
     return f"{nxt // 60:02d}:{nxt % 60:02d}"
 
 
+def _grace():
+    try:
+        return max(5, min(55, int(float(SC.settings().get("seal_grace", 20)))))
+    except Exception:
+        return 20
+
+
 def _eod_due(now):
     hh, mm = (int(x) for x in SC.settings()["eod_time"].split(":"))
     return M.is_trading_day(now.date()) and now.hour * 60 + now.minute >= hh * 60 + mm and not S.latest_scan("eod", now.date().isoformat())
@@ -48,7 +56,8 @@ def priority(u):
 
 def stream_priority():
     """Which stocks get your broker's live stream first (after the indices and your own list): the latest top 10
-    of the end-of-day and intraday scores, today's intraday hits, then F&O stocks, then the rest. The broker reads
+    of the end-of-day and intraday scores, today's intraday hits, the stocks one condition short of an intraday
+    filter (nearest a trigger), then F&O stocks, then the rest. The broker reads
     this when the stream connects (each morning, and whenever your list changes)."""
     from . import score as SCORE
     out = []
@@ -61,6 +70,9 @@ def stream_priority():
         s = S.latest_scan("intraday", M.now_ist().date().isoformat())
         if s:
             out += [h["symbol"] for h in S.hits(s["id"])]
+            # then the stocks nearest a trigger: one condition short of an intraday filter
+            near = sorted((st for st in S.stats(s["id"]) if st["near"]), key=lambda st: -len(st["near"]))
+            out += [st["symbol"] for st in near]
     except Exception:
         pass
     try:
@@ -117,9 +129,13 @@ def tick(st, now, log=print, clock=time.time):
             and LIVE.active() and BD.STATE["running"] is False):
         st["filled_day"] = now.date()
         _bg(_broker_fill, u, log)
+    if st.get("symbols_day") != now.date() and now.hour >= 8:      # once a day: renamed or missing stocks
+        st["symbols_day"] = now.date()
+        from . import symbols as SYM
+        _bg(SYM.daily, log=log)
     STATE["next_intraday"] = _next_slot(now)
     slot = _slot(now) if M.is_trading_day(now.date()) else None
-    if slot and slot not in st["done"] and now.second >= 15:
+    if slot and slot not in st["done"] and now.second >= _grace():     # the candle that closed on this mark has sealed
         st["done"].add(slot)
         _bg(SC.run_quiet, "intraday", log=log)
     if _eod_due(now) and not SC.RUNNING["eod"] and clock() - st["eod_tried"] > EOD_RETRY:

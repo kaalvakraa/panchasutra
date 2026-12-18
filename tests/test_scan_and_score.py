@@ -64,7 +64,8 @@ def test_score_ranks_and_explains_top_stocks():
     assert order.index("BBB") < order.index("CCC")
     a = res["top"][0]
     assert a["rank"] == 1 and a["lean"] == "bullish" and a["of"] == 3
-    assert "AAA matches 2 of the 3 EOD filters" in a["explanation"]
+    assert "AAA: long score 2 of 2 EOD filter families" in a["explanation"] and "In filters: 2 of 3 that apply" in a["explanation"]
+    assert a["direction"] == "long" and a["trade"]["tag"] == "cash long"
     assert "Strong RSI" in a["explanation"]
     b = next(e for e in res["top"] if e["symbol"] == "BBB")
     assert "Close to Strong RSI" in b["explanation"]

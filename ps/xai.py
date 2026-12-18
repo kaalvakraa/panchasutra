@@ -363,11 +363,33 @@ def load(kind):
         return _MODELS[kind]
 
 
+def edge(auc_):
+    """A plain badge for how much the model can tell apart, from its out-of-sample AUC (0.5 is a coin toss). The
+    explanations describe what the model looked at; they are not a forecast to trade on."""
+    if auc_ is None:
+        return {"level": "unknown", "label": "Edge not measured yet", "auc": None}
+    if auc_ < 0.55:
+        lv, lb = "none", "No real edge"
+    elif auc_ < 0.60:
+        lv, lb = "weak", "Weak edge"
+    elif auc_ < 0.70:
+        lv, lb = "some", "Some edge"
+    else:
+        lv, lb = "strong", "Strong edge (check it)"
+    return {"level": lv, "label": f"{lb}: test AUC {auc_:.2f}", "auc": auc_}
+
+
+ROLE = "Explains, does not predict"
+
+
 def summary(kind):
     m = load(kind)
     if not m:
         return None
-    return {k: m.get(k) for k in ("trained", "rows", "test_rows", "auc", "rate", "what", "stocks")}
+    out = {k: m.get(k) for k in ("trained", "rows", "test_rows", "auc", "rate", "what", "stocks")}
+    out["edge"] = edge(m.get("auc"))
+    out["role"] = ROLE
+    return out
 
 
 def due(kind, days=7):
@@ -442,6 +464,6 @@ def explain(sym, kind, top=6):
     if down:
         words.append("Pulling it down: " + "; ".join(f"{i['label']} at {i['shown']} ({i['points']:+.1f} points)" for i in down) + ".")
     out = {"method": "SHAP", "chance": round(p, 3), "average": round(p0, 3), "what": m["what"], "items": items, "text": " ".join(words),
-           "model": {k: m.get(k) for k in ("trained", "rows", "auc", "stocks")}}
+           "model": {k: m.get(k) for k in ("trained", "rows", "auc", "stocks")}, "edge": edge(m.get("auc")), "role": ROLE}
     _CACHE[key] = (time.time(), out)
     return out

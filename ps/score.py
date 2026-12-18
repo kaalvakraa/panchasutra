@@ -1,16 +1,76 @@
-"""The score: how many Panchasutra filters each stock matches in a scan, and the top 10 with the matched
-conditions and a plain-language explanation built from them.
+"""The score: which families of Panchasutra filters agree on a stock, counted once per family and separately
+for the long and the short side, and the top 10 with the matched conditions and a plain explanation.
 
-Ranking, in order: filters matched (more is better); then how one-sided the matches are (all bullish or all
-bearish beats a mix); then the share of all filter conditions the stock passes (closeness to the filters it
-missed); then relative volume. Filters marked in_score: false (#22, a price list rather than a signal) count
-as hits but not toward the score."""
+Why families: DMI, RSI, EMA and Ichimoku filters often describe the same trend, so counting filters ("5 of 20")
+counts one idea several times. Each filter belongs to one family (the "family" field in the filter file):
+
+  dmi       DMI trend (+DI and -DI crossovers)                 #1, #10, #27, #28
+  rsi       RSI momentum and range shifts                      #2, #3, #23 to #26
+  ichimoku  Ichimoku cloud breakouts                           #13 to #16
+  ema_rsi   EMA 89 with RSI                                    #17, #18
+  breakout  multi-indicator breakout and strength              #4, #5, #7, #8, #9, #21
+  candles   reversal candles                                   #19, #20
+  range     narrow-range setups, no direction (NR4, NR7, NR21) #6, #11, #12
+
+  long score  = the sum over families of w_f x (1 if any bullish filter of the family hit)
+  short score = the same for bearish filters
+with every weight w_f = 1 until the signal ledger has enough outcomes to weight families by their record.
+A stock with both scores above zero is a conflict: both are shown, never netted. The range family is a setup flag
+and adds to neither score. Filters marked in_score: false (#22, a price list) count toward neither.
+
+Ranking, in order: the stronger side's score; a stock without a conflict before one with; the share of all filter
+conditions passed; relative volume."""
 from sm import market as M
 
 from . import data as D
 from . import scanner as SC
 from . import store as S
+from . import tradable as TR
 from . import xai as XAI
+
+
+FAMILIES = {"dmi": "DMI trend", "rsi": "RSI momentum", "ichimoku": "Ichimoku cloud", "ema_rsi": "EMA 89 with RSI",
+            "breakout": "multi-indicator breakout", "candles": "reversal candles", "range": "narrow range (setup)"}
+SETUP = {"range"}
+FAMILY_BY_ID = {1: "dmi", 10: "dmi", 27: "dmi", 28: "dmi", 2: "rsi", 3: "rsi", 23: "rsi", 24: "rsi", 25: "rsi", 26: "rsi",
+                13: "ichimoku", 14: "ichimoku", 15: "ichimoku", 16: "ichimoku", 17: "ema_rsi", 18: "ema_rsi", 4: "breakout",
+                5: "breakout", 7: "breakout", 8: "breakout", 9: "breakout", 21: "breakout", 19: "candles", 20: "candles",
+                6: "range", 11: "range", 12: "range"}
+WEIGHTS = {}          # family -> weight; empty means 1 for every family (equal weights until the ledger has outcomes)
+
+
+def family(f):
+    """A filter's family: its own "family" field, or the built-in list for the 28 Panchasutra filters, or the
+    filter on its own (an edited or added filter counts as a family of one)."""
+    return f.get("family") or FAMILY_BY_ID.get(f["id"]) or f"filter{f['id']}"
+
+
+def family_label(k):
+    return FAMILIES.get(k, k.replace("filter", "filter #"))
+
+
+def side_scores(filters):
+    """filters: [{"bias", "family"}] that hit. -> (long score, short score, {"long": [...], "short": [...], "setup": [...]})."""
+    fam = {"long": set(), "short": set(), "setup": set()}
+    for f in filters:
+        k = f["family"]
+        if k in SETUP or f["bias"] not in ("bull", "bear"):
+            fam["setup"].add(k)
+        else:
+            fam["long" if f["bias"] == "bull" else "short"].add(k)
+    lng = sum(WEIGHTS.get(k, 1.0) for k in fam["long"])
+    sht = sum(WEIGHTS.get(k, 1.0) for k in fam["short"])
+    return lng, sht, {k: sorted(v, key=lambda x: list(FAMILIES).index(x) if x in FAMILIES else 99) for k, v in fam.items()}
+
+
+def direction(lng, sht, setup):
+    if lng and sht:
+        return "conflict"
+    if lng:
+        return "long"
+    if sht:
+        return "short"
+    return "setup" if setup else "none"
 
 
 def _lean(bull, bear):
@@ -25,14 +85,26 @@ def _lean(bull, bear):
     return "mixed" if bull else "neutral"
 
 
+def _fmt(x):
+    return f"{x:g}"
+
+
 def explain(entry):
-    """A short explanation from the matched conditions alone."""
-    sym, k, n = entry["symbol"], entry["matched"], entry["of"]
-    parts = [f"{sym} matches {k} of the {n} {entry['kind_label']} filters that apply to it"]
-    if entry["bull"] or entry["bear"]:
-        parts[0] += f" ({entry['bull']} bullish, {entry['bear']} bearish), so the setup reads {entry['lean']}."
+    """A short explanation from the matched families and conditions alone."""
+    sym, fam, n = entry["symbol"], entry["families"], entry["families_of"]
+    names = lambda ks: ", ".join(family_label(k) for k in ks)
+    if entry["direction"] == "conflict":
+        parts = [f"{sym} has a conflict: long score {_fmt(entry['long_score'])} ({names(fam['long'])}) and short score"
+                 f" {_fmt(entry['short_score'])} ({names(fam['short'])}), out of {n} {entry['kind_label']} filter families. They are not netted."]
+    elif entry["direction"] in ("long", "short"):
+        side = entry["direction"]
+        parts = [f"{sym}: {side} score {_fmt(entry['score'])} of {n} {entry['kind_label']} filter families ({names(fam[side])}"
+                 f" {'agree' if len(fam[side]) > 1 else 'agrees'})."]
     else:
-        parts[0] += "."
+        parts = [f"{sym} shows a setup with no direction yet ({names(fam['setup'])})."]
+    if fam["setup"] and entry["direction"] != "setup":
+        parts.append(f"Also a {names(fam['setup'])}.")
+    parts.append(f"In filters: {entry['matched']} of {entry['of']} that apply ({entry['bull']} bullish, {entry['bear']} bearish).")
     for f in entry["filters"][:4]:
         conds = "; ".join(c["text"] for c in f["conditions"][:3])
         more = len(f["conditions"]) - 3
@@ -81,10 +153,16 @@ def top(kind="eod", n=10, scan_id=None, why=False):
         hits = S.hits(s["id"])
         for st in S.stats(s["id"]):
             a = agg.setdefault(st["symbol"], {"symbol": st["symbol"], "matched": 0, "bull": 0, "bear": 0, "cond_passed": 0, "cond_total": 0,
-                                               "close": st["close"], "rvol": st["rvol"], "filters": [], "near": [], "of": 0})
+                                               "close": st["close"], "rvol": st["rvol"], "filters": [], "near": [], "of": 0,
+                                               "fams_of": set(), "extra": {}, "kinds": set()})
             for key in ("matched", "bull", "bear", "cond_passed", "cond_total"):
                 a[key] += st[key] or 0
-            a["of"] += len(_applicable(st["symbol"], s["kind"], fl.values(), u, members))
+            app = _applicable(st["symbol"], s["kind"], fl.values(), u, members)
+            a["of"] += len(app)
+            a["fams_of"] |= {family(f) for f in app if family(f) not in SETUP and f["bias"] in ("bull", "bear")}
+            a["kinds"].add(s["kind"])
+            if st.get("extra"):
+                a["extra"] = {**a["extra"], **st["extra"]}
             if a["rvol"] is None:
                 a["rvol"] = st["rvol"]
             for nm in st["near"]:
@@ -95,10 +173,18 @@ def top(kind="eod", n=10, scan_id=None, why=False):
             f = fl.get(h["filter_id"])
             if f and f.get("in_score", True) and h["symbol"] in agg:
                 agg[h["symbol"]]["filters"].append({"id": f["id"], "title": f["title"], "bias": f["bias"], "timeframe": f["timeframe"],
-                                                    "conditions": h["details"]["conditions"], "is_new": bool(h["is_new"])})
+                                                    "family": family(f), "conditions": h["details"]["conditions"], "is_new": bool(h["is_new"]),
+                                                    "forming": bool(h["details"].get("forming")), "first_seen": h["details"].get("first_seen")})
     rows = [a for a in agg.values() if a["matched"] > 0]
-    rows.sort(key=lambda a: (-a["matched"], -abs(a["bull"] - a["bear"]), -(a["cond_passed"] / a["cond_total"] if a["cond_total"] else 0),
+    for a in rows:
+        a["long_score"], a["short_score"], a["families"] = side_scores(a["filters"])
+        a["score"] = max(a["long_score"], a["short_score"])
+        a["direction"] = direction(a["long_score"], a["short_score"], a["families"]["setup"])
+        a["families_of"] = len(a.pop("fams_of"))
+    rows.sort(key=lambda a: (-a["score"], a["direction"] == "conflict", -(a["cond_passed"] / a["cond_total"] if a["cond_total"] else 0),
                              -(a["rvol"] or 0), a["symbol"]))
+    fno = set(u.get("fno") or [])
+    from . import adjust as ADJ
     label = {"eod": "EOD", "intraday": "intraday", "combined": "EOD and intraday"}[kind]
     out = []
     for i, a in enumerate(rows[:n], 1):
@@ -106,6 +192,9 @@ def top(kind="eod", n=10, scan_id=None, why=False):
         a["lean"] = _lean(a["bull"], a["bear"])
         a["kind_label"] = label
         a["closeness"] = round(100 * a["cond_passed"] / a["cond_total"]) if a["cond_total"] else None
+        ks = a.pop("kinds")
+        a["trade"] = TR.tag(a["symbol"], a["direction"], "intraday" if ks == {"intraday"} else "eod", fno, a["extra"],
+                            ADJ.recent(a["symbol"]))
         a["explanation"] = explain(a)
         if why:
             try:

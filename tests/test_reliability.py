@@ -273,8 +273,26 @@ def test_eod_scan_waits_when_todays_closing_prices_are_not_in(monkeypatch):
     with pytest.raises(SC.NotOutYet):
         SC.scan("eod", frames_fn=lambda s, t: {"d": stale[s]}, universe=u, today=dt.date(2026, 12, 16), save=False, need_today=True)
     fresh = {"A": new, "B": new, "C": old}
-    r = SC.scan("eod", frames_fn=lambda s, t: {"d": fresh[s]}, universe=u, today=dt.date(2026, 12, 16), save=False, need_today=True)
+    with pytest.raises(SC.NotOutYet, match="missing C"):          # 2 of 3 is under the 98% gate, and C is named
+        SC.scan("eod", frames_fn=lambda s, t: {"d": fresh[s]}, universe=u, today=dt.date(2026, 12, 16), save=False, need_today=True)
+    r = SC.scan("eod", frames_fn=lambda s, t: {"d": new}, universe=u, today=dt.date(2026, 12, 16), save=False, need_today=True)
     assert len(r["hits"]) == 3
+
+
+def test_a_partial_eod_scan_leaves_out_stocks_without_the_days_candle(monkeypatch):
+    """The last try of the evening (need_today off) runs anyway, but a stock still on yesterday's candle is left out
+    and named, never scored on yesterday's prices, and the scan is marked partial."""
+    _eod_flt(monkeypatch)
+    old = pd.DataFrame({"close": [5.0], "rvol": [1.0]}, index=pd.DatetimeIndex(["2026-12-15"]))
+    new = pd.DataFrame({"close": [5.0], "rvol": [1.0]}, index=pd.DatetimeIndex(["2026-12-16"]))
+    fr = {"A": new, "B": new, "C": old}
+    u = {"cash": ["A", "B", "C"], "fno": []}
+    r = SC.scan("eod", frames_fn=lambda s, t: {"d": fr[s]}, universe=u, today=dt.date(2026, 12, 16), save=False)
+    assert {h["symbol"] for h in r["hits"]} == {"A", "B"} and r["missing"] == ["C"] and r["session"] == "2026-12-16"
+    S.init()
+    SC.scan("eod", frames_fn=lambda s, t: {"d": fr[s]}, universe=u, today=dt.date(2026, 12, 16))
+    last = S.latest_scan("eod", "2026-12-16")
+    assert last["missing"] == ["C"] and last["note"].startswith("partial: 1 of 3")
 
 
 def test_a_failed_background_scan_shows_why_and_clears_after_a_good_run(monkeypatch):

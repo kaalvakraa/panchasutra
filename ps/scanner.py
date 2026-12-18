@@ -1,6 +1,14 @@
-"""The two scans: intraday (the 15-minute and 1-hour filters, every 5 minutes on the forming candles) and EOD
-(the daily filters, once after the close). Each scan evaluates every active filter on every stock in its
-universe and stores the hits with the values that matched, plus per-stock counts for the score."""
+"""The two scans: intraday (the 15-minute and 1-hour filters, every 5 minutes) and EOD (the daily filters, once
+after the close). Each scan evaluates every active filter on every stock in its universe and stores the hits with
+the values that matched, plus per-stock counts for the score.
+
+Intraday filters look at closed candles only: a 15-minute or hourly candle counts once it has closed and a short
+grace time has passed (seal_grace seconds), so a signal cannot appear on a forming candle and then vanish. The
+"early" setting looks at the forming candle too, and every hit it finds is tagged "forming".
+
+The EOD scan checks each stock: one without a daily candle for the scan day is left out (never scored on
+yesterday's candle) and named. While fewer than eod_fresh_pct percent of the stocks have today's candle the scan
+waits and tries again; a scan that runs with stocks missing is marked partial."""
 import json
 import threading
 import time
@@ -19,7 +27,7 @@ BUILTIN = Path(__file__).resolve().parent / "filters" / "panchasutra_filters.jso
 USER_FILTERS = D.DIR / "filters.json"          # optional: your own edited copy, used instead of the built-in one
 SETTINGS = D.DIR / "settings.json"
 DEFAULTS = {"apply_fixes": False, "disabled": [], "free_intraday_universe": "fno_stocks", "eod_time": "16:15", "record_ticks": False,
-            "heal": True, "heal_hold": False}
+            "heal": True, "heal_hold": False, "early_forming": False, "seal_grace": 20, "eod_fresh_pct": 98.0}
 RUNNING = {"intraday": False, "eod": False}
 PROGRESS = {"intraday": {"done": 0, "total": 0}, "eod": {"done": 0, "total": 0}}
 ERRORS = {"intraday": None, "eod": None}     # why the last run of each kind failed (None after a good run)
@@ -69,26 +77,33 @@ class NotOutYet(RuntimeError):
 
 def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, symbols=None, need_today=False, now=None):
     """Run one scan. frames_fn(sym, tfs) -> {tf: indicator table}; defaults to the stored and live bars.
-    need_today (end of day): refuse to save a scan when most stocks have no daily bar for today yet, so the
-    scheduler tries again later instead of filing yesterday's prices as today's results."""
+    need_today (end of day): refuse to save a scan while fewer than eod_fresh_pct percent of the stocks have a
+    daily bar for today, so the scheduler tries again later instead of filing yesterday's prices as today's."""
     started = time.time()
     today = today or M.now_ist().date()
     now = now or M.now_ist()
-    stale_before = _stale_limits(now, today) if kind == "intraday" else {}
+    cfg = settings()
+    early = bool(cfg.get("early_forming"))
+    stale_before = _stale_limits(now, today, early) if kind == "intraday" else {}
     fl = [f for f in filters() if f["scan"] == kind]
     u = universe or D.universe()
+    real = frames_fn is None          # the app's own run (tests pass their own frames)
+    closed_by = None
     if frames_fn is None:
         from . import live as LIVE
+        if kind == "intraday" and not early:
+            closed_by = _ist(now) - pd.Timedelta(seconds=float(cfg.get("seal_grace", 20)))
 
         def frames_fn(sym, tfs):
-            return D.frames(sym, tfs, live_1m=LIVE.bars_1m(sym), today=today)
+            return D.frames(sym, tfs, live_1m=LIVE.bars_1m(sym), today=today, closed_by=closed_by)
     by_sym = {}
     for f in fl:
         for s in D.members(u, f["universe"]):
             by_sym.setdefault(s, []).append(f)
     if symbols is not None:
         by_sym = {s: v for s, v in by_sym.items() if s in symbols}
-    hits, stats, fresh = [], [], 0
+    hits, stats, fresh, missing = [], [], 0, []
+    session = today if (kind != "eod" or need_today) else None
     prog = PROGRESS.get(kind, {})
     prog.update(done=0, total=len(by_sym))
     for sym, fs in sorted(by_sym.items()):
@@ -103,8 +118,16 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
         st = {"symbol": sym, "matched": 0, "bull": 0, "bear": 0, "cond_passed": 0, "cond_total": 0, "near": [], "close": None, "rvol": None}
         any_data = False
         d = fr.get("d")
-        if d is not None and len(d) and _day(d.index[-1]) == today:
+        last_day = _day(d.index[-1]) if d is not None and len(d) else None
+        if last_day == today:
             fresh += 1
+        if kind == "eod":
+            if session is None:
+                session = _session_day(frames_fn, by_sym, today)
+            if last_day != session:
+                missing.append(sym)         # no candle for the scan day: left out, not scored on an older candle
+                continue
+        st["extra"] = _extra(sym, d)
         for f in fs:
             base = fr.get(_base_tf(f))
             if kind == "intraday" and base is not None and len(base) and _day(base.index[-1]) != today:
@@ -124,9 +147,14 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
                 st["cond_total"] += r["total"]
             if r["match"]:
                 rank = _f(last.get(f.get("rank_by", "rvol"))) if last is not None else None
-                hits.append({"filter_id": f["id"], "symbol": sym, "bias": f["bias"], "rank_value": rank,
-                             "details": {"conditions": [{"text": c["text"], "values": c["values"]} for c in r["conditions"]],
-                                         "close": st["close"], "bar_time": str(base.index[-1]) if base is not None and len(base) else None}})
+                bt = base.index[-1] if base is not None and len(base) else None
+                det = {"conditions": [{"text": c["text"], "values": c["values"]} for c in r["conditions"]],
+                       "close": st["close"], "bar_time": str(bt) if bt is not None else None}
+                if kind == "intraday" and bt is not None and f["timeframe"] in ("15m", "1h"):
+                    end = D.bar_end(_ist(bt), 15 if f["timeframe"] == "15m" else 60)
+                    det["bar_close"] = str(end)
+                    det["forming"] = bool(_ist(now) < end)
+                hits.append({"filter_id": f["id"], "symbol": sym, "bias": f["bias"], "rank_value": rank, "details": det})
                 if f.get("in_score", True):
                     st["matched"] += 1
                     if f["bias"] in ("bull", "bear"):
@@ -136,8 +164,14 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
                 st["near"].append({"filter_id": f["id"], "missing": miss})
         if any_data:
             stats.append(st)
-    if need_today and kind == "eod" and stats and fresh < len(stats) / 2:
-        raise NotOutYet(f"today's closing prices are in for only {fresh} of {len(stats)} stocks; trying again later")
+    checked = len(stats) + len(missing)
+    if kind == "eod" and need_today and checked and 100.0 * fresh / checked < float(cfg.get("eod_fresh_pct", 98.0)):
+        raise NotOutYet(f"today's closing prices are in for {fresh} of {checked} stocks (waiting for {cfg.get('eod_fresh_pct', 98.0):g}%;"
+                        f" missing {', '.join(sorted(missing)[:8])}{'…' if len(missing) > 8 else ''}); trying again later")
+    dropped = []
+    if kind == "intraday" and real and save and hits:
+        from . import verify as VER         # hits on polled stocks: checked against the broker's own candles
+        hits, dropped = VER.verify(hits, {f["id"]: f for f in fl}, today, closed_by=closed_by)
     from . import heal as HEAL
     hits, held = HEAL.guard_hits(hits, kind, now=pd.Timestamp(now).timestamp())
     filled = HEAL.take_filled()
@@ -146,24 +180,36 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
                    f" for {len(filled)} stock{'s' if len(filled) > 1 else ''} ({', '.join(sorted(filled)[:5])}{'…' if len(filled) > 5 else ''})",
                    "filled them from Yahoo's candles for this scan", source="broker")
     as_of = M.now_ist().isoformat(timespec="seconds") if kind == "intraday" else today.isoformat()
+    missing.sort()
     if not save:
-        return {"hits": hits, "stats": stats, "held": held}
-    prev = S.last_hits_today(kind, today.isoformat())
+        return {"hits": hits, "stats": stats, "held": held, "missing": missing, "session": str(session) if session else None}
+    prev = S.first_seen_today(kind, today.isoformat())
+    seen_now = M.now_ist().isoformat(timespec="seconds")
     for h in hits:
-        h["is_new"] = (h["filter_id"], h["symbol"]) not in prev
+        key = (h["filter_id"], h["symbol"])
+        h["is_new"] = key not in prev
+        h["details"]["first_seen"] = prev.get(key) or seen_now
     sus = sum(1 for h in hits if h["details"].get("suspect"))
-    note = ", ".join(x for x in (f"{sus} on suspect prices" if sus else "", f"{len(held)} held back" if held else "") if x)
+    partial = f"partial: {len(missing)} of {checked} stocks had no candle for {session} ({', '.join(missing[:6])}{'…' if len(missing) > 6 else ''})" if missing else ""
+    early_note = "early mode: includes forming candles" if kind == "intraday" and early else ""
+    ver = f"{len(dropped)} dropped after checking the broker's candles" if dropped else ""
+    note = ", ".join(x for x in (partial, early_note, ver, f"{sus} on suspect prices" if sus else "", f"{len(held)} held back" if held else "") if x)
+    if dropped:
+        HEAL.event("signals_unverified", f"{len(dropped)} intraday signal{'s' if len(dropped) > 1 else ''} did not hold on the broker's own candles"
+                   f" ({', '.join(sorted({h['symbol'] for h in dropped})[:5])})", "dropped them from this scan", level="guard")
     if held:
         HEAL.event("signals_held", f"{len(held)} {kind} signal{'s' if len(held) > 1 else ''} rested on suspect prices"
                    f" ({', '.join(sorted({h['symbol'] for h in held})[:5])})", "held them back from this scan", level="guard")
-    sid = S.save_scan(kind, started, as_of, source, hits, stats, note=note)
-    return {"id": sid, "hits": len(hits), "symbols": len(stats), "held": len(held), "seconds": round(time.time() - started, 1)}
+    sid = S.save_scan(kind, started, as_of, source, hits, stats, note=note, missing=missing)
+    return {"id": sid, "hits": len(hits), "symbols": len(stats), "held": len(held), "missing": len(missing),
+            "seconds": round(time.time() - started, 1)}
 
 
-STALE = {"m15": pd.Timedelta(minutes=30), "h1": pd.Timedelta(minutes=90)}
+STALE = {"m15": pd.Timedelta(minutes=30), "h1": pd.Timedelta(minutes=90)}           # forming candles counted
+STALE_CLOSED = {"m15": pd.Timedelta(minutes=45), "h1": pd.Timedelta(minutes=135)}   # closed candles only: one bar older
 
 
-def _stale_limits(now, today):
+def _stale_limits(now, today, early=False):
     """During market hours: the oldest a stock's latest candle may start and still count, per timeframe (a 15-minute
     filter needs a candle from the last 30 minutes). None outside market hours, when the day's last candle is fine."""
     try:
@@ -173,7 +219,45 @@ def _stale_limits(now, today):
         return {}
     if now.date() != today or not (9 * 60 + 15 <= now.hour * 60 + now.minute <= 15 * 60 + 30):
         return {}
-    return {tf: now - gap for tf, gap in STALE.items()}
+    return {tf: now - gap for tf, gap in (STALE if early else STALE_CLOSED).items()}
+
+
+def _ist(t):
+    t = pd.Timestamp(t)
+    return t.tz_convert(M.IST) if t.tzinfo else t.tz_localize(M.IST)
+
+
+def _session_day(frames_fn, by_sym, today, sample=40):
+    """The day an EOD scan run without need_today scores: the latest daily candle day most stocks share (today
+    once its closing prices are in, otherwise the last session)."""
+    days = {}
+    for sym in sorted(by_sym)[:sample]:
+        try:
+            d = frames_fn(sym, {"d"}).get("d")
+        except Exception:
+            continue
+        if d is not None and len(d):
+            k = _day(d.index[-1])
+            days[k] = days.get(k, 0) + 1
+    return max(days, key=lambda k: (days[k], k)) if days else today
+
+
+def _extra(sym, d):
+    """Numbers the score's trading tags need: 20-day average turnover (rupees) and today's gap."""
+    out = {}
+    try:
+        src = d if d is not None and len(d) and "volume" in d else D._load(sym, "1d")
+        if src is not None and len(src) and "volume" in src:
+            t = (src["close"].astype(float) * src["volume"].astype(float)).iloc[-20:]
+            if len(t):
+                out["turnover"] = round(float(t.mean()), 0)
+            if len(src) >= 2 and "open" in src:
+                pc, o = float(src["close"].iloc[-2]), float(src["open"].iloc[-1])
+                if pc > 0:
+                    out["gap_pct"] = round(100 * (o / pc - 1), 2)
+    except Exception:
+        pass
+    return out
 
 
 def _day(ts):

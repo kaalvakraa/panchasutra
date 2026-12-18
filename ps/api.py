@@ -14,6 +14,7 @@ from . import scanner as SC
 from . import scheduler as SCH
 from . import score as SCORE
 from . import store as S
+from . import tradable as TR
 from . import xai as XAI
 
 TFL = {"15m": "15-minute", "1h": "1-hour", "1d": "daily"}
@@ -89,6 +90,9 @@ def scan_view(kind, scan_id=None):
     hits = S.hits(s["id"])
     groups = []
     ps = PAPER.settings()
+    fno = set(D.universe().get("fno") or [])
+    extra = {st["symbol"]: st.get("extra") or {} for st in S.stats(s["id"])}
+    from . import adjust as ADJ
     for f in SC.filters(all_=True):
         if f["scan"] != kind:
             continue
@@ -98,11 +102,19 @@ def scan_view(kind, scan_id=None):
                                                              "is_new": bool(h["is_new"]), "conditions": h["details"]["conditions"],
                                                              "bar_time": h["details"].get("bar_time"),
                                                              "suspect": h["details"].get("suspect"),
+                                                             "bar_close": h["details"].get("bar_close"),
+                                                             "forming": bool(h["details"].get("forming")),
+                                                             "first_seen": h["details"].get("first_seen"),
+                                                             "verified": h["details"].get("verified"),
+                                                             "trade": TR.tag(h["symbol"], TR.side_of_bias(f["bias"]), kind, fno, extra.get(h["symbol"]),
+                                                                             ADJ.recent(h["symbol"])),
                                                              "plan": PLAN.for_symbol(h["symbol"], kind, f["bias"], ps)} for h in hs]})
     return {"scan": s, "filters": groups, "history": S.scans(kind, 30), "paper": ps}
 
 
 def _lean_side(e):
+    if e.get("direction") in ("long", "short"):
+        return "buy" if e["direction"] == "long" else "sell"
     return "sell" if (e.get("bear") or 0) > (e.get("bull") or 0) else "buy"
 
 
@@ -113,9 +125,13 @@ def score_view(kind, n, why=True):
     plan_kind = "intraday" if kind == "intraday" or (kind == "combined" and any(x["kind"] == "intraday" for x in d.get("scans", []))) else "eod"
     for e in d.get("top", []):
         e["plan"] = PLAN.for_symbol(e["symbol"], plan_kind, "bear" if _lean_side(e) == "sell" else "bull", ps)
-        bits = [f"{e['matched']} of {e['of']} filters"]
-        if e.get("bull") or e.get("bear"):
-            bits.append(f"{e.get('bull', 0)} bullish, {e.get('bear', 0)} bearish")
+        if e.get("direction") == "conflict":
+            bits = [f"conflict: long {e['long_score']:g}, short {e['short_score']:g} of {e['families_of']} families"]
+        elif e.get("direction") in ("long", "short"):
+            bits = [f"{e['direction']} score {e['score']:g} of {e['families_of']} families"]
+        else:
+            bits = ["setup only"]
+        bits.append(f"{e['matched']} of {e['of']} filters")
         if e.get("rvol"):
             bits.append(f"volume {e['rvol']:.1f}x normal")
         if e.get("closeness") is not None:
@@ -151,6 +167,11 @@ def get(path, q):
         return score_view(kind, int(n), why=q.get("why", "1") != "0")
     if path == "/api/ps/paper":
         return PAPER.view()
+    if path == "/api/ps/paper/journal":
+        n = q.get("n", "200")
+        if not str(n).isdigit() or not 1 <= int(n) <= 2000:
+            raise ValueError("n must be a number from 1 to 2000")
+        return {"journal": PAPER.journal(int(n))}
     if path == "/api/ps/paper/search":
         return PAPER.search(q.get("q", ""))
     if path == "/api/ps/paper/quote":
@@ -169,8 +190,12 @@ def get(path, q):
         syms = [x for x in (q.get("symbols") or "").upper().split(",") if PAPER.SYMBOL.match(x)]
         return {"quotes": PAPER.quotes(syms), "feed": PAPER.feed_info(), "market": PAPER.M.market_status()}
     if path == "/api/ps/health":
+        from . import adjust as ADJ
         from . import heal as HEAL
-        return HEAL.view()
+        from . import symbols as SYM
+        from . import verify as VER
+        return {**HEAL.view(), "symbols": SYM.view(), "adjustments": ADJ.recent(days=30)[::-1],
+                "verify": {k: v for k, v in VER.STATE.items()}}
     if path == "/api/ps/why":
         kind, sym = q.get("kind", "eod"), q.get("symbol", "").upper()
         if kind not in ("eod", "intraday", "combined") or not sym:
@@ -192,6 +217,8 @@ def post(path, body):
         return {"ok": True, "trade": PAPER.modify(body)}
     if path == "/api/ps/paper/settings":
         return {"ok": True, "settings": PAPER.set_settings(body)}
+    if path == "/api/ps/paper/export":
+        return {"ok": True, "path": str(PAPER.export_csv())}
     if path == "/api/ps/paper/reset":
         if body.get("confirm") != "reset":
             raise ValueError("Send confirm: reset to clear every paper trade.")
@@ -206,7 +233,22 @@ def post(path, body):
         threading.Thread(target=SC.run_quiet, args=(kind,), kwargs={"refresh": bool(body.get("refresh", True))}, daemon=True).start()
         return {"ok": True, "started": kind}
     if path == "/api/ps/settings":
-        ch = {k: body[k] for k in ("apply_fixes", "disabled", "free_intraday_universe", "eod_time", "record_ticks", "heal", "heal_hold") if k in body}
+        ch = {k: body[k] for k in ("apply_fixes", "disabled", "free_intraday_universe", "eod_time", "record_ticks", "heal", "heal_hold",
+                                   "early_forming", "seal_grace", "eod_fresh_pct") if k in body}
+        if "seal_grace" in ch:
+            try:
+                ch["seal_grace"] = int(ch["seal_grace"])
+            except (TypeError, ValueError):
+                raise ValueError("seal_grace must be a number of seconds from 5 to 55")
+            if not 5 <= ch["seal_grace"] <= 55:
+                raise ValueError("seal_grace must be a number of seconds from 5 to 55")
+        if "eod_fresh_pct" in ch:
+            try:
+                ch["eod_fresh_pct"] = float(ch["eod_fresh_pct"])
+            except (TypeError, ValueError):
+                raise ValueError("eod_fresh_pct must be a percentage from 50 to 100")
+            if not 50 <= ch["eod_fresh_pct"] <= 100:
+                raise ValueError("eod_fresh_pct must be a percentage from 50 to 100")
         if "disabled" in ch:
             ch["disabled"] = [int(x) for x in ch["disabled"]]
         if "free_intraday_universe" in ch and ch["free_intraday_universe"] not in ("fno_stocks", "nse_cash"):
@@ -217,7 +259,7 @@ def post(path, body):
             if not m or not (15 * 60 + 30 <= int(m[1]) * 60 + int(m[2]) <= 23 * 60 + 59):
                 raise ValueError("eod_time must be a time from 15:30 to 23:59, like 16:15")
             ch["eod_time"] = f"{int(m[1]):02d}:{m[2]}"
-        for k in ("apply_fixes", "record_ticks", "heal", "heal_hold"):
+        for k in ("apply_fixes", "record_ticks", "heal", "heal_hold", "early_forming"):
             if k in ch:
                 ch[k] = bool(ch[k])
         return {"ok": True, "settings": SC.save_settings(ch)}
