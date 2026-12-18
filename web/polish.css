@@ -1,0 +1,14 @@
+/* Shared finishing layer for every Market Lab page. It only adds: no page's layout, colours or features change.
+   Thin scrollbars, a visible keyboard focus ring, even-width figures in tables, and calmer motion for people
+   who ask their system for less of it. */
+html { -webkit-text-size-adjust: 100%; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; }
+* { scrollbar-width: thin; scrollbar-color: rgba(127, 140, 160, .45) transparent; }
+:focus-visible { outline: 2px solid #7aa2ff; outline-offset: 2px; }
+table, th, td, .mono { font-variant-numeric: tabular-nums; }
+button, a, select, input, [role="button"] { touch-action: manipulation; }
+::selection { background: rgba(122, 162, 255, .35); }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}

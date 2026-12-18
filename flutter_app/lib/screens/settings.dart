@@ -1,0 +1,496 @@
+// Settings: your broker for live prices, which stocks get the live stream, the scan settings and the SHAP
+// explanation model.
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../api.dart';
+import '../scroll.dart';
+import '../state.dart';
+import '../widgets.dart';
+
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({super.key});
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  late final AppState app = AppScope.read(context);
+  List<Map<String, dynamic>> brokers = const [];
+  Map<String, dynamic> rt = const {};
+  String? pick;
+  final Map<String, TextEditingController> fields = {};
+  final pasted = TextEditingController();
+  final streamList = TextEditingController();
+  final eodTime = TextEditingController();
+  String universe = 'fno_stocks';
+  bool fixes = false;
+  bool record = false;
+  bool early = false;
+  final grace = TextEditingController();
+  final freshPct = TextEditingController();
+  String? brokerMsg, brokerErr, saveMsg, streamMsg;
+  bool busy = false;
+  Timer? _rtTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final st = app.settings;
+      universe = '${st['free_intraday_universe'] ?? 'fno_stocks'}';
+      fixes = st['apply_fixes'] == true;
+      record = st['record_ticks'] == true;
+      eodTime.text = '${st['eod_time'] ?? '16:15'}';
+      early = st['early_forming'] == true;
+      grace.text = '${st['seal_grace'] ?? 20}';
+      freshPct.text = '${st['eod_fresh_pct'] ?? 98}'.replaceFirst(RegExp(r'\.0$'), '');
+      await loadBrokers();
+      _rtTimer = Timer.periodic(const Duration(seconds: 4), (_) => loadRt());
+    });
+  }
+
+  @override
+  void dispose() {
+    _rtTimer?.cancel();
+    for (final c in [...fields.values, pasted, streamList, eodTime, grace, freshPct]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> loadBrokers() async {
+    try {
+      final b = await app.engine.get('/api/rt/brokers');
+      brokers = [for (final x in (b['brokers'] as List)) Map<String, dynamic>.from(x as Map)];
+      await loadRt();
+      final mode = rt['mode'];
+      pick ??= brokers.any((x) => x['id'] == mode) ? mode as String : (brokers.isNotEmpty ? brokers.first['id'] as String : null);
+      streamList.text = (((rt['stream'] as Map?)?['list'] as List?) ?? const []).join(', ');
+      if (mounted) setState(() {});
+    } catch (e) {
+      if (mounted) setState(() => brokerErr = e.toString());
+    }
+  }
+
+  Future<void> loadRt() async {
+    try {
+      final r = await app.engine.get('/api/rt/status');
+      if (mounted) setState(() => rt = r);
+    } catch (_) {}
+  }
+
+  Map<String, dynamic>? get broker => brokers.where((b) => b['id'] == pick).firstOrNull;
+
+  TextEditingController _field(String key) => fields.putIfAbsent('$pick.$key', TextEditingController.new);
+
+  Future<void> _do(Future<void> Function() fn) async {
+    setState(() {
+      busy = true;
+      brokerErr = null;
+      brokerMsg = null;
+    });
+    try {
+      await fn();
+    } on ApiError catch (e) {
+      brokerErr = e.message;
+    } finally {
+      busy = false;
+      await loadRt();
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> saveKeys() => _do(() async {
+        final b = broker!;
+        final body = <String, dynamic>{'broker': b['id']};
+        for (final f in (b['fields'] as List)) {
+          body['${f['key']}'] = _field('${f['key']}').text.trim();
+        }
+        final r = await app.engine.post('/api/rt/keys', body);
+        for (final f in (b['fields'] as List)) {
+          _field('${f['key']}').clear();
+        }
+        final url = r['login_url'] as String?;
+        if (url != null) {
+          await openLink(url);
+          brokerMsg = "${b['name']}'s login page is open in your browser. Log in there; prices start when you come back.";
+        } else {
+          brokerMsg = 'Keys checked and saved. Prices start in a few seconds.';
+        }
+      });
+
+  Future<void> loginToday() => _do(() async {
+        final r = await app.engine.post('/api/rt/login', {'broker': pick});
+        await openLink('${r['login_url']}');
+        brokerMsg = "${broker?['name']}'s login page is open in your browser. Log in there.";
+      });
+
+  Future<void> sendPasted() => _do(() async {
+        await app.engine.post('/api/rt/code', {'broker': pick, 'url': pasted.text.trim()});
+        pasted.clear();
+        brokerMsg = 'Logged in. Prices start in a few seconds.';
+      });
+
+  Future<void> useMode(String mode) => _do(() async {
+        await app.engine.post('/api/rt/mode', {'mode': mode});
+        brokerMsg = mode == 'free' ? 'Using free, delayed data from Yahoo.' : 'Switched to ${broker?['name']}.';
+      });
+
+  Future<void> forget() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text("Delete ${broker?['name']}'s keys from this computer?"),
+        content: const Text('You can paste them again later.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep them')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Delete keys')),
+        ],
+      ),
+    );
+    if (ok == true) await _do(() async => app.engine.post('/api/rt/forget', {'broker': pick}));
+  }
+
+  Future<void> saveStream() async {
+    try {
+      final r = await app.engine.post('/api/ps/stream', {'list': streamList.text});
+      setState(() => streamMsg = 'Saved ${(r['list'] as List).length} stocks. The stream reconnects with them in a few seconds.');
+    } on ApiError catch (e) {
+      setState(() => streamMsg = e.message);
+    }
+  }
+
+  Future<void> saveScan() async {
+    try {
+      await app.engine.post('/api/ps/settings', {
+        'free_intraday_universe': universe,
+        'eod_time': eodTime.text.trim(),
+        'apply_fixes': fixes,
+        'record_ticks': record,
+        'early_forming': early,
+        'seal_grace': grace.text.trim(),
+        'eod_fresh_pct': freshPct.text.trim(),
+      });
+      await app.refresh();
+      setState(() => saveMsg = 'Saved.');
+    } on ApiError catch (e) {
+      setState(() => saveMsg = e.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const ScreenHeader(icon: Icons.settings, title: 'Settings'),
+      Expanded(
+        child: ScrollArea(builder: (_, sc) => ListView(controller: sc, padding: const EdgeInsets.fromLTRB(24, 4, 24, 32), children: [
+          _brokerCard(context),
+          _streamCard(context),
+          _scanCard(context),
+          const _ExplainerCard(),
+          _aboutCard(context),
+        ])),
+      ),
+    ]);
+  }
+
+  Widget _section(BuildContext context, String title, List<Widget> children) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          ...children,
+        ]),
+      ),
+    );
+  }
+
+  String _rtLine() {
+    final state = '${rt['state'] ?? ''}';
+    if (rt['mode'] == null || rt['mode'] == 'free') return 'Now: free, delayed data from Yahoo (about 15 minutes late). Connect your broker below for live prices.';
+    final words = {
+          'live': 'live',
+          'connecting': 'connecting',
+          'reconnecting': 'reconnecting',
+          'login': 'waiting for today\'s login',
+          'market closed': 'waiting for the market to open',
+          'library missing': 'a library is missing; install the app again',
+        }[state] ??
+        state;
+    final err = (rt['error'] ?? '') != '' ? ' · ${rt['error']}' : '';
+    return 'Now: ${rt['name']} · $words$err';
+  }
+
+  Widget _brokerCard(BuildContext context) {
+    final t = Theme.of(context);
+    final b = broker;
+    final saved = ((rt['saved'] as List?) ?? const []).contains(pick);
+    final daily = b?['daily'] == true;
+    final steps = (b?['steps'] as List?) ?? const [];
+    final links = <String>{for (final s in steps) ...linksIn(s is List && s.length > 1 ? '${s[1]}' : '$s')}.toList();
+    return _section(context, 'Your broker (live prices)', [
+      Text(_rtLine(), style: t.textTheme.bodyMedium),
+      const SizedBox(height: 12),
+      if (brokers.isEmpty)
+        Text(brokerErr ?? 'Loading the list of brokers…', style: t.textTheme.bodySmall)
+      else ...[
+        Row(children: [
+          DropdownButton<String>(
+            value: pick,
+            items: [
+              for (final x in brokers)
+                DropdownMenuItem(
+                    value: x['id'] as String,
+                    child: Text('${x['name']}${((rt['saved'] as List?) ?? const []).contains(x['id']) ? '  (keys saved)' : ''}')),
+            ],
+            onChanged: (v) => setState(() {
+              pick = v;
+              brokerMsg = brokerErr = null;
+            }),
+          ),
+          const SizedBox(width: 12),
+          if (b != null) Expanded(child: Text('${b['cost']} · ${b['speed']}', style: t.textTheme.bodySmall)),
+        ]),
+        if (b != null) ...[
+          const SizedBox(height: 8),
+          Wrap(children: [
+            Pill(b['streams'] == true ? 'live stream' : 'prices polled', color: b['streams'] == true ? liveColor : null),
+            Pill(((b['history'] as List?) ?? const []).isNotEmpty ? 'history download' : 'no history download'),
+            if (b['tested'] != true) const Pill('not yet tested with a real account'),
+          ]),
+          const SizedBox(height: 8),
+          for (final (i, s) in steps.indexed)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('${i + 1}. ${s is List ? '${plain('${s[0]}')}: ${plain(s.length > 1 ? '${s[1]}' : '')}' : plain('$s')}',
+                  style: t.textTheme.bodySmall),
+            ),
+          if (links.isNotEmpty)
+            Wrap(children: [
+              for (final l in links)
+                TextButton.icon(onPressed: () => openLink(l), icon: const Icon(Icons.open_in_new, size: 14), label: Text(Uri.parse(l).host)),
+            ]),
+          if (b['redirect'] != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(children: [
+                Flexible(child: SelectableText('Redirect address for your app: ${plain('${b['redirect']}')}', style: t.textTheme.bodySmall)),
+                IconButton(
+                  tooltip: 'Copy',
+                  icon: const Icon(Icons.copy, size: 16),
+                  onPressed: () => Clipboard.setData(ClipboardData(text: plain('${b['redirect']}'))),
+                ),
+              ]),
+            ),
+          const SizedBox(height: 8),
+          for (final f in (b['fields'] as List))
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: SizedBox(
+                width: 460,
+                child: TextField(
+                  controller: _field('${f['key']}'),
+                  obscureText: f['secret'] != false,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: InputDecoration(
+                      isDense: true,
+                      labelText: '${f['label']}',
+                      helperText: saved ? '${f['hint']} (saved; type again to replace)' : '${f['hint']}',
+                      border: const OutlineInputBorder()),
+                ),
+              ),
+            ),
+          const SizedBox(height: 12),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            FilledButton(onPressed: busy ? null : saveKeys, child: Text(daily ? 'Save and log in' : 'Test and save')),
+            if (saved && daily) OutlinedButton(onPressed: busy ? null : loginToday, child: const Text("Log in for today")),
+            if (saved && rt['mode'] != pick) OutlinedButton(onPressed: busy ? null : () => useMode(pick!), child: Text("Use ${b['name']}")),
+            if (rt['mode'] != null && rt['mode'] != 'free') OutlinedButton(onPressed: busy ? null : () => useMode('free'), child: const Text('Use free data')),
+            if (saved) TextButton(onPressed: busy ? null : forget, child: const Text('Delete saved keys')),
+          ]),
+          if (saved && daily) ...[
+            const SizedBox(height: 12),
+            Text("If the browser didn't come back to the app after you logged in, paste the address it ended on:", style: t.textTheme.bodySmall),
+            const SizedBox(height: 4),
+            Row(children: [
+              SizedBox(
+                width: 460,
+                child: TextField(controller: pasted, decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), hintText: 'http://127.0.0.1:8810/broker/…')),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton(onPressed: busy ? null : sendPasted, child: const Text('Finish login')),
+            ]),
+          ],
+          if (brokerMsg != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(brokerMsg!, style: t.textTheme.bodyMedium)),
+          if (brokerErr != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(brokerErr!, style: TextStyle(color: t.colorScheme.error))),
+        ],
+      ],
+    ]);
+  }
+
+  Widget _streamCard(BuildContext context) {
+    final t = Theme.of(context);
+    final s = (rt['stream'] as Map?) ?? const {};
+    if (s['can'] != true) {
+      return _section(context, 'Which stocks get the live stream', [
+        Text('Once a broker with a live stream is connected, you choose here which stocks it streams first.', style: t.textTheme.bodySmall),
+      ]);
+    }
+    final limit = s['state'] == 'all' ? 'every stock' : (s['limit'] != null ? 'up to ${s['limit']} stocks on your account' : '');
+    return _section(context, 'Which stocks get the live stream', [
+      Text(
+          'Stream: ${s['state'] ?? 'not connected'}${limit.isNotEmpty ? ' · $limit' : ''} · ${s['streamed'] ?? 0} streamed, ${s['polled'] ?? 0} polled. '
+          'Listed stocks go first (after the indices); the rest follow the latest top 10, today\'s intraday hits, then F&O stocks.',
+          style: t.textTheme.bodySmall),
+      const SizedBox(height: 8),
+      TextField(
+          controller: streamList,
+          maxLines: 3,
+          decoration: const InputDecoration(border: OutlineInputBorder(), hintText: 'RELIANCE, TCS, HDFCBANK')),
+      const SizedBox(height: 8),
+      Row(children: [
+        OutlinedButton(onPressed: saveStream, child: const Text('Save stream list')),
+        const SizedBox(width: 12),
+        if (streamMsg != null) Flexible(child: Text(streamMsg!, style: t.textTheme.bodySmall)),
+      ]),
+    ]);
+  }
+
+  Widget _scanCard(BuildContext context) {
+    final t = Theme.of(context);
+    return _section(context, 'Scans', [
+      Row(children: [
+        const SizedBox(width: 260, child: Text('Free-data intraday stocks')),
+        DropdownButton<String>(
+          value: universe,
+          items: const [
+            DropdownMenuItem(value: 'fno_stocks', child: Text('F&O stocks only (about 200, recommended)')),
+            DropdownMenuItem(value: 'nse_cash', child: Text('Nifty 500 and F&O (slower)')),
+          ],
+          onChanged: (v) => setState(() => universe = v ?? universe),
+        ),
+      ]),
+      Row(children: [
+        const SizedBox(width: 260, child: Text('End-of-day scan time (IST)')),
+        SizedBox(width: 100, child: TextField(controller: eodTime, decoration: const InputDecoration(isDense: true, hintText: '16:15'))),
+      ]),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Fix known Chartink quirks'),
+        subtitle: Text('Off keeps every filter exactly as written on Chartink. On changes filters #15 and #16 to compare 15-minute volume with its own 20-bar average.',
+            style: t.textTheme.bodySmall),
+        value: fixes,
+        onChanged: (v) => setState(() => fixes = v),
+      ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text("Record today's prices for replay"),
+        subtitle: Text('Saves every live price from your broker in data/ps/ticks, so a day can be played back to test the scans. About 50 to 100 MB a day.',
+            style: t.textTheme.bodySmall),
+        value: record,
+        onChanged: (v) => setState(() => record = v),
+      ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Early intraday signals (forming candles)'),
+        subtitle: Text(
+            'Off: a 15-minute or hourly filter only looks at candles that have closed, so a signal cannot appear and then vanish. '
+            'On: it also looks at the candle still forming, and those hits are marked "forming".',
+            style: t.textTheme.bodySmall),
+        value: early,
+        onChanged: (v) => setState(() => early = v),
+      ),
+      Row(children: [
+        const SizedBox(width: 260, child: Text('Wait after a candle closes (seconds)')),
+        SizedBox(width: 100, child: TextField(controller: grace, decoration: const InputDecoration(isDense: true, hintText: '20'))),
+        const SizedBox(width: 12),
+        Flexible(child: Text('5 to 55. Gives the last trades of a candle time to arrive before it is scanned.', style: t.textTheme.bodySmall)),
+      ]),
+      Row(children: [
+        const SizedBox(width: 260, child: Text('End-of-day scan waits for (%)')),
+        SizedBox(width: 100, child: TextField(controller: freshPct, decoration: const InputDecoration(isDense: true, hintText: '98'))),
+        const SizedBox(width: 12),
+        Flexible(child: Text("50 to 100. The share of stocks that must have today's closing price before the scan runs.", style: t.textTheme.bodySmall)),
+      ]),
+      Row(children: [
+        FilledButton(onPressed: saveScan, child: const Text('Save scan settings')),
+        const SizedBox(width: 12),
+        if (saveMsg != null) Text(saveMsg!),
+      ]),
+    ]);
+  }
+
+  Widget _aboutCard(BuildContext context) {
+    final t = Theme.of(context);
+    return _section(context, 'About', [
+      Text('Your data (price history, scans, broker settings) is kept in ${Engine.dataDir().path}.', style: t.textTheme.bodySmall),
+      Text('The scanner runs as a separate background program at ${app.engine.base} and closes with this app.', style: t.textTheme.bodySmall),
+      Text('Scan and alert only: nothing in this app places, changes or cancels orders.', style: t.textTheme.bodySmall),
+    ]);
+  }
+}
+
+class _ExplainerCard extends StatelessWidget {
+  const _ExplainerCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final t = Theme.of(context);
+    final x = Map<String, dynamic>.from(app.status['explainer'] as Map? ?? {});
+    final models = Map<String, dynamic>.from(x['models'] as Map? ?? {});
+    String line(String k, String label) {
+      final m = models[k] as Map?;
+      if (m == null) return '$label: not trained yet';
+      final when = DateTime.fromMillisecondsSinceEpoch(((m['trained'] as num) * 1000).round());
+      return '$label: trained ${fmtWhen(when.toIso8601String())} on ${m['rows']} past bars of ${m['stocks']} stocks · test AUC ${m['auc'] ?? 'n/a'}';
+    }
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Explanations (SHAP)', style: t.textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Text(
+              'Each top 10 stock is explained with SHAP values from a model trained on your own price history, on this computer. '
+              'The model estimates the chance a stock closes higher 5 trading days later (end of day) or one hour later (intraday); '
+              'SHAP shows which indicators push that chance up or down. It retrains every week after the end-of-day scan. '
+              'No AI service or key is used.',
+              style: t.textTheme.bodySmall),
+          const SizedBox(height: 8),
+          Text(line('eod', 'End of day'), style: t.textTheme.bodyMedium),
+          Text(line('intraday', 'Intraday'), style: t.textTheme.bodyMedium),
+          const SizedBox(height: 8),
+          if (x['training'] != null)
+            Row(children: [
+              const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+              const SizedBox(width: 8),
+              Text('Training: ${x['progress'] ?? x['training']}'),
+            ])
+          else
+            OutlinedButton(
+              onPressed: () async {
+                try {
+                  await app.engine.post('/api/ps/train-explainer', {});
+                  await app.refresh();
+                } on ApiError catch (e) {
+                  if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+                }
+              },
+              child: const Text('Retrain now'),
+            ),
+          if ((x['error'] ?? '') != '') Padding(padding: const EdgeInsets.only(top: 6), child: Text('${x['error']}', style: TextStyle(color: t.colorScheme.error))),
+        ]),
+      ),
+    );
+  }
+}

@@ -1,0 +1,126 @@
+"""Panchasutra engine: Market Lab, the scanner, live prices and the local data service, with no window of its own.
+
+The Panchasutra app (the Flutter front end in flutter_app/) starts this program in the background and talks to
+it at http://127.0.0.1:<port>/api/... . Keeping the scans in their own program means the app window never
+waits for them, so it stays smooth while a scan or a history download runs.
+
+    python engine.py [--port 8810] [--parent-pid PID]
+
+With --parent-pid the engine closes by itself when that program (the app) closes. The port it got and this
+launch's key (the app sends it with every request) are written to engine.json in the data folder, next to the
+log file. Only one engine runs per data folder: a second one sees the lock (engine.lock) and stops at once, and
+the app uses the running one.
+
+Port 8810 is used when it is free, otherwise any free port. Broker logins that send you back to the app (Kite,
+Upstox, FYERS and the like) are registered with 8810, so they need 8810 to be free; the log says so when it is not.
+
+Data (price history, scans, broker settings) lives in %LOCALAPPDATA%\\Panchasutra\\data on Windows and
+~/.panchasutra/data elsewhere, the same folder the earlier desktop window used."""
+import argparse
+import json
+import os
+import sys
+import threading
+import time
+
+from desktop import APP, data_dir, free_port
+
+
+def parent_alive(pid):
+    if sys.platform == "win32":
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x00100000, False, pid)        # SYNCHRONIZE
+        if not h:
+            return False
+        try:
+            return k.WaitForSingleObject(h, 0) == 0x102  # WAIT_TIMEOUT: still running
+        finally:
+            k.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def watch_parent(pid):
+    while parent_alive(pid):
+        time.sleep(2)
+    print(f"{APP} app closed; engine stopping", flush=True)
+    os._exit(0)
+
+
+def single_instance(path):
+    """Hold a lock on `path` for as long as this engine runs. Returns the open file, or None when another engine
+    already holds it."""
+    f = open(path, "a+")
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
+
+
+def write_private(path, text):
+    """Write a file that only you can read (on Windows the data folder is already yours alone)."""
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Panchasutra engine (no window)")
+    ap.add_argument("--port", type=int, default=0, help="port to listen on (default: 8810, or a free one)")
+    ap.add_argument("--parent-pid", type=int, default=0, help="close when this process ends")
+    ap.add_argument("--scanner-only", action="store_true",
+                    help="run only live prices and the Panchasutra scans, without Market Lab's Sector Map, Smart Money, "
+                         "Strategy Lab and news")
+    a = ap.parse_args(argv)
+
+    d = data_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    os.environ["PANCHASUTRA_DATA"] = str(d)
+    if getattr(sys, "frozen", False) or not sys.stdout:  # built without a console: keep a log file
+        log = open(d / "engine.log", "a", buffering=1, encoding="utf-8")
+        sys.stdout = sys.stderr = log
+    lock = single_instance(d / "engine.lock")
+    if lock is None:
+        print(f"{APP} engine is already running for this data folder; the app uses that one", flush=True)
+        return 3
+    if a.parent_pid:
+        threading.Thread(target=watch_parent, args=(a.parent_pid,), daemon=True).start()
+    info = d / "engine.json"
+
+    def stage(text, percent, **extra):                  # the app reads this to show its start-up progress bar
+        write_private(info, json.dumps({"pid": os.getpid(), "stage": text, "percent": percent, "started": time.time(), **extra}))
+
+    stage("Loading the scanner", 20)
+    import app                                           # imported after PANCHASUTRA_DATA is set
+    from lab import brokers as BR
+
+    port = a.port or free_port(app.PORT)
+    if port != BR.PORT:
+        print(f"port {BR.PORT} is taken, so the engine uses {port}. Broker logins that send you back to "
+              f"http://127.0.0.1:{BR.PORT}/broker/... will not reach it until {BR.PORT} is free again.", flush=True)
+    app.PORT = BR.PORT = port                            # the callback address shown in Settings is the real one
+    stage("Loading stock lists and starting Market Lab", 50)
+    srv = app.serve(port, scanner_only=a.scanner_only)
+    stage("Ready", 100, port=port, token=app.TOKEN, preferred_port=8810)
+    print(f"{APP} engine running at http://127.0.0.1:{port}", flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    sys.exit(main() or 0)

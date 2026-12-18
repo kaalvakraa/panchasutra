@@ -1,0 +1,303 @@
+"""The /api/ps/... routes the Panchasutra screen reads (wired into market-lab's app.py)."""
+import threading
+
+from lab import prices as AN
+
+from . import brokerdata as BD
+from . import connectors as CONN
+from . import data as D
+from . import engine as E
+from . import live as LIVE
+from . import paper as PAPER
+from . import plan as PLAN
+from . import scanner as SC
+from . import scheduler as SCH
+from . import score as SCORE
+from . import store as S
+from . import tradable as TR
+from . import xai as XAI
+
+TFL = {"15m": "15-minute", "1h": "1-hour", "1d": "daily"}
+
+
+def status():
+    st = SC.settings()
+    src = LIVE.describe() if LIVE.active() else ("broker selected but not connected: Yahoo, delayed" if AN.enabled() else "Yahoo (free, delayed about 15 minutes)")
+    return {"data": {**D.STATE}, "source": src, "broker_history": {**BD.STATE},
+            "broker_state": AN.STATUS.get("state"), "broker": _broker_line(), "running": dict(SC.RUNNING), "next_intraday": SCH.STATE["next_intraday"],
+            "last": {k: S.latest_scan(k) for k in ("intraday", "eod")}, "settings": st, "explainer": XAI.status(),
+            "error": SC.ERRORS["eod"] or SC.ERRORS["intraday"] or SCH.STATE["last_error"], "nse": _nse_state(), "jobs": jobs(), "stream": AN.public_status().get("stream"), "sources": AN.sources()}
+
+
+def _broker_line():
+    """What the app-wide banner needs when the chosen broker wants today's login or its saved keys cannot be read."""
+    from lab import secure as SEC
+    pub = AN.public_status()
+    return {"state": pub.get("state"), "name": pub.get("name"), "mode": pub.get("mode"), "error": pub.get("error"),
+            "keys_unreadable": int(SEC.STATE.get("unreadable", 0))}
+
+
+def _nse_state():
+    from . import nse
+    return dict(nse.STATE)
+
+
+def jobs():
+    """Work in progress, each with done/total for a progress bar: downloads, scans, NSE prices, model training."""
+    from . import nse
+    out = []
+
+    def add(id_, label, done, total):
+        if total:
+            done = max(0, min(int(done), int(total)))
+            out.append({"id": id_, "label": label, "done": done, "total": int(total), "percent": round(100 * done / total)})
+    if D.STATE.get("running"):
+        add("download", D.STATE.get("progress") or "Downloading prices", D.STATE.get("done", 0), D.STATE.get("total", 0))
+    if nse.STATE.get("running"):
+        add("nse", "Daily prices from NSE", nse.STATE["ok"] + nse.STATE["failed"], nse.STATE["total"])
+    if BD.STATE.get("running"):
+        add("broker", "Today's candles from your broker", BD.STATE.get("filled", 0), BD.STATE.get("wanted", 0))
+    for k, label in (("intraday", "Intraday scan"), ("eod", "End-of-day scan")):
+        if SC.RUNNING[k]:
+            p = SC.PROGRESS[k]
+            add(f"scan-{k}", label, p["done"], p["total"] or 1)
+    if XAI.STATE.get("training"):
+        add("train", f"Training the explanation model ({XAI.STATE['training']})", XAI.STATE.get("done", 0), XAI.STATE.get("total", 0) or 1)
+    return out
+
+
+def filter_list():
+    out = []
+    for f in SC.filters(all_=True):
+        out.append({"id": f["id"], "title": f["title"], "name": f["name"], "bias": f["bias"], "scan": f["scan"], "timeframe": TFL.get(f["timeframe"], f["timeframe"]),
+                    "universe": "F&O stocks" if f["universe"] == "fno_stocks" else "NSE cash (Nifty 500 + F&O)", "enabled": f["enabled"],
+                    "in_score": f.get("in_score", True), "note": f.get("note"), "fixed": f.get("fixed", False), "source": f.get("source"),
+                    "conditions": [_cond_text(c) for c in f["all"]], "problems": E.validate(f, SC.FIELDS)})
+    return out
+
+
+def _cond_text(c):
+    if "sequence" in c:
+        return f"{E.describe(c['sequence'])} {'rising' if c['direction'] == 'rising' else 'falling'} {c['steps']} bars in a row, from bar {c.get('from', 0)}"
+    ref = c["ref"]
+    if isinstance(ref, list):
+        word = "between" if c["op"] == "between" else "between (inclusive)"
+        return f"{E.describe(c['field'])} {word} {ref[0]} and {ref[1]}"
+    r = E.describe(ref) if isinstance(ref, str) else str(ref)
+    m = f"{c['mult']} x " if c.get("mult") else ""
+    return f"{E.describe(c['field'])} {c['op']} {m}{r}"
+
+
+def scan_view(kind, scan_id=None):
+    s = None
+    if scan_id:
+        s = next((x for x in S.scans(kind, 500) if x["id"] == int(scan_id)), None)
+    s = s or S.latest_scan(kind)
+    if not s:
+        return {"scan": None, "filters": []}
+    hits = S.hits(s["id"])
+    groups = []
+    ps = PAPER.settings()
+    fno = set(D.universe().get("fno") or [])
+    extra = {st["symbol"]: st.get("extra") or {} for st in S.stats(s["id"])}
+    from . import adjust as ADJ
+    for f in SC.filters(all_=True):
+        if f["scan"] != kind:
+            continue
+        hs = [h for h in hits if h["filter_id"] == f["id"]]
+        groups.append({"id": f["id"], "title": f["title"], "bias": f["bias"], "timeframe": TFL.get(f["timeframe"]), "enabled": f["enabled"],
+                       "rank_by": f.get("rank_by"), "hits": [{"symbol": h["symbol"], "close": h["details"].get("close"), "rank_value": h["rank_value"],
+                                                             "is_new": bool(h["is_new"]), "conditions": h["details"]["conditions"],
+                                                             "bar_time": h["details"].get("bar_time"),
+                                                             "suspect": h["details"].get("suspect"),
+                                                             "bar_close": h["details"].get("bar_close"),
+                                                             "forming": bool(h["details"].get("forming")),
+                                                             "first_seen": h["details"].get("first_seen"),
+                                                             "verified": h["details"].get("verified"),
+                                                             "trade": TR.tag(h["symbol"], TR.side_of_bias(f["bias"]), kind, fno, extra.get(h["symbol"]),
+                                                                             ADJ.recent(h["symbol"])),
+                                                             "plan": PLAN.for_symbol(h["symbol"], kind, f["bias"], ps)} for h in hs]})
+    return {"scan": s, "filters": groups, "history": S.scans(kind, 30), "paper": ps}
+
+
+def _lean_side(e):
+    if e.get("direction") in ("long", "short"):
+        return "buy" if e["direction"] == "long" else "sell"
+    return "sell" if (e.get("bear") or 0) > (e.get("bull") or 0) else "buy"
+
+
+def score_view(kind, n, why=True):
+    """The Top 10 with a trade plan and a one-line summary for each stock."""
+    d = SCORE.top(kind, n, why=why)
+    ps = PAPER.settings()
+    plan_kind = "intraday" if kind == "intraday" or (kind == "combined" and any(x["kind"] == "intraday" for x in d.get("scans", []))) else "eod"
+    for e in d.get("top", []):
+        e["plan"] = PLAN.for_symbol(e["symbol"], plan_kind, "bear" if _lean_side(e) == "sell" else "bull", ps)
+        if e.get("direction") == "conflict":
+            bits = [f"conflict: long {e['long_score']:g}, short {e['short_score']:g} of {e['families_of']} families"]
+        elif e.get("direction") in ("long", "short"):
+            bits = [f"{e['direction']} score {e['score']:g} of {e['families_of']} families"]
+        else:
+            bits = ["setup only"]
+        bits.append(f"{e['matched']} of {e['of']} filters")
+        if e.get("rvol"):
+            bits.append(f"volume {e['rvol']:.1f}x normal")
+        if e.get("closeness") is not None:
+            bits.append(f"{e['closeness']}% of all conditions met")
+        e["summary"] = " · ".join(bits)
+    d["paper"] = ps
+    return d
+
+
+def get(path, q):
+    if path.startswith("/api/ps/connectors"):
+        return CONN.get(path, q)
+    if path == "/api/ps/status":
+        return status()
+    if path == "/api/ps/progress":
+        return {"jobs": jobs()}
+    if path == "/api/ps/filters":
+        return {"filters": filter_list()}
+    if path == "/api/ps/scan":
+        kind = q.get("kind", "eod")
+        if kind not in ("eod", "intraday"):
+            raise ValueError("kind must be eod or intraday")
+        if q.get("id") and not str(q["id"]).isdigit():
+            raise ValueError("id must be a scan number")
+        return scan_view(kind, q.get("id"))
+    if path == "/api/ps/score":
+        kind = q.get("kind", "eod")
+        if kind not in ("eod", "intraday", "combined"):
+            raise ValueError("kind must be eod, intraday or combined")
+        n = q.get("n", "10")
+        if not str(n).isdigit() or not 1 <= int(n) <= 100:
+            raise ValueError("n must be a number from 1 to 100")
+        return score_view(kind, int(n), why=q.get("why", "1") != "0")
+    if path == "/api/ps/paper":
+        return PAPER.view()
+    if path == "/api/ps/paper/journal":
+        n = q.get("n", "200")
+        if not str(n).isdigit() or not 1 <= int(n) <= 2000:
+            raise ValueError("n must be a number from 1 to 2000")
+        return {"journal": PAPER.journal(int(n))}
+    if path == "/api/ps/paper/search":
+        return PAPER.search(q.get("q", ""))
+    if path == "/api/ps/paper/quote":
+        sym = PAPER.clean_symbol(q.get("symbol"))
+        PAPER.watch(sym)
+        qq = PAPER.quote(sym, fetch=True)
+        if not qq:
+            raise ValueError(f"No price found for {sym}. Check the symbol (NSE symbols, like RELIANCE).")
+        kind = q.get("kind", "intraday")
+        if kind not in ("intraday", "eod"):
+            raise ValueError("kind must be intraday or eod")
+        side = q.get("side", "buy")
+        return {"symbol": sym, "quote": PAPER._public_quote(qq), "feed": PAPER.feed_info(),
+                "plan": PLAN.for_symbol(sym, kind, "bear" if side == "sell" else "bull", PAPER.settings())}
+    if path == "/api/ps/quotes":
+        syms = [x for x in (q.get("symbols") or "").upper().split(",") if PAPER.SYMBOL.match(x)]
+        return {"quotes": PAPER.quotes(syms), "feed": PAPER.feed_info(), "market": PAPER.M.market_status()}
+    if path == "/api/ps/health":
+        from . import adjust as ADJ
+        from . import heal as HEAL
+        from . import symbols as SYM
+        from . import verify as VER
+        return {**HEAL.view(), "symbols": SYM.view(), "adjustments": ADJ.recent(days=30)[::-1],
+                "verify": {k: v for k, v in VER.STATE.items()}}
+    if path == "/api/ps/ledger":
+        from . import ledger as LED
+        return {**LED.scorecard(), "state": dict(LED.STATE)}
+    if path == "/api/ps/ledger/signals":
+        from . import ledger as LED
+        fid = q.get("filter_id")
+        try:
+            n = max(1, min(int(q.get("n") or 200), 2000))
+            fid = int(fid) if fid not in (None, "") else None
+        except ValueError:
+            raise ValueError("filter_id and n must be whole numbers")
+        return {"signals": LED.signals(fid, n)}
+    if path == "/api/ps/why":
+        kind, sym = q.get("kind", "eod"), q.get("symbol", "").upper()
+        if kind not in ("eod", "intraday", "combined") or not sym:
+            raise ValueError("Give kind (eod, intraday or combined) and a symbol.")
+        return {"why": XAI.explain(sym, kind), "model": XAI.summary("eod" if kind == "combined" else kind)}
+    return None
+
+
+def post(path, body):
+    if path.startswith("/api/ps/connectors"):
+        return CONN.post(path, body)
+    if path == "/api/ps/paper/order":
+        return {"ok": True, "trade": PAPER.place(body)}
+    if path == "/api/ps/paper/cancel":
+        return {"ok": True, "trade": PAPER.cancel(body)}
+    if path == "/api/ps/paper/close":
+        return {"ok": True, "trade": PAPER.close(body)}
+    if path == "/api/ps/paper/modify":
+        return {"ok": True, "trade": PAPER.modify(body)}
+    if path == "/api/ps/paper/settings":
+        return {"ok": True, "settings": PAPER.set_settings(body)}
+    if path == "/api/ps/ledger/resolve":
+        from . import ledger as LED
+        n = LED.resolve()
+        LED.STATE.update(resolved=LED.STATE["resolved"] + n, last_resolve=PAPER.M.now_ist().isoformat(timespec="seconds"))
+        return {"ok": True, "added": n}
+    if path == "/api/ps/paper/export":
+        return {"ok": True, "path": str(PAPER.export_csv())}
+    if path == "/api/ps/paper/reset":
+        if body.get("confirm") != "reset":
+            raise ValueError("Send confirm: reset to clear every paper trade.")
+        PAPER.reset()
+        return {"ok": True}
+    if path == "/api/ps/run":
+        kind = body.get("kind")
+        if kind not in ("intraday", "eod"):
+            raise ValueError("kind must be intraday or eod")
+        if SC.RUNNING[kind]:
+            return {"ok": True, "busy": True}
+        threading.Thread(target=SC.run_quiet, args=(kind,), kwargs={"refresh": bool(body.get("refresh", True))}, daemon=True).start()
+        return {"ok": True, "started": kind}
+    if path == "/api/ps/settings":
+        ch = {k: body[k] for k in ("apply_fixes", "disabled", "free_intraday_universe", "eod_time", "record_ticks", "heal", "heal_hold",
+                                   "early_forming", "seal_grace", "eod_fresh_pct") if k in body}
+        if "seal_grace" in ch:
+            try:
+                ch["seal_grace"] = int(ch["seal_grace"])
+            except (TypeError, ValueError):
+                raise ValueError("seal_grace must be a number of seconds from 5 to 55")
+            if not 5 <= ch["seal_grace"] <= 55:
+                raise ValueError("seal_grace must be a number of seconds from 5 to 55")
+        if "eod_fresh_pct" in ch:
+            try:
+                ch["eod_fresh_pct"] = float(ch["eod_fresh_pct"])
+            except (TypeError, ValueError):
+                raise ValueError("eod_fresh_pct must be a percentage from 50 to 100")
+            if not 50 <= ch["eod_fresh_pct"] <= 100:
+                raise ValueError("eod_fresh_pct must be a percentage from 50 to 100")
+        if "disabled" in ch:
+            ch["disabled"] = [int(x) for x in ch["disabled"]]
+        if "free_intraday_universe" in ch and ch["free_intraday_universe"] not in ("fno_stocks", "nse_cash"):
+            raise ValueError("free_intraday_universe must be fno_stocks or nse_cash")
+        if "eod_time" in ch:
+            import re
+            m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(ch["eod_time"]).strip())
+            if not m or not (15 * 60 + 30 <= int(m[1]) * 60 + int(m[2]) <= 23 * 60 + 59):
+                raise ValueError("eod_time must be a time from 15:30 to 23:59, like 16:15")
+            ch["eod_time"] = f"{int(m[1]):02d}:{m[2]}"
+        for k in ("apply_fixes", "record_ticks", "heal", "heal_hold", "early_forming"):
+            if k in ch:
+                ch[k] = bool(ch[k])
+        return {"ok": True, "settings": SC.save_settings(ch)}
+    if path == "/api/ps/stream":
+        raw = body.get("list")
+        if isinstance(raw, str):
+            raw = raw.replace(",", " ").split()
+        if not isinstance(raw, list):
+            raise ValueError("Send the stocks to stream as a list.")
+        return {"ok": True, "list": AN.set_stream_list(raw)}
+    if path == "/api/ps/train-explainer":
+        if XAI.STATE["training"]:
+            return {"ok": True, "busy": True}
+        threading.Thread(target=XAI.train_due, kwargs={"force": True}, daemon=True).start()
+        return {"ok": True, "started": True}
+    return None

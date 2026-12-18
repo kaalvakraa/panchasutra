@@ -1,0 +1,282 @@
+// Small pieces the screens share.
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import 'state.dart';
+import 'theme.dart';
+
+const bullColor = Palette.bull;
+const bearColor = Palette.bear;
+const liveColor = Palette.live;
+
+String fmtNum(Object? v, [int digits = 2]) {
+  if (v is! num) return '';
+  final s = v.toStringAsFixed(digits);
+  final parts = s.split('.');
+  final whole = parts[0].replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]},');
+  return parts.length > 1 ? '$whole.${parts[1]}' : whole;
+}
+
+/// "2026-12-16 15:25" style times from the engine, shown as "16 Dec, 3:25 PM".
+String fmtWhen(Object? iso) {
+  if (iso is! String || iso.isEmpty) return '';
+  // engine times are Indian market times; an offset (+05:30) would make DateTime turn them into UTC, so keep the
+  // wall-clock time as written
+  final d = DateTime.tryParse(iso.replaceFirst(' ', 'T').replaceFirst(RegExp(r'(Z|[+-]\d\d:?\d\d)$'), ''));
+  if (d == null) return iso;
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
+  final m = d.minute.toString().padLeft(2, '0');
+  return '${d.day} ${months[d.month - 1]}, $h:$m ${d.hour < 12 ? 'AM' : 'PM'}';
+}
+
+Future<void> openLink(String url) async {
+  final u = Uri.tryParse(url);
+  if (u != null && (u.scheme == 'https' || u.scheme == 'http')) {
+    await launchUrl(u, mode: LaunchMode.externalApplication);
+  }
+}
+
+/// Text with the HTML tags the engine's broker steps carry taken out.
+String plain(String? html) => (html ?? '')
+    .replaceAll(RegExp(r'<br\s*/?>'), '\n')
+    .replaceAll(RegExp(r'<[^>]+>'), '')
+    .replaceAll('&amp;', '&')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&nbsp;', ' ')
+    .trim();
+
+/// The https links inside the engine's broker steps.
+List<String> linksIn(String? html) =>
+    RegExp(r'href="(https://[^"]+)"').allMatches(html ?? '').map((m) => m.group(1)!).toList();
+
+class Pill extends StatelessWidget {
+  const Pill(this.text, {super.key, this.color});
+  final String text;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = color ?? Palette.text2;
+    return Container(
+      margin: const EdgeInsets.only(right: 6, top: 2, bottom: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: color == null ? Palette.card2 : Palette.tint(c),
+        border: Border.all(color: color == null ? Palette.border : c.withValues(alpha: 0.35)),
+        borderRadius: BorderRadius.circular(Radii.pill),
+      ),
+      child: Text(text, style: TextStyle(fontSize: 12, height: 1.3, color: c, fontWeight: FontWeight.w500)),
+    );
+  }
+}
+
+class BiasPill extends StatelessWidget {
+  const BiasPill(this.bias, {super.key});
+  final Object? bias;
+
+  @override
+  Widget build(BuildContext context) => switch (bias) {
+        'bull' => const Pill('bullish', color: bullColor),
+        'bear' => const Pill('bearish', color: bearColor),
+        _ => const Pill('neutral'),
+      };
+}
+
+/// "live stream" or "polled" next to a stock, from the engine's status (nothing without a broker).
+class SourcePill extends StatelessWidget {
+  const SourcePill(this.symbol, {super.key});
+  final String symbol;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context).source(symbol);
+    if (s == 'stream') {
+      return const Tooltip(message: "Price from your broker's live stream, every second", child: Pill('live stream', color: liveColor));
+    }
+    if (s == 'poll') {
+      return const Tooltip(message: 'Price asked from your broker every round (about once a minute on FYERS free plan)', child: Pill('polled'));
+    }
+    return const SizedBox.shrink();
+  }
+}
+
+/// The conditions behind a hit, with the two numbers each one compared where the engine gives them.
+class Conditions extends StatelessWidget {
+  const Conditions(this.list, {super.key});
+  final List<dynamic> list;
+
+  @override
+  Widget build(BuildContext context) {
+    final mut = Theme.of(context).colorScheme.onSurfaceVariant;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final c in list)
+          Padding(
+            padding: const EdgeInsets.only(top: 3, left: 4),
+            child: Text.rich(TextSpan(children: [
+              const TextSpan(text: '•  '),
+              TextSpan(text: c is Map ? '${c['text']}' : '$c'),
+              if (c is Map && c['values'] is Map && (c['values'] as Map)['lhs'] != null)
+                TextSpan(
+                    text: '  (${fmtNum((c['values'] as Map)['lhs'])} vs ${fmtNum((c['values'] as Map)['rhs'])})',
+                    style: TextStyle(color: mut)),
+            ]), style: const TextStyle(fontSize: 13)),
+          ),
+      ],
+    );
+  }
+}
+
+class Message extends StatelessWidget {
+  const Message(this.text, {super.key, this.error = false, this.onRetry});
+  final String text;
+  final bool error;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(text, textAlign: TextAlign.center, style: TextStyle(color: error ? cs.error : cs.onSurfaceVariant)),
+          if (onRetry != null) ...[const SizedBox(height: 12), OutlinedButton(onPressed: onRetry, child: const Text('Try again'))],
+        ]),
+      ),
+    );
+  }
+}
+
+/// The bar at the top of each screen: a title, a line of facts and optional buttons.
+class ScreenHeader extends StatelessWidget {
+  const ScreenHeader({super.key, required this.title, this.info, this.actions = const [], this.icon});
+  final String title;
+  final String? info;
+  final List<Widget> actions;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.lg + 2, Gap.xl, Gap.md),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+        if (icon != null) ...[
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(color: Palette.tint(Palette.accent, 0.18), borderRadius: BorderRadius.circular(Radii.md)),
+            child: Icon(icon, size: 20, color: Palette.accent),
+          ),
+          const SizedBox(width: Gap.md),
+        ],
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.textTheme.titleLarge),
+            if (info != null && info!.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Tooltip(
+                  message: info!,
+                  child: Text(info!, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.textTheme.bodySmall),
+                ),
+              ),
+          ]),
+        ),
+        if (actions.isNotEmpty)
+          Flexible(
+            flex: 0,
+            child: ConstrainedBox(
+              // On a narrow window the actions wrap onto a second line rather than run off the edge.
+              constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.55),
+              child: Padding(
+                padding: const EdgeInsets.only(left: Gap.sm),
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: Gap.sm,
+                  runSpacing: Gap.sm,
+                  children: actions,
+                ),
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+/// A small figure with its label, for the summary row above a list ("Hits 12").
+class Stat extends StatelessWidget {
+  const Stat(this.label, this.value, {super.key, this.color});
+  final String label;
+  final String value;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: Gap.md, vertical: Gap.sm),
+      decoration: BoxDecoration(color: Palette.card, border: Border.all(color: Palette.border), borderRadius: BorderRadius.circular(Radii.md)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text(label.toUpperCase(), style: t.textTheme.labelSmall),
+        const SizedBox(height: 2),
+        Text(value, style: t.textTheme.titleMedium?.copyWith(color: color, fontFeatures: tabular)),
+      ]),
+    );
+  }
+}
+
+/// A heading above a group of things on a screen ("PRICE SOURCES").
+class SectionLabel extends StatelessWidget {
+  const SectionLabel(this.text, {super.key, this.trailing});
+  final String text;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: Gap.lg, bottom: Gap.sm),
+        child: Row(children: [
+          Expanded(child: Text(text.toUpperCase(), style: Theme.of(context).textTheme.labelSmall)),
+          ?trailing,
+        ]),
+      );
+}
+
+/// A progress bar with its percentage, and what it is doing above it.
+class PercentBar extends StatelessWidget {
+  const PercentBar({super.key, required this.fraction, required this.label, this.dense = false});
+  final double fraction;
+  final String label;
+  final bool dense;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final f = fraction.clamp(0.0, 1.0);
+    final pct = '${(f * 100).round()}%';
+    final bar = ClipRRect(
+      borderRadius: BorderRadius.circular(4),
+      child: LinearProgressIndicator(value: f, minHeight: dense ? 6 : 8),
+    );
+    if (dense) {
+      return Row(children: [
+        Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.textTheme.bodySmall)),
+        const SizedBox(width: 8),
+        SizedBox(width: 120, child: bar),
+        const SizedBox(width: 6),
+        SizedBox(width: 36, child: Text(pct, style: t.textTheme.bodySmall)),
+      ]);
+    }
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [Expanded(child: Text(label)), Text(pct, style: const TextStyle(fontWeight: FontWeight.w600))]),
+      const SizedBox(height: 6),
+      bar,
+    ]);
+  }
+}

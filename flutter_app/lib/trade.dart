@@ -1,0 +1,498 @@
+// Live prices, trade plans and the paper-trade ticket, shared by the scan, Top 10 and Paper trading screens.
+// Paper trades are pretend trades kept on this computer; nothing here ever places a real order.
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'api.dart';
+import 'state.dart';
+import 'theme.dart';
+import 'widgets.dart';
+
+/// Prices for a set of stocks, asked from the engine every second while the screen is on show. The engine answers
+/// from your broker's feed (or the last delayed quote) without going to any website, so this is cheap.
+class LiveQuotes extends ChangeNotifier {
+  LiveQuotes(this.engine);
+  final Engine engine;
+  Timer? _timer;
+  bool _busy = false, _on = false;
+  List<String> _symbols = const [];
+  Map<String, Map<String, dynamic>> quotes = {};
+  Map<String, dynamic> feed = const {};
+  String market = '';
+
+  set symbols(Iterable<String> s) {
+    final next = s.toSet().toList()..sort();
+    if (next.join(',') == _symbols.join(',')) return;
+    _symbols = next;
+    if (_on) _tick();
+  }
+
+  /// Ask every second while [on]; stop while the screen is hidden.
+  set active(bool on) {
+    if (on == _on) return;
+    _on = on;
+    _timer?.cancel();
+    _timer = null;
+    if (on) {
+      _tick();
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    }
+  }
+
+  Future<void> _tick() async {
+    if (_busy || _symbols.isEmpty) return;
+    _busy = true;
+    try {
+      final d = await engine.get('/api/ps/quotes', {'symbols': _symbols.take(600).join(',')});
+      final q = {for (final e in ((d['quotes'] as Map?) ?? const {}).entries) '${e.key}': Map<String, dynamic>.from(e.value as Map)};
+      final f = Map<String, dynamic>.from((d['feed'] as Map?) ?? const {});
+      if (!_same(q, quotes) || '${f['text']}' != '${feed['text']}' || d['market'] != market) {
+        quotes = q;
+        feed = f;
+        market = '${d['market'] ?? ''}';
+        notifyListeners();
+      }
+    } catch (_) {
+      // the status bar shows engine problems; keep the last prices
+    } finally {
+      _busy = false;
+    }
+  }
+
+  static bool _same(Map<String, Map<String, dynamic>> a, Map<String, Map<String, dynamic>> b) {
+    if (a.length != b.length) return false;
+    for (final e in a.entries) {
+      final o = b[e.key];
+      if (o == null || o['ltp'] != e.value['ltp'] || o['src'] != e.value['src']) return false;
+    }
+    return true;
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+}
+
+/// Where a price came from, as a colour and words.
+(Color, String, String) priceSource(String? src) => switch (src) {
+      'live' => (Palette.bull, 'live', "Streamed tick by tick from your broker"),
+      'polled' => (Palette.live, 'polled', 'Asked from your broker every few seconds (your plan streams a limited number of stocks)'),
+      'delayed' => (Palette.warn, 'delayed', "Yahoo's quote, about 15 minutes late, refreshed every 15 seconds"),
+      _ => (Palette.muted, 'last close', 'The last stored price; no current price for this stock'),
+    };
+
+/// A small dot with the source's colour; the words show on hover.
+class SourceDot extends StatelessWidget {
+  const SourceDot(this.src, {super.key, this.label = false});
+  final String? src;
+  final bool label;
+
+  @override
+  Widget build(BuildContext context) {
+    final (c, word, why) = priceSource(src);
+    return Tooltip(
+      message: why,
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Container(width: 7, height: 7, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+        if (label) ...[const SizedBox(width: 5), Flexible(child: Text(word, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: c, fontWeight: FontWeight.w500)))],
+      ]),
+    );
+  }
+}
+
+/// A price that flashes green or red for a moment when it moves.
+class TickingPrice extends StatefulWidget {
+  const TickingPrice(this.value, {super.key, this.style, this.digits = 2, this.prefix = ''});
+  final num? value;
+  final TextStyle? style;
+  final int digits;
+  final String prefix;
+
+  @override
+  State<TickingPrice> createState() => _TickingPriceState();
+}
+
+class _TickingPriceState extends State<TickingPrice> {
+  Color? flash;
+  Timer? _off;
+
+  @override
+  void didUpdateWidget(TickingPrice old) {
+    super.didUpdateWidget(old);
+    final a = old.value, b = widget.value;
+    if (a != null && b != null && a != b) {
+      flash = b > a ? Palette.bull : Palette.bear;
+      _off?.cancel();
+      _off = Timer(const Duration(milliseconds: 600), () {
+        if (mounted) setState(() => flash = null);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _off?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final st = (widget.style ?? const TextStyle()).copyWith(fontFeatures: tabular);
+    return AnimatedDefaultTextStyle(
+      duration: const Duration(milliseconds: 250),
+      style: DefaultTextStyle.of(context).style.merge(st).copyWith(color: flash ?? st.color),
+      child: Text(widget.value == null ? '–' : '${widget.prefix}${fmtNum(widget.value, widget.digits)}'),
+    );
+  }
+}
+
+/// Profit or loss in rupees, green or red, with a sign.
+class Pnl extends StatelessWidget {
+  const Pnl(this.value, {super.key, this.pct, this.style});
+  final num? value;
+  final num? pct;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = value ?? 0;
+    final c = v > 0 ? Palette.bull : (v < 0 ? Palette.bear : Palette.text2);
+    final sign = v > 0 ? '+' : (v < 0 ? '−' : '');
+    final txt = '$sign₹${fmtNum(v.abs())}${pct != null ? '  ($sign${fmtNum(pct!.abs())}%)' : ''}';
+    return Text(txt, style: (style ?? const TextStyle()).copyWith(color: c, fontFeatures: tabular, fontWeight: FontWeight.w600));
+  }
+}
+
+/// "Buy above 1,234.50" style words for a plan's side.
+String sideWord(String? side) => side == 'sell' ? 'Sell' : 'Buy';
+
+/// Opens the paper-trade ticket. Returns the trade the engine made, or null if closed without a trade.
+Future<Map<String, dynamic>?> showPaperTrade(
+  BuildContext context, {
+  required String symbol,
+  Map<String, dynamic>? plan,
+  String kind = 'intraday',
+  String origin = '',
+}) {
+  return showDialog<Map<String, dynamic>>(
+    context: context,
+    builder: (_) => AppScope(state: AppScope.read(context), child: PaperTicket(symbol: symbol, plan: plan, kind: kind, origin: origin)),
+  );
+}
+
+/// The paper-trade ticket: use the engine's suggested entry, stop, target and quantity, or type your own.
+class PaperTicket extends StatefulWidget {
+  const PaperTicket({super.key, required this.symbol, this.plan, this.kind = 'intraday', this.origin = ''});
+  final String symbol;
+  final Map<String, dynamic>? plan;
+  final String kind;
+  final String origin;
+
+  @override
+  State<PaperTicket> createState() => _PaperTicketState();
+}
+
+class _PaperTicketState extends State<PaperTicket> {
+  late Map<String, dynamic>? plan = widget.plan;
+  late bool suggested = widget.plan != null;
+  late String side = '${widget.plan?['side'] ?? 'buy'}';
+  late String product = widget.kind == 'intraday' ? 'intraday' : 'delivery';
+  bool atMarket = false;
+  final price = TextEditingController(), qty = TextEditingController(), stop = TextEditingController(), target = TextEditingController();
+  Map<String, dynamic>? quote;
+  String? feedText, error;
+  bool busy = false;
+  Timer? _timer;
+  late final AppState app = AppScope.read(context);
+
+  @override
+  void initState() {
+    super.initState();
+    _usePlan();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _quote(first: true);
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) => _quote());
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    for (final c in [price, qty, stop, target]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  String _f(Object? v) => v is num ? v.toStringAsFixed(2) : '';
+
+  void _usePlan() {
+    final p = plan;
+    if (p == null) return;
+    side = '${p['side'] ?? side}';
+    price.text = _f(p['entry']);
+    stop.text = _f(p['stop']);
+    target.text = _f(p['target1']);
+    qty.text = '${p['qty'] ?? ''}';
+    atMarket = false;
+  }
+
+  Future<void> _quote({bool first = false}) async {
+    try {
+      final d = await app.engine.get('/api/ps/paper/quote', {'symbol': widget.symbol, 'kind': widget.kind == 'eod' ? 'eod' : 'intraday', 'side': side});
+      if (!mounted) return;
+      setState(() {
+        quote = Map<String, dynamic>.from(d['quote'] as Map);
+        feedText = (d['feed'] as Map?)?['text'] as String?;
+        if (first && plan == null && d['plan'] != null) {
+          plan = Map<String, dynamic>.from(d['plan'] as Map);
+          if (suggested || widget.plan == null) {
+            suggested = true;
+            _usePlan();
+          }
+        }
+        if (first && qty.text.isEmpty) qty.text = '1';
+      });
+    } on ApiError catch (e) {
+      if (mounted && first) setState(() => error = e.message);
+    } catch (_) {}
+  }
+
+  double? _n(TextEditingController c) => double.tryParse(c.text.replaceAll(',', '').trim());
+
+  Future<void> _place() async {
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final q = int.tryParse(qty.text.trim());
+      final body = <String, dynamic>{
+        'symbol': widget.symbol,
+        'side': side,
+        'qty': q ?? qty.text,
+        'product': product,
+        'price': atMarket ? null : _n(price),
+        'stop': _n(stop),
+        'target': _n(target),
+        'source': suggested ? 'suggested' : 'manual',
+        'origin': widget.origin,
+      };
+      final r = await app.engine.post('/api/ps/paper/order', body);
+      if (!mounted) return;
+      Navigator.of(context).pop(Map<String, dynamic>.from(r['trade'] as Map));
+    } on ApiError catch (e) {
+      if (mounted) setState(() => error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final ltp = quote?['ltp'] as num?;
+    final p = _n(price), s = _n(stop), tg = _n(target), q = int.tryParse(qty.text.trim()) ?? 0;
+    final entry = atMarket ? ltp?.toDouble() : p;
+    final risk = (entry != null && s != null) ? (entry - s).abs() * q : null;
+    final reward = (entry != null && tg != null) ? (tg - entry).abs() * q : null;
+    final cost = entry != null ? entry * q : null;
+    final num pct = (ltp != null && p != null && !atMarket && ltp != 0) ? (p - ltp) / ltp * 100 : 0;
+    Widget field(TextEditingController c, String label, {bool enabled = true, String? helper}) => Expanded(
+          child: TextField(
+            controller: c,
+            enabled: enabled,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+            decoration: InputDecoration(labelText: label, helperText: helper, prefixText: c == qty ? null : '₹ '),
+            onChanged: (_) => setState(() => suggested = false),
+          ),
+        );
+    return AlertDialog(
+      titlePadding: const EdgeInsets.fromLTRB(Gap.xl, Gap.xl, Gap.xl, 0),
+      title: Row(children: [
+        Expanded(child: Text('Paper trade ${widget.symbol}')),
+        if (quote != null) ...[
+          SourceDot('${quote!['src']}', label: true),
+          const SizedBox(width: Gap.sm),
+          TickingPrice(ltp, prefix: '₹', style: t.textTheme.titleMedium),
+        ],
+      ]),
+      content: SizedBox(
+        width: 520,
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('A pretend trade at real prices, kept on this computer. No order goes to your broker.', style: t.textTheme.bodySmall),
+            const SizedBox(height: Gap.md),
+            SegmentedButton<bool>(
+              segments: [
+                ButtonSegment(value: true, enabled: plan != null, label: const Text("Engine's suggested prices"), icon: const Icon(Icons.auto_awesome, size: 16)),
+                const ButtonSegment(value: false, label: Text('My own prices'), icon: Icon(Icons.edit, size: 16)),
+              ],
+              selected: {suggested},
+              showSelectedIcon: false,
+              onSelectionChanged: (v) => setState(() {
+                suggested = v.first;
+                if (suggested) _usePlan();
+              }),
+            ),
+            if (plan != null && suggested)
+              Padding(padding: const EdgeInsets.only(top: Gap.sm), child: Text('${plan!['basis'] ?? ''}', style: t.textTheme.bodySmall)),
+            const SizedBox(height: Gap.md),
+            Row(children: [
+              Expanded(
+                child: SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'buy', label: Text('Buy')),
+                    ButtonSegment(value: 'sell', label: Text('Sell')),
+                  ],
+                  selected: {side},
+                  showSelectedIcon: false,
+                  onSelectionChanged: (v) => setState(() {
+                    side = v.first;
+                    suggested = false;
+                    if (side == 'sell') product = 'intraday';
+                  }),
+                ),
+              ),
+              const SizedBox(width: Gap.md),
+              Expanded(
+                child: SegmentedButton<String>(
+                  segments: [
+                    const ButtonSegment(value: 'intraday', label: Text('Intraday')),
+                    ButtonSegment(value: 'delivery', label: const Text('Delivery'), enabled: side == 'buy'),
+                  ],
+                  selected: {product},
+                  showSelectedIcon: false,
+                  onSelectionChanged: (v) => setState(() => product = v.first),
+                ),
+              ),
+            ]),
+            const SizedBox(height: Gap.md),
+            CheckboxListTile(
+              value: atMarket,
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: const Text('Fill now at the market price'),
+              subtitle: const Text('Otherwise the order waits until the price reaches your entry'),
+              onChanged: (v) => setState(() {
+                atMarket = v ?? false;
+                suggested = false;
+              }),
+            ),
+            Row(children: [
+              field(price, 'Entry price', enabled: !atMarket, helper: atMarket || p == null || ltp == null ? null : '${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(2)}% from now'),
+              const SizedBox(width: Gap.md),
+              field(qty, 'Quantity'),
+            ]),
+            const SizedBox(height: Gap.sm),
+            Row(children: [
+              field(stop, 'Stop (exit if wrong)'),
+              const SizedBox(width: Gap.md),
+              field(target, 'Target (exit with profit)'),
+            ]),
+            const SizedBox(height: Gap.md),
+            Wrap(spacing: Gap.sm, runSpacing: Gap.sm, children: [
+              if (cost != null) Stat('Costs', '₹${fmtNum(cost, 0)}'),
+              if (risk != null) Stat('At risk', '₹${fmtNum(risk, 0)}', color: Palette.bear),
+              if (reward != null) Stat('Target gain', '₹${fmtNum(reward, 0)}', color: Palette.bull),
+              if (risk != null && reward != null && risk > 0) Stat('Reward to risk', '${(reward / risk).toStringAsFixed(1)} : 1'),
+            ]),
+            if (feedText != null) Padding(padding: const EdgeInsets.only(top: Gap.md), child: Text(feedText!, style: t.textTheme.bodySmall)),
+            if (error != null) Padding(padding: const EdgeInsets.only(top: Gap.md), child: Text(error!, style: TextStyle(color: t.colorScheme.error))),
+          ]),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        FilledButton.icon(
+          onPressed: busy ? null : _place,
+          style: FilledButton.styleFrom(backgroundColor: side == 'sell' ? Palette.bear : Palette.bull, foregroundColor: const Color(0xFF07110C)),
+          icon: busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.check, size: 18),
+          label: Text('Place paper ${side == 'sell' ? 'sell' : 'buy'}'),
+        ),
+      ],
+    );
+  }
+}
+
+/// After a paper trade is placed: a short note at the bottom of the window.
+void tradePlaced(BuildContext context, Map<String, dynamic>? tr) {
+  if (tr == null) return;
+  final what = '${sideWord('${tr['side']}')} ${tr['qty']} ${tr['symbol']}';
+  final msg = tr['status'] == 'open'
+      ? 'Paper trade placed: $what at ₹${fmtNum(tr['fill_price'])}. See it in Paper trading.'
+      : 'Paper order waiting: $what when the price reaches ₹${fmtNum(tr['price'])}. See it in Paper trading.';
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+}
+
+/// Entry, stop and two targets in one compact block, for Top 10 and the scan rows' details.
+class PlanCard extends StatelessWidget {
+  const PlanCard(this.plan, {super.key, this.ltp, this.onTrade});
+  final Map<String, dynamic> plan;
+  final num? ltp;
+  final VoidCallback? onTrade;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final sell = plan['side'] == 'sell';
+    final c = sell ? Palette.bear : Palette.bull;
+    final entry = plan['entry'] as num?;
+    String status = '';
+    if (ltp != null && entry != null) {
+      final away = (entry - ltp!) / ltp! * 100;
+      final triggered = sell ? ltp! <= entry : ltp! >= entry;
+      status = triggered ? 'Price is past the entry' : '${away.abs().toStringAsFixed(2)}% to go';
+    }
+    Widget cell(String label, Object? v, {Color? color, String? sub, bool rupees = true}) => Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label, style: t.textTheme.labelSmall),
+            const SizedBox(height: 2),
+            Text(v is num ? (rupees ? '₹${fmtNum(v)}' : fmtNum(v, 0)) : '–',
+                style: t.textTheme.titleMedium?.copyWith(color: color, fontFeatures: tabular)),
+            if (sub != null) Text(sub, style: t.textTheme.bodySmall),
+          ]),
+        );
+    return Container(
+      padding: const EdgeInsets.all(Gap.lg),
+      decoration: BoxDecoration(
+        color: Palette.card2,
+        borderRadius: BorderRadius.circular(Radii.md),
+        border: Border.all(color: c.withValues(alpha: 0.45)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(
+            child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: Gap.sm, runSpacing: Gap.xs, children: [
+              Pill(sell ? 'Sell setup' : 'Buy setup', color: c),
+              Text('Trade plan on ${plan['timeframe'] == '15m' ? '15-minute' : 'daily'} bars', style: t.textTheme.titleSmall),
+              if (status.isNotEmpty) Text(status, style: t.textTheme.bodySmall),
+            ]),
+          ),
+          if (onTrade != null) ...[
+            const SizedBox(width: Gap.md),
+            FilledButton.tonalIcon(onPressed: onTrade, icon: const Icon(Icons.science_outlined, size: 18), label: const Text('Paper trade')),
+          ],
+        ]),
+        const SizedBox(height: Gap.md),
+        Row(children: [
+          cell(sell ? 'Sell below' : 'Buy above', plan['entry'], color: c),
+          cell('Stop loss', plan['stop'], color: Palette.bear, sub: plan['risk_pct'] != null ? '${plan['risk_pct']}% risk' : null),
+          cell('Target 1', plan['target1'], color: Palette.bull, sub: '1.5 : 1'),
+          cell('Target 2', plan['target2'], color: Palette.bull, sub: '3 : 1'),
+          cell('Quantity', plan['qty'], rupees: false, sub: '₹${fmtNum(plan['risk_rupees'], 0)} at risk'),
+        ]),
+        const SizedBox(height: Gap.sm),
+        Text('${plan['basis'] ?? ''} Not advice; for paper trading.', style: t.textTheme.bodySmall),
+      ]),
+    );
+  }
+}

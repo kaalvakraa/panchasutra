@@ -1,0 +1,341 @@
+"""Bars for the scans: market-lab's history on disk (Yahoo daily, hourly and 5-minute, in data/bars), today's
+bars from your broker's live feed (ps/live.py) or, without a broker, today's 5-minute bars from Yahoo, merged
+into one table per timeframe. Polite requests only: on HTTP 429 we wait, we do not work around it."""
+import csv
+import io
+import json
+import threading
+import time
+import urllib.parse
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import pandas as pd
+
+from lab import bars as B
+from sm import market as M
+
+DIR = M.DATA / "ps"
+DIR.mkdir(parents=True, exist_ok=True)
+UNIV = DIR / "universe.json"
+STATE = {"bootstrap": "idle", "progress": "", "done": 0, "total": 0, "last_fetch": None, "errors": 0, "running": False}
+_LOCK = threading.Lock()
+_COUNT = threading.Lock()
+
+
+# ----------------------------------------------------------------------------- universe
+_UNIV_MEM = {"d": None, "until": 0.0}
+
+
+def universe(refresh=False):
+    """{"fno": [...], "cash": [...]} from NSE's own lists, refreshed weekly. cash = Nifty 500 plus F&O.
+    Kept in memory for a few minutes; when NSE cannot be reached it is not asked again for an hour."""
+    if not refresh and _UNIV_MEM["d"] is not None and time.time() < _UNIV_MEM["until"]:
+        return _UNIV_MEM["d"]
+    d = _universe(refresh)
+    fresh = time.time() - (d.get("fetched") or 0) < 7 * 86400
+    _UNIV_MEM.update(d=d, until=time.time() + (300 if fresh else 3600))
+    return d
+
+
+def _universe(refresh=False):
+    try:
+        d = json.loads(UNIV.read_text())
+        if not refresh and time.time() - d["fetched"] < 7 * 86400 and d.get("fno"):
+            return d
+    except Exception:
+        d = None
+    try:
+        b = M.get("https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv").decode()
+        n500 = {r["Symbol"] for r in csv.DictReader(io.StringIO(b))}
+        q = urllib.parse.quote("SECURITIES IN F&O")
+        rows = M.get_json(f"https://www.nseindia.com/api/NextApi/apiClient/marketWatchApi?functionName=getIndicesData&symbol={q}")["data"]["data"]
+        fno = {r["symbol"] for r in rows if r.get("series") == "EQ"}
+        if not fno:
+            raise ValueError("empty F&O list")
+        d = {"fno": sorted(fno), "cash": sorted(n500 | fno), "fetched": time.time()}
+        UNIV.write_text(json.dumps(d))
+        return d
+    except Exception:
+        if d:
+            return d
+        have = sorted(p.stem for p in (B.ROOT / "1d").glob("*.pkl") if p.stem not in B.INDICES)
+        return {"fno": have, "cash": have, "fetched": 0}
+
+
+def members(u, name):
+    return u["fno"] if name == "fno_stocks" else u["cash"]
+
+
+# ----------------------------------------------------------------------------- downloads
+def _download(sym, tf, rng):
+    y = urllib.parse.quote(B.yahoo(sym))
+    d = M.get_json(f"https://query1.finance.yahoo.com/v8/finance/chart/{y}?interval={tf}&range={rng}", 30)["chart"]["result"][0]
+    if not d.get("timestamp"):
+        return None
+    o = d["indicators"]["quote"][0]
+    df = pd.DataFrame({k: o[k] for k in ("open", "high", "low", "close", "volume")},
+                      index=pd.to_datetime(d["timestamp"], unit="s", utc=True).tz_convert(M.IST)).dropna(subset=["open", "high", "low", "close"])
+    df["volume"] = df["volume"].fillna(0)
+    if tf != "1d":
+        t = df.index.hour * 60 + df.index.minute
+        df = df[(t >= 555) & (t < 930)]
+    return df[~df.index.duplicated(keep="last")]
+
+
+_GATE = {"until": 0.0}                       # after a 429 every download thread waits, not just the one that saw it
+
+
+def _wait_gate():
+    while True:
+        left = _GATE["until"] - time.time()
+        if left <= 0:
+            return
+        time.sleep(min(left, 1.0))
+
+
+def fetch(sym, tf, rng, log=print):
+    for attempt in range(4):
+        _wait_gate()
+        try:
+            df = _download(sym, tf, rng)
+            if df is not None and len(df):
+                from . import adjust as ADJ
+                with _LOCK:
+                    ADJ.save(sym, tf, df, "yahoo")       # stored bars put on Yahoo's scale if a split came in between
+            return True
+        except Exception as e:
+            if "429" in str(e):
+                with _COUNT:
+                    if _GATE["until"] < time.time():
+                        log(f"panchasutra: 429 from Yahoo, pausing downloads for 60s ({sym} {tf})")
+                    _GATE["until"] = max(_GATE["until"], time.time() + 60)
+                continue
+            with _COUNT:
+                STATE["errors"] += 1
+            return False
+    return False
+
+
+def fetch_many(syms, jobs, workers=6, label="", log=print, pause=0.1):
+    """jobs: [(tf, range)]. Runs a few symbols at a time over reused connections, with a short pause per request;
+    a 429 (too many requests) pauses every thread for a minute."""
+    STATE.update(done=0, total=len(syms), progress=label, running=True)
+
+    def one(s):
+        for tf, rng in jobs:
+            fetch(s, tf, rng, log)
+            time.sleep(pause)
+        with _COUNT:
+            STATE["done"] += 1
+
+    try:
+        with ThreadPoolExecutor(workers) as ex:
+            list(ex.map(one, syms))
+    finally:
+        STATE.update(last_fetch=time.time(), running=False)
+
+
+def need_bootstrap(u):
+    have = {p.stem for p in (B.ROOT / "1d").glob("*.pkl")}
+    return len(set(u["cash"]) - have) > 0.3 * max(1, len(u["cash"]))
+
+
+def bootstrap(u, log=print):
+    """First run: daily (5 years), hourly (6 months) and 5-minute (1 month) history for every stock the filters use."""
+    STATE["bootstrap"] = "running"
+    try:
+        syms = sorted(set(u["cash"]) | {"NIFTY"})
+        fetch_many(syms, [("1d", "5y"), ("60m", "6mo"), ("5m", "1mo")], label="Downloading price history (first run)", log=log)
+        STATE["bootstrap"] = "done"
+    except Exception as e:
+        STATE["bootstrap"] = f"failed: {e}"
+
+
+def refresh_eod(u, log=print):
+    """Daily bars from NSE's connector when one is set up (Yahoo for any stock it misses), hourly and 5-minute
+    bars from Yahoo."""
+    from . import nse
+    syms = sorted(set(u["cash"]))
+    daily_from_yahoo = syms
+    if nse.available():
+        STATE.update(progress="Getting today's daily bars from NSE", done=0, total=len(syms))
+        daily_from_yahoo = nse.refresh(syms, log=log)
+    fetch_many(syms, [("60m", "5d"), ("5m", "5d")], label="Refreshing hourly and 5-minute bars", log=log)
+    if daily_from_yahoo:
+        fetch_many(daily_from_yahoo, [("1d", "1mo")], label="Refreshing daily bars from Yahoo", log=log)
+
+
+def refresh_today_free(syms, log=print):
+    """Free mode: today's 5-minute bars from Yahoo (delayed). Used when no broker feed is connected."""
+    fetch_many(syms, [("5m", "1d")], workers=6, label="Refreshing intraday bars (free, delayed)", log=log, pause=0.15)
+
+
+# ----------------------------------------------------------------------------- frames
+_BARS = OrderedDict()        # (symbol, timeframe) -> (file time, file size, table): stored bars kept in memory
+_BARS_MAX = 2400             # tables (about 500 stocks with three timeframes, plus room)
+
+
+def _load(sym, tf):
+    """Stored bars, oldest first, in IST. Kept in memory and read again only when the file changes on disk, so the
+    scan every 5 minutes does not unpickle every stock's history again."""
+    p = B.path(sym, tf)
+    try:
+        st = p.stat()
+    except OSError:
+        _BARS.pop((sym, tf), None)
+        return None
+    key = (sym, tf)
+    hit = _BARS.get(key)
+    if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+        _BARS.move_to_end(key)
+        return hit[2]
+    df = B.load(sym, tf)
+    if df is None or not len(df):
+        return None
+    if df.index.tz is None:
+        df.index = df.index.tz_localize(M.IST)
+    else:
+        df.index = df.index.tz_convert(M.IST)
+    df = df.sort_index()
+    with _LOCK:
+        _BARS[key] = (st.st_mtime_ns, st.st_size, df)
+        while len(_BARS) > _BARS_MAX:
+            _BARS.popitem(last=False)
+    return df
+
+
+def _resample(df, rule, offset=None):
+    """Bars of `rule` (like "15min") from shorter bars, labelled by their start, in the bars' own clock (IST). Done
+    with numpy on sorted bars; tables with a missing price go through pandas' resample instead."""
+    cols = ("open", "high", "low", "close", "volume")
+    if not len(df) or df[["open", "high", "low", "close"]].isna().to_numpy().any() or not df.index.is_monotonic_increasing:
+        agg = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+        out = df.resample(rule, label="left", closed="left", offset=offset).agg(agg)
+        return out.dropna(subset=["close"])
+    step = pd.Timedelta(rule).value
+    off = pd.Timedelta(offset).value if offset else 0
+    tz = df.index.tz
+    wall = (df.index.tz_localize(None) if tz is not None else df.index).as_unit("ns").asi8
+    bucket = (wall - off) // step * step + off
+    starts = np.flatnonzero(np.r_[True, bucket[1:] != bucket[:-1]])
+    ends = np.r_[starts[1:], len(bucket)] - 1
+    o, h, l, c, v = (df[k].to_numpy(dtype=float) for k in cols)
+    idx = pd.DatetimeIndex(bucket[starts].astype("datetime64[ns]")).as_unit(df.index.unit)
+    if tz is not None:
+        idx = idx.tz_localize(tz)
+    return pd.DataFrame({"open": o[starts], "high": np.maximum.reduceat(h, starts), "low": np.minimum.reduceat(l, starts),
+                         "close": c[ends], "volume": np.add.reduceat(np.nan_to_num(v), starts)}, index=idx)
+
+
+def _period(d, freq):
+    """Weekly or monthly bars from daily bars (the current week / month is the forming bar)."""
+    agg = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+    out = d.groupby(d.index.to_period(freq)).agg(agg)
+    out.index = out.index.to_timestamp()
+    return out
+
+
+def intraday_5m(sym, live_1m=None):
+    """5-minute bars: stored history plus today's bars from the live feed when we have them."""
+    h = _load(sym, "5m")
+    if live_1m is not None and len(live_1m):
+        lv = _resample(live_1m, "5min")
+        if h is None:
+            return lv
+        # The first live 5-minute candle usually started part-way (when the app opened): where stored candles
+        # (from the broker's history download) cover that slot, keep the stored one and switch to live after it.
+        first_full = live_1m.index[0].ceil("5min")
+        stored = h[h.index < first_full]
+        if len(stored) and stored.index[-1] >= lv.index[0]:
+            lv = lv[lv.index >= first_full]
+        else:
+            stored = h[h.index < lv.index[0]]
+        from . import heal as HEAL
+        if HEAL.on():
+            # self-healing: candles the live feed missed (a gap in the stream) and, when the feed stopped for this
+            # stock, the newer candles, from the stored ones (Yahoo)
+            lv, n = HEAL.fill_5m(lv, h, first_full)
+            later = h[(h.index > lv.index[-1]) & (h.index.date == lv.index[-1].date())] if len(lv) else h.iloc[:0]
+            if len(later):
+                lv = pd.concat([lv, later])
+            if n or len(later):
+                HEAL.note_filled(sym, n + len(later))
+        h = pd.concat([stored, lv])
+    return h
+
+
+def daily_with_today(sym, m5, today):
+    d = _load(sym, "1d")
+    if d is not None:
+        d = d.copy()
+        d.index = pd.DatetimeIndex(d.index.date)
+        d = d[~d.index.duplicated(keep="last")]
+    if m5 is not None and len(m5):
+        t = m5[m5.index.date == today]
+        if len(t):
+            bar = pd.DataFrame({"open": [t["open"].iloc[0]], "high": [t["high"].max()], "low": [t["low"].min()],
+                                "close": [t["close"].iloc[-1]], "volume": [t["volume"].sum()]}, index=pd.DatetimeIndex([pd.Timestamp(today)]))
+            if d is None:
+                return bar
+            if len(d) and d.index[-1].date() == today:
+                # keep Yahoo's daily volume (complete) but take the latest price from the intraday bars
+                row = d.iloc[-1].copy()
+                row["close"] = bar["close"].iloc[0]
+                row["high"] = max(row["high"], bar["high"].iloc[0])
+                row["low"] = min(row["low"], bar["low"].iloc[0])
+                d.iloc[-1] = row
+            else:
+                d = pd.concat([d, bar])
+    return d
+
+
+def bar_end(start, minutes):
+    """When an intraday bar that starts at `start` closes: `minutes` later, but never after 15:30 (the day's last
+    hourly bar, 15:15 to 15:30, is only 15 minutes long)."""
+    end = start + pd.Timedelta(minutes=minutes)
+    close = start.normalize() + pd.Timedelta(hours=15, minutes=30)
+    return min(end, close)
+
+
+def sealed(df, minutes, cutoff):
+    """Only the bars that had closed by `cutoff` (a time in IST). The forming bar is dropped, so a filter does not
+    fire on a candle that can still change and then vanish."""
+    if df is None or not len(df) or cutoff is None:
+        return df
+    keep = len(df)
+    while keep and bar_end(df.index[keep - 1], minutes) > cutoff:
+        keep -= 1
+    return df.iloc[:keep]
+
+
+def frames(sym, tfs, live_1m=None, today=None, build=None, closed_by=None):
+    """{tf: indicator table} for the timeframes asked for. `build(df, intraday)` makes the indicator table.
+    closed_by: a time in IST; 15-minute and hourly bars that had not closed by then are left out."""
+    from . import indicators as I
+    build = build or I.build
+    today = today or M.now_ist().date()
+    out = {}
+    m5 = intraday_5m(sym, live_1m) if (tfs & {"m15", "h1", "d", "w", "mo"}) else None
+    if "m15" in tfs and m5 is not None:
+        out["m15"] = build(sealed(_resample(m5, "15min"), 15, closed_by).iloc[-500:], True)
+    if "h1" in tfs:
+        h = _load(sym, "60m")
+        if m5 is not None and len(m5):
+            t = m5[m5.index.date == today]
+            if len(t):
+                hh = _resample(t, "60min", offset="15min")
+                h = hh if h is None else pd.concat([h[h.index.date < today], hh])
+        if h is not None:
+            out["h1"] = build(sealed(h, 60, closed_by).iloc[-400:], True)
+    if tfs & {"d", "w", "mo"}:
+        d = daily_with_today(sym, m5, today)
+        if d is not None and len(d):
+            if "d" in tfs:
+                out["d"] = build(d.iloc[-500:], False)
+            if "w" in tfs:
+                out["w"] = build(_period(d, "W-FRI"), False)
+            if "mo" in tfs:
+                out["mo"] = build(_period(d, "M"), False)
+    return out

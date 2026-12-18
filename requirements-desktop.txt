@@ -1,0 +1,3 @@
+# Extra packages for building the Windows installer (the engine itself needs only requirements.txt)
+-r requirements.txt
+pyinstaller>=6.11

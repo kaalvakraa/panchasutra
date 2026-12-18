@@ -1,0 +1,157 @@
+"""When the scans run: the intraday scan on every 5-minute mark from 09:20 to 15:30 IST on trading days (a few
+seconds after the mark, once the candle that closed on it has sealed), and the
+EOD scan once after the EOD time (16:15 IST by default). On the first start it downloads the price history the
+filters need, then runs an EOD scan on it so the screen has results straight away."""
+import threading
+import time
+
+from sm import market as M
+
+from . import brokerdata as BD
+from . import data as D
+from . import live as LIVE
+from . import scanner as SC
+from . import store as S
+from . import xai as XAI
+
+STATE = {"next_intraday": None, "last_error": None}
+EOD_RETRY = 20 * 60          # after an end-of-day run that failed, wait this long before trying again
+
+
+def _slot(now):
+    m = now.hour * 60 + now.minute
+    if not (9 * 60 + 20 <= m <= 15 * 60 + 30) or m % 5:
+        return None
+    return now.strftime("%Y-%m-%d %H:%M")
+
+
+def _next_slot(now):
+    m = now.hour * 60 + now.minute
+    if not M.is_trading_day(now.date()) or m > 15 * 60 + 30:
+        return None
+    nxt = max(9 * 60 + 20, (m // 5 + 1) * 5)
+    if nxt > 15 * 60 + 30:
+        return None
+    return f"{nxt // 60:02d}:{nxt % 60:02d}"
+
+
+def _grace():
+    try:
+        return max(5, min(55, int(float(SC.settings().get("seal_grace", 20)))))
+    except Exception:
+        return 20
+
+
+def _eod_due(now):
+    hh, mm = (int(x) for x in SC.settings()["eod_time"].split(":"))
+    return M.is_trading_day(now.date()) and now.hour * 60 + now.minute >= hh * 60 + mm and not S.latest_scan("eod", now.date().isoformat())
+
+
+def priority(u):
+    """Stocks the intraday filters scan, most-used first: F&O stocks (5 of the 7 intraday filters), then the
+    rest of the NSE cash list."""
+    fno = list(u["fno"])
+    return fno + [x for x in u["cash"] if x not in set(fno)]
+
+
+def stream_priority():
+    """Which stocks get your broker's live stream first (after the indices and your own list): the latest top 10
+    of the end-of-day and intraday scores, today's intraday hits, the stocks one condition short of an intraday
+    filter (nearest a trigger), then F&O stocks, then the rest. The broker reads
+    this when the stream connects (each morning, and whenever your list changes)."""
+    from . import score as SCORE
+    out = []
+    for kind in ("intraday", "eod"):
+        try:
+            out += [e["symbol"] for e in SCORE.top(kind, 10)["top"]]
+        except Exception:
+            pass
+    try:
+        s = S.latest_scan("intraday", M.now_ist().date().isoformat())
+        if s:
+            out += [h["symbol"] for h in S.hits(s["id"])]
+            # then the stocks nearest a trigger: one condition short of an intraday filter
+            near = sorted((st for st in S.stats(s["id"]) if st["near"]), key=lambda st: -len(st["near"]))
+            out += [st["symbol"] for st in near]
+    except Exception:
+        pass
+    try:
+        out += priority(D.universe())
+    except Exception:
+        pass
+    seen = set()
+    return [x for x in out if not (x in seen or seen.add(x))]
+
+
+def _broker_fill(u, log):
+    BD.fill_today(priority(u), log=log)
+    if BD.deep_history_due():
+        BD.intraday_history(priority(u), log=log)
+        BD.mark_deep_history()
+
+
+def _bg(fn, *a, **k):
+    threading.Thread(target=fn, args=a, kwargs=k, daemon=True).start()
+
+
+def run(log=print):
+    S.init()
+    LIVE.AN.STREAM_PRIORITY["fn"] = stream_priority
+    from . import paper as PAPER
+    LIVE.AN.STREAM_FIRST["fn"] = PAPER.open_symbols
+    PAPER.start()                                # paper trades fill and close while the app is open
+    _bg(LIVE.run, log=log)
+    u = D.universe()
+    if D.need_bootstrap(u):
+        log("panchasutra: first run, downloading price history for the filters (keep the app open, about 20-40 minutes)")
+        D.bootstrap(u, log=log)
+    if not S.scans("eod", 1):
+        _bg(SC.run_quiet, "eod", log=log, refresh=False)
+    _bg(XAI.train_due, log=log)                  # the SHAP explanation models: trained if missing or a week old
+    st = {"done": set(), "filled_day": None, "eod_tried": 0.0, "u_day": M.now_ist().date(), "u": u}
+    while True:
+        try:
+            tick(st, M.now_ist(), log)
+        except Exception as e:
+            STATE["last_error"] = str(e)[:200]
+            log(f"panchasutra scheduler: {e}")
+        time.sleep(5)
+
+
+def tick(st, now, log=print, clock=time.time):
+    """One pass of the scheduler loop (every 5 s): start whatever is due at `now`."""
+    if now.date() != st["u_day"]:                  # a new day: the stock lists may have changed (refreshed weekly)
+        st["u_day"], st["done"] = now.date(), set()
+        st["u"] = D.universe()
+    u = st["u"]
+    # once a day, as soon as the broker is live after the open: today's candles so far from its history
+    if (st["filled_day"] != now.date() and M.is_trading_day(now.date()) and now.hour * 60 + now.minute >= 9 * 60 + 16
+            and LIVE.active() and BD.STATE["running"] is False):
+        st["filled_day"] = now.date()
+        _bg(_broker_fill, u, log)
+    if st.get("symbols_day") != now.date() and now.hour >= 8:      # once a day: renamed or missing stocks
+        st["symbols_day"] = now.date()
+        from . import symbols as SYM
+        _bg(SYM.daily, log=log)
+    STATE["next_intraday"] = _next_slot(now)
+    slot = _slot(now) if M.is_trading_day(now.date()) else None
+    if slot and slot not in st["done"] and now.second >= _grace():     # the candle that closed on this mark has sealed
+        st["done"].add(slot)
+        _bg(SC.run_quiet, "intraday", log=log)
+    if _eod_due(now) and not SC.RUNNING["eod"] and clock() - st["eod_tried"] > EOD_RETRY:
+        st["eod_tried"] = clock()                  # a failed run (network down, say) is retried later, not every 5 s
+        SC.run_now("eod", log=log)
+        STATE["last_error"] = None
+        _bg(_models, log)
+
+
+def _models(log=print):
+    """After the end-of-day scan: retrain a model that is a week old; otherwise check whether the market has drifted
+    away from what it was trained on (self-healing retrains it then)."""
+    from . import heal as HEAL
+    XAI.train_due(log=log)
+    for kind in XAI.KINDS:
+        try:
+            HEAL.check_drift(kind, log=log)
+        except Exception as e:
+            log(f"panchasutra: drift check for {kind} failed: {e}")
