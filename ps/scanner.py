@@ -201,6 +201,13 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
         HEAL.event("signals_held", f"{len(held)} {kind} signal{'s' if len(held) > 1 else ''} rested on suspect prices"
                    f" ({', '.join(sorted({h['symbol'] for h in held})[:5])})", "held them back from this scan", level="guard")
     sid = S.save_scan(kind, started, as_of, source, hits, stats, note=note, missing=missing)
+    try:                               # the signal ledger: every signal, traded or not, for the filters' real record
+        from . import ledger as LED
+        from . import paper as PAPER
+        LED.STATE["recorded"] += LED.record(kind, hits, fl, today, PAPER.settings())
+    except Exception as e:
+        from . import ledger as LED
+        LED.STATE["error"] = f"could not record signals: {e}"[:200]
     return {"id": sid, "hits": len(hits), "symbols": len(stats), "held": len(held), "missing": len(missing),
             "seconds": round(time.time() - started, 1)}
 
@@ -313,6 +320,16 @@ def run_now(kind, log=print, refresh=True):
             now = M.now_ist()
             res = scan("eod", source=src, need_today=refresh and M.is_trading_day(now.date()) and now.hour < 22)
         log(f"panchasutra: {kind} scan done: {res}")
+        if kind == "eod":
+            try:                       # the nightly job: outcomes the day's bars now settle
+                from . import ledger as LED
+                n = LED.resolve()
+                LED.STATE.update(resolved=LED.STATE["resolved"] + n, last_resolve=M.now_ist().isoformat(timespec="seconds"), error=None)
+                log(f"panchasutra: signal ledger: {n} outcomes added")
+            except Exception as e:
+                from . import ledger as LED
+                LED.STATE["error"] = f"could not settle outcomes: {e}"[:200]
+                log(f"panchasutra: signal ledger: {e}")
         ERRORS[kind] = None
         return res
     except Exception as e:

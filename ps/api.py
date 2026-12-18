@@ -204,6 +204,18 @@ def get(path, q):
         from . import verify as VER
         return {**HEAL.view(), "symbols": SYM.view(), "adjustments": ADJ.recent(days=30)[::-1],
                 "verify": {k: v for k, v in VER.STATE.items()}}
+    if path == "/api/ps/ledger":
+        from . import ledger as LED
+        return {**LED.scorecard(), "state": dict(LED.STATE)}
+    if path == "/api/ps/ledger/signals":
+        from . import ledger as LED
+        fid = q.get("filter_id")
+        try:
+            n = max(1, min(int(q.get("n") or 200), 2000))
+            fid = int(fid) if fid not in (None, "") else None
+        except ValueError:
+            raise ValueError("filter_id and n must be whole numbers")
+        return {"signals": LED.signals(fid, n)}
     if path == "/api/ps/why":
         kind, sym = q.get("kind", "eod"), q.get("symbol", "").upper()
         if kind not in ("eod", "intraday", "combined") or not sym:
@@ -225,6 +237,11 @@ def post(path, body):
         return {"ok": True, "trade": PAPER.modify(body)}
     if path == "/api/ps/paper/settings":
         return {"ok": True, "settings": PAPER.set_settings(body)}
+    if path == "/api/ps/ledger/resolve":
+        from . import ledger as LED
+        n = LED.resolve()
+        LED.STATE.update(resolved=LED.STATE["resolved"] + n, last_resolve=PAPER.M.now_ist().isoformat(timespec="seconds"))
+        return {"ok": True, "added": n}
     if path == "/api/ps/paper/export":
         return {"ok": True, "path": str(PAPER.export_csv())}
     if path == "/api/ps/paper/reset":

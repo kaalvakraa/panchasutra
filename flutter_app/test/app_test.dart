@@ -197,6 +197,14 @@ class Fake {
             },
           },
         '/api/ps/filters' => fixture('ps_filters'),
+        '/api/ps/ledger' => {
+            'filters': {
+              '1': {'signals': 42, 'resolved': 40, 'started': 31, 'win_rate': 55, 'avg_r': 0.21, 'expectancy': 0.21},
+              '2': {'signals': 3, 'resolved': 0, 'started': 0, 'win_rate': null, 'avg_r': null},
+            },
+            'families': {},
+            'total': 45,
+          },
         '/api/rt/brokers' => fixture('rt_brokers'),
         '/api/rt/status' => fixture('rt_status'),
         '/api/ps/score' => score(r.url.queryParameters['kind'] ?? 'eod'),
@@ -367,6 +375,9 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('The 28 filters'), findsOneWidget);
     expect(find.textContaining('28 of 28 switched on'), findsOneWidget);
+    expect(find.text('Record: 42 signals, 31 played out, 55% won, average +0.21R after charges'), findsOneWidget);
+    expect(find.text('Record: 3 signals logged, none played out yet'), findsOneWidget);
+    expect(find.text('Record: no signals logged yet'), findsWidgets);
     await t.tap(find.byType(Switch).first);
     await t.pumpAndSettle();
     expect((fake.posts['/api/ps/settings']!['disabled'] as List).length, 1);

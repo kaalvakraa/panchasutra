@@ -114,6 +114,15 @@ def test_bars_on_disk_to_score_end_to_end(base, monkeypatch):
     for row in top["top"]:
         assert row["matched"] >= 1 and row["explanation"].startswith(row["symbol"])
     assert S.latest_scan("eod")["source"] == "test bars"
+    # every hit of the saved scan is in the signal ledger, and the scorecard answers over HTTP
+    hits = S.hits(res["id"])
+    code, led = call(base, "/api/ps/ledger/signals?n=2000")
+    keys = {(x["filter_id"], x["symbol"]) for x in led["signals"] if x["day"] == str(today) and x["kind"] == "eod"}
+    assert code == 200 and {(h["filter_id"], h["symbol"]) for h in hits} <= keys
+    code, card = call(base, "/api/ps/ledger")
+    assert code == 200 and card["total"] >= len(hits) and "families" in card
+    code, out = call(base, "/api/ps/ledger/resolve", {})
+    assert code == 200 and out["ok"] is True
 
 
 def test_one_connection_answers_many_questions_and_big_answers_are_gzipped(base):
