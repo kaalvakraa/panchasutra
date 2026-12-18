@@ -9,10 +9,12 @@ import 'api.dart';
 import 'screens/connectors.dart';
 import 'screens/filters.dart';
 import 'screens/market_lab.dart';
+import 'screens/paper.dart';
 import 'screens/scan.dart';
 import 'screens/score.dart';
 import 'screens/health.dart';
 import 'screens/settings.dart';
+import 'scroll.dart';
 import 'state.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -123,6 +125,7 @@ class _ShellState extends State<Shell> {
     NavigationRailDestination(icon: Icon(Icons.emoji_events_outlined), selectedIcon: Icon(Icons.emoji_events), label: Text('Top 10')),
     NavigationRailDestination(icon: Icon(Icons.bolt_outlined), selectedIcon: Icon(Icons.bolt), label: Text('Intraday')),
     NavigationRailDestination(icon: Icon(Icons.nights_stay_outlined), selectedIcon: Icon(Icons.nights_stay), label: Text('End of day')),
+    NavigationRailDestination(icon: Icon(Icons.science_outlined), selectedIcon: Icon(Icons.science), label: Text('Paper trading')),
     NavigationRailDestination(icon: Icon(Icons.filter_alt_outlined), selectedIcon: Icon(Icons.filter_alt), label: Text('28 filters')),
     NavigationRailDestination(icon: Icon(Icons.hub_outlined), selectedIcon: Icon(Icons.hub), label: Text('Connectors')),
     NavigationRailDestination(icon: Icon(Icons.health_and_safety_outlined), selectedIcon: Icon(Icons.health_and_safety), label: Text('Health')),
@@ -135,14 +138,22 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
-    // Each section is built once and kept, so switching between them is instant. Ctrl+1 to Ctrl+8 jump to a section.
+    // Each section is built once and kept, so switching between them is instant. Ctrl+1 to Ctrl+9 jump to a section.
+    // Page Up, Page Down, Home, End and the arrows scroll the list under the mouse (or the section's main list)
+    // when nothing that takes keys (a text box, the Top 10 list) has them.
     return CallbackShortcuts(
       bindings: {
-        for (var i = 0; i < _dests.length; i++)
+        for (var i = 0; i < _dests.length && i < 9; i++)
           SingleActivator(LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i), control: true): () => _go(i),
       },
       child: Focus(
         autofocus: true,
+        onKeyEvent: (_, ev) {
+          if ((ev is KeyDownEvent || ev is KeyRepeatEvent) && scrollKeys.contains(ev.logicalKey) && !HardwareKeyboard.instance.isControlPressed) {
+            return ScrollAreaState.handleKey(ev.logicalKey) ? KeyEventResult.handled : KeyEventResult.ignored;
+          }
+          return KeyEventResult.ignored;
+        },
         child: Scaffold(
           body: Column(children: [
             Expanded(
@@ -164,6 +175,7 @@ class _ShellState extends State<Shell> {
                       ScoreScreen(),
                       ScanScreen(kind: 'intraday'),
                       ScanScreen(kind: 'eod'),
+                      PaperScreen(),
                       FiltersScreen(),
                       ConnectorsScreen(),
                       HealthScreen(),

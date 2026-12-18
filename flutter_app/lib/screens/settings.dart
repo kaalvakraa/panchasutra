@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../scroll.dart';
 import '../state.dart';
 import '../widgets.dart';
 
@@ -171,13 +172,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const ScreenHeader(icon: Icons.settings, title: 'Settings'),
       Expanded(
-        child: ListView(padding: const EdgeInsets.fromLTRB(24, 4, 24, 32), children: [
+        child: ScrollArea(builder: (_, sc) => ListView(controller: sc, padding: const EdgeInsets.fromLTRB(24, 4, 24, 32), children: [
           _brokerCard(context),
           _streamCard(context),
           _scanCard(context),
           const _ExplainerCard(),
           _aboutCard(context),
-        ]),
+        ])),
       ),
     ]);
   }

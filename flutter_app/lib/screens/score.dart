@@ -3,8 +3,10 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../scroll.dart';
 import '../state.dart';
 import '../theme.dart';
+import '../trade.dart';
 import '../widgets.dart';
 
 class ScoreScreen extends StatefulWidget {
@@ -19,6 +21,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
   String? error;
   bool loading = false;
   late final AppState app = AppScope.read(context);
+  late final LiveQuotes live = LiveQuotes(app.engine);
 
   @override
   void initState() {
@@ -30,10 +33,26 @@ class _ScoreScreenState extends State<ScoreScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    live.active = TickerMode.valuesOf(context).enabled;
+  }
+
+  @override
   void dispose() {
     app.scansDone.removeListener(load);
     listFocus.dispose();
+    live.dispose();
     super.dispose();
+  }
+
+  Future<void> trade(Map<String, dynamic> e) async {
+    final tr = await showPaperTrade(context,
+        symbol: '${e['symbol']}',
+        plan: e['plan'] is Map ? Map<String, dynamic>.from(e['plan'] as Map) : null,
+        kind: kind == 'eod' ? 'eod' : 'intraday',
+        origin: 'Top 10 #${e['rank']}');
+    if (mounted) tradePlaced(context, tr);
   }
 
   Future<void> load() async {
@@ -46,6 +65,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
           data = d;
           error = null;
         });
+        live.symbols = [for (final e in (d['top'] as List?) ?? const []) '${(e as Map)['symbol']}'];
       }
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
@@ -100,16 +120,23 @@ class _ScoreScreenState extends State<ScoreScreen> {
                     ? Message(scans.isEmpty
                         ? 'No scan yet. The first one runs once the price history has downloaded, or run one from the End of day or Intraday section.'
                         : 'No stock matched any filter in this scan.')
-                    : LayoutBuilder(builder: (context, box) {
+                    : ListenableBuilder(listenable: live, builder: (context, _) => LayoutBuilder(builder: (context, box) {
                         final entries = [for (final e in top) Map<String, dynamic>.from(e as Map)];
                         if (box.maxWidth < 1000) {
                           // narrow window: one card per stock, the SHAP panel folded
-                          return ListView.builder(
-                            padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.sm, Gap.xl, Gap.xl),
-                            itemCount: entries.length,
-                            itemBuilder: (_, i) => Padding(
-                              padding: const EdgeInsets.only(bottom: Gap.md),
-                              child: Card(margin: EdgeInsets.zero, child: Padding(padding: const EdgeInsets.all(Gap.lg), child: _Detail(entries[i], compact: true))),
+                          return ScrollArea(
+                            builder: (_, sc) => ListView.builder(
+                              controller: sc,
+                              padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.sm, Gap.xl, Gap.xl),
+                              itemCount: entries.length,
+                              itemBuilder: (_, i) => Padding(
+                                padding: const EdgeInsets.only(bottom: Gap.md),
+                                child: Card(
+                                    margin: EdgeInsets.zero,
+                                    child: Padding(
+                                        padding: const EdgeInsets.all(Gap.lg),
+                                        child: _Detail(entries[i], compact: true, quote: live.quotes['${entries[i]['symbol']}'], onTrade: () => trade(entries[i])))),
+                              ),
                             ),
                           );
                         }
@@ -135,17 +162,22 @@ class _ScoreScreenState extends State<ScoreScreen> {
                                     }
                                     return KeyEventResult.ignored;
                                   },
-                                  child: ListView.builder(
-                                    padding: const EdgeInsets.symmetric(vertical: Gap.xs),
-                                    itemCount: entries.length,
-                                    itemExtent: 68,
-                                    itemBuilder: (_, i) => _RankRow(
-                                      entries[i],
-                                      selected: identical(entries[i], sel),
-                                      onTap: () {
-                                        listFocus.requestFocus();
-                                        setState(() => picked = '${entries[i]['symbol']}');
-                                      },
+                                  child: ScrollArea(
+                                    thumbAlways: false,
+                                    builder: (_, sc) => ListView.builder(
+                                      controller: sc,
+                                      padding: const EdgeInsets.symmetric(vertical: Gap.xs),
+                                      itemCount: entries.length,
+                                      itemExtent: 72,
+                                      itemBuilder: (_, i) => _RankRow(
+                                        entries[i],
+                                        quote: live.quotes['${entries[i]['symbol']}'],
+                                        selected: identical(entries[i], sel),
+                                        onTap: () {
+                                          listFocus.requestFocus();
+                                          setState(() => picked = '${entries[i]['symbol']}');
+                                        },
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -155,18 +187,19 @@ class _ScoreScreenState extends State<ScoreScreen> {
                             Expanded(
                               child: Card(
                                 margin: EdgeInsets.zero,
-                                child: Scrollbar(
-                                  child: SingleChildScrollView(
+                                child: ScrollArea(
+                                  builder: (_, sc) => SingleChildScrollView(
                                     key: PageStorageKey('detail-${sel['symbol']}'),
+                                    controller: sc,
                                     padding: const EdgeInsets.all(Gap.xl),
-                                    child: _Detail(sel),
+                                    child: _Detail(sel, quote: live.quotes['${sel['symbol']}'], onTrade: () => trade(sel)),
                                   ),
                                 ),
                               ),
                             ),
                           ]),
                         );
-                      }),
+                      })),
       ),
     ]);
   }
@@ -174,7 +207,8 @@ class _ScoreScreenState extends State<ScoreScreen> {
 
 /// One stock in the ranked list: rank, name, price, the bullish and bearish count, and how many filters it matched.
 class _RankRow extends StatelessWidget {
-  const _RankRow(this.e, {required this.selected, required this.onTap});
+  const _RankRow(this.e, {required this.selected, required this.onTap, this.quote});
+  final Map<String, dynamic>? quote;
   final Map<String, dynamic> e;
   final bool selected;
   final VoidCallback onTap;
@@ -215,10 +249,20 @@ class _RankRow extends StatelessWidget {
                   Row(children: [
                     Flexible(child: Text('${e['symbol']}', overflow: TextOverflow.ellipsis, style: t.textTheme.titleSmall)),
                     const SizedBox(width: Gap.sm),
-                    if (e['close'] != null) Text('₹${fmtNum(e['close'])}', style: t.textTheme.bodySmall?.copyWith(fontFeatures: tabular)),
+                    if (quote != null) ...[SourceDot('${quote!['src']}'), const SizedBox(width: 5)],
+                    TickingPrice((quote?['ltp'] as num?) ?? (e['close'] as num?), prefix: '₹', style: t.textTheme.bodySmall),
                   ]),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 5),
                   _Meter(matched.toDouble(), of.toDouble(), bull: (e['bull'] as num?) ?? 0, bear: (e['bear'] as num?) ?? 0),
+                  if (e['plan'] is Map) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                        '${sideWord('${(e['plan'] as Map)['side']}')} ${(e['plan'] as Map)['side'] == 'sell' ? 'below' : 'above'} ₹${fmtNum((e['plan'] as Map)['entry'])}'
+                        ' · stop ₹${fmtNum((e['plan'] as Map)['stop'])}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.textTheme.bodySmall?.copyWith(fontSize: 11.5, color: (e['plan'] as Map)['side'] == 'sell' ? Palette.bear : Palette.bull)),
+                  ],
                 ]),
               ),
               const SizedBox(width: Gap.md),
@@ -264,58 +308,43 @@ class _Meter extends StatelessWidget {
   }
 }
 
-/// Everything about one stock: tags, the plain-words explanation, the counts, the SHAP panel and the filters
-/// with their conditions.
+/// Everything about one stock, the part to act on first: the price now, the trade plan with a Paper trade button,
+/// then why it ranks here (each matched filter with its two main conditions, all of them on a click), and the
+/// model's view (SHAP), folded.
 class _Detail extends StatelessWidget {
-  const _Detail(this.e, {this.compact = false});
+  const _Detail(this.e, {this.compact = false, this.quote, this.onTrade});
   final Map<String, dynamic> e;
   final bool compact;
+  final Map<String, dynamic>? quote;
+  final VoidCallback? onTrade;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
-    final filters = (e['filters'] as List?) ?? const [];
+    final filters = [for (final f in (e['filters'] as List?) ?? const []) Map<String, dynamic>.from(f as Map)];
     final near = (e['near'] as List?) ?? const [];
     final why = e['why'] as Map?;
-    final matchedList = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      for (final f in filters)
-        Container(
-          margin: const EdgeInsets.only(top: Gap.sm),
-          padding: const EdgeInsets.all(Gap.md),
-          decoration: BoxDecoration(color: Palette.card2, borderRadius: BorderRadius.circular(Radii.sm), border: Border.all(color: Palette.border)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: Gap.sm, children: [
-              Text('#${f['id']} ${f['title']}', style: const TextStyle(fontWeight: FontWeight.w600)),
-              BiasPill(f['bias']),
-              if (f['is_new'] == true) const Pill('new today', color: liveColor),
-            ]),
-            Conditions((f['conditions'] as List?) ?? const []),
-          ]),
-        ),
-      if (near.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.only(top: Gap.md),
-          child: Text('One condition short: ${near.map((n) => '#${n['filter_id']} ${n['title']} (failed: ${n['missing']})').join('; ')}',
-              style: t.textTheme.bodySmall),
-        ),
-    ]);
+    final plan = e['plan'] is Map ? Map<String, dynamic>.from(e['plan'] as Map) : null;
+    final ltp = (quote?['ltp'] as num?) ?? (e['close'] as num?);
+    final chg = quote?['chg_pct'] as num?;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (compact)
-          SizedBox(width: 40, child: Text('${e['rank']}', style: t.textTheme.headlineSmall?.copyWith(color: Palette.accent))),
+        if (compact) SizedBox(width: 40, child: Text('${e['rank']}', style: t.textTheme.headlineSmall?.copyWith(color: Palette.accent))),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: Gap.sm, children: [
+            Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: Gap.md, runSpacing: Gap.xs, children: [
               Text('${e['symbol']}', style: compact ? t.textTheme.titleMedium : t.textTheme.headlineSmall),
-              SourcePill('${e['symbol']}'),
-              if (e['close'] != null) Text('₹${fmtNum(e['close'])}', style: t.textTheme.titleSmall?.copyWith(color: Palette.text2, fontFeatures: tabular)),
+              TickingPrice(ltp, prefix: '₹', style: (compact ? t.textTheme.titleSmall : t.textTheme.titleLarge)?.copyWith(fontWeight: FontWeight.w600)),
+              if (chg != null) Text('${chg >= 0 ? '+' : ''}${chg.toStringAsFixed(2)}% today', style: TextStyle(color: chg >= 0 ? Palette.bull : Palette.bear, fontFeatures: tabular)),
+              if (quote != null) SourceDot('${quote!['src']}', label: true) else SourcePill('${e['symbol']}'),
             ]),
             const SizedBox(height: Gap.sm),
             Wrap(children: [
+              Pill('${e['lean'] ?? ''}', color: '${e['lean']}'.contains('bull') ? bullColor : ('${e['lean']}'.contains('bear') ? bearColor : null)),
               if ((e['bull'] ?? 0) > 0) Pill('${e['bull']} bullish', color: bullColor),
               if ((e['bear'] ?? 0) > 0) Pill('${e['bear']} bearish', color: bearColor),
-              Pill('${e['lean'] ?? ''}'),
-              if (e['rvol'] != null) Pill('volume ${fmtNum(e['rvol'], 1)}x normal'),
+              if (e['rvol'] != null) Pill('volume ${fmtNum(e['rvol'], 1)}x normal', color: ((e['rvol'] as num) >= 1.5) ? Palette.live : null),
+              if (filters.any((f) => f['is_new'] == true)) const Pill('new signal today', color: liveColor),
             ]),
           ]),
         ),
@@ -326,26 +355,79 @@ class _Detail extends StatelessWidget {
           if (e['closeness'] != null) Text('${e['closeness']}% of conditions', style: t.textTheme.bodySmall),
         ]),
       ]),
-      const SizedBox(height: Gap.md),
-      Text('${e['explanation'] ?? ''}', style: t.textTheme.bodyLarge?.copyWith(height: 1.45)),
       const SizedBox(height: Gap.lg),
-      if (compact)
-        Theme(
-          data: t.copyWith(dividerColor: Colors.transparent),
-          child: ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            childrenPadding: const EdgeInsets.only(bottom: Gap.sm),
-            title: Text('Why, by SHAP, and the matched filters', style: t.textTheme.bodyMedium),
-            expandedCrossAxisAlignment: CrossAxisAlignment.start,
-            children: [WhyPanel(why, error: e['why_error'] as String?), const SizedBox(height: Gap.sm), matchedList],
-          ),
-        )
-      else ...[
-        WhyPanel(why, error: e['why_error'] as String?),
-        const SectionLabel('Matched filters and the conditions behind them'),
-        matchedList,
-      ],
+      if (plan != null)
+        PlanCard(plan, ltp: ltp, onTrade: onTrade)
+      else
+        Row(children: [
+          Expanded(child: Text('No trade plan: no stored bars for this stock yet.', style: t.textTheme.bodySmall)),
+          if (onTrade != null) FilledButton.tonalIcon(onPressed: onTrade, icon: const Icon(Icons.science_outlined, size: 18), label: const Text('Paper trade')),
+        ]),
+      const SectionLabel('Why it ranks here'),
+      for (final f in filters) _FilterReason(f),
+      if (near.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: Gap.sm),
+          child: Text('One condition short of ${near.length == 1 ? 'one more filter' : '${near.length} more filters'}: '
+              '${near.take(3).map((n) => '#${n['filter_id']} ${n['title']} (needs ${n['missing']})').join('; ')}',
+              style: t.textTheme.bodySmall),
+        ),
+      const SizedBox(height: Gap.md),
+      Theme(
+        data: t.copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(bottom: Gap.sm),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          title: Text("The model's view (SHAP)", style: t.textTheme.titleSmall),
+          subtitle: Text(why == null ? (e['why_error'] != null ? 'Not available: ${e['why_error']}' : 'Not available: the model is not trained yet') : '${why['text'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: t.textTheme.bodySmall),
+          children: [WhyPanel(why, error: e['why_error'] as String?)],
+        ),
+      ),
     ]);
+  }
+}
+
+/// One matched filter: its name and bias, its two main conditions, and the rest on a click.
+class _FilterReason extends StatefulWidget {
+  const _FilterReason(this.f);
+  final Map<String, dynamic> f;
+  @override
+  State<_FilterReason> createState() => _FilterReasonState();
+}
+
+class _FilterReasonState extends State<_FilterReason> {
+  bool all = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final f = widget.f;
+    final conds = (f['conditions'] as List?) ?? const [];
+    final shown = all ? conds : conds.take(2).toList();
+    return Container(
+      margin: const EdgeInsets.only(top: Gap.sm),
+      padding: const EdgeInsets.fromLTRB(Gap.md, Gap.sm, Gap.md, Gap.sm),
+      decoration: BoxDecoration(color: Palette.card2, borderRadius: BorderRadius.circular(Radii.sm), border: Border.all(color: Palette.border)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(
+            child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: Gap.sm, children: [
+              Text('#${f['id']} ${f['title']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+              BiasPill(f['bias']),
+              if (f['is_new'] == true) const Pill('new today', color: liveColor),
+            ]),
+          ),
+          if (conds.length > 2)
+            TextButton(
+              onPressed: () => setState(() => all = !all),
+              child: Text(all ? 'Fewer' : 'All ${conds.length} conditions'),
+            ),
+        ]),
+        Conditions(shown),
+        if (!all && conds.length > 2) Padding(padding: const EdgeInsets.only(left: 4, top: 2), child: Text('and ${conds.length - 2} more', style: t.textTheme.bodySmall)),
+      ]),
+    );
   }
 }
 

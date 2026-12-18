@@ -666,7 +666,14 @@ def boot(scanner_only=False):
             syms |= set(PSD.universe()["cash"])
         except Exception as e:
             log(f"live prices: Panchasutra stock list not available ({str(e)[:80]})")
-        return sorted(s for s in syms if s not in AN.INDEX_TOKENS and s != "INDIAVIX" and not s.startswith("NIFTY"))[:990]
+        try:                                         # stocks with paper trades come first, so they are never cut
+            from ps import paper as PSP
+            first = PSP.open_symbols()
+        except Exception:
+            first = []
+        keep = [s for s in first if s not in AN.INDEX_TOKENS]
+        rest = sorted(s for s in syms if s not in AN.INDEX_TOKENS and s != "INDIAVIX" and not s.startswith("NIFTY") and s not in set(keep))
+        return (keep + rest)[:990]
     threading.Thread(target=AN.run, args=(live_symbols,), kwargs={"log": log}, daemon=True).start()
     threading.Thread(target=PSS.run, kwargs={"log": log}, daemon=True).start()
     log("live prices: " + ("your own broker API" if AN.enabled() else "free public data (change it with the Live prices button)"))

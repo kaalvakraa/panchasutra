@@ -8,6 +8,8 @@ from . import connectors as CONN
 from . import data as D
 from . import engine as E
 from . import live as LIVE
+from . import paper as PAPER
+from . import plan as PLAN
 from . import scanner as SC
 from . import scheduler as SCH
 from . import score as SCORE
@@ -86,6 +88,7 @@ def scan_view(kind, scan_id=None):
         return {"scan": None, "filters": []}
     hits = S.hits(s["id"])
     groups = []
+    ps = PAPER.settings()
     for f in SC.filters(all_=True):
         if f["scan"] != kind:
             continue
@@ -94,8 +97,32 @@ def scan_view(kind, scan_id=None):
                        "rank_by": f.get("rank_by"), "hits": [{"symbol": h["symbol"], "close": h["details"].get("close"), "rank_value": h["rank_value"],
                                                              "is_new": bool(h["is_new"]), "conditions": h["details"]["conditions"],
                                                              "bar_time": h["details"].get("bar_time"),
-                                                             "suspect": h["details"].get("suspect")} for h in hs]})
-    return {"scan": s, "filters": groups, "history": S.scans(kind, 30)}
+                                                             "suspect": h["details"].get("suspect"),
+                                                             "plan": PLAN.for_symbol(h["symbol"], kind, f["bias"], ps)} for h in hs]})
+    return {"scan": s, "filters": groups, "history": S.scans(kind, 30), "paper": ps}
+
+
+def _lean_side(e):
+    return "sell" if (e.get("bear") or 0) > (e.get("bull") or 0) else "buy"
+
+
+def score_view(kind, n, why=True):
+    """The Top 10 with a trade plan and a one-line summary for each stock."""
+    d = SCORE.top(kind, n, why=why)
+    ps = PAPER.settings()
+    plan_kind = "intraday" if kind == "intraday" or (kind == "combined" and any(x["kind"] == "intraday" for x in d.get("scans", []))) else "eod"
+    for e in d.get("top", []):
+        e["plan"] = PLAN.for_symbol(e["symbol"], plan_kind, "bear" if _lean_side(e) == "sell" else "bull", ps)
+        bits = [f"{e['matched']} of {e['of']} filters"]
+        if e.get("bull") or e.get("bear"):
+            bits.append(f"{e.get('bull', 0)} bullish, {e.get('bear', 0)} bearish")
+        if e.get("rvol"):
+            bits.append(f"volume {e['rvol']:.1f}x normal")
+        if e.get("closeness") is not None:
+            bits.append(f"{e['closeness']}% of all conditions met")
+        e["summary"] = " · ".join(bits)
+    d["paper"] = ps
+    return d
 
 
 def get(path, q):
@@ -121,7 +148,26 @@ def get(path, q):
         n = q.get("n", "10")
         if not str(n).isdigit() or not 1 <= int(n) <= 100:
             raise ValueError("n must be a number from 1 to 100")
-        return SCORE.top(kind, int(n), why=q.get("why", "1") != "0")
+        return score_view(kind, int(n), why=q.get("why", "1") != "0")
+    if path == "/api/ps/paper":
+        return PAPER.view()
+    if path == "/api/ps/paper/search":
+        return PAPER.search(q.get("q", ""))
+    if path == "/api/ps/paper/quote":
+        sym = PAPER.clean_symbol(q.get("symbol"))
+        PAPER.watch(sym)
+        qq = PAPER.quote(sym, fetch=True)
+        if not qq:
+            raise ValueError(f"No price found for {sym}. Check the symbol (NSE symbols, like RELIANCE).")
+        kind = q.get("kind", "intraday")
+        if kind not in ("intraday", "eod"):
+            raise ValueError("kind must be intraday or eod")
+        side = q.get("side", "buy")
+        return {"symbol": sym, "quote": PAPER._public_quote(qq), "feed": PAPER.feed_info(),
+                "plan": PLAN.for_symbol(sym, kind, "bear" if side == "sell" else "bull", PAPER.settings())}
+    if path == "/api/ps/quotes":
+        syms = [x for x in (q.get("symbols") or "").upper().split(",") if PAPER.SYMBOL.match(x)]
+        return {"quotes": PAPER.quotes(syms), "feed": PAPER.feed_info(), "market": PAPER.M.market_status()}
     if path == "/api/ps/health":
         from . import heal as HEAL
         return HEAL.view()
@@ -136,6 +182,21 @@ def get(path, q):
 def post(path, body):
     if path.startswith("/api/ps/connectors"):
         return CONN.post(path, body)
+    if path == "/api/ps/paper/order":
+        return {"ok": True, "trade": PAPER.place(body)}
+    if path == "/api/ps/paper/cancel":
+        return {"ok": True, "trade": PAPER.cancel(body)}
+    if path == "/api/ps/paper/close":
+        return {"ok": True, "trade": PAPER.close(body)}
+    if path == "/api/ps/paper/modify":
+        return {"ok": True, "trade": PAPER.modify(body)}
+    if path == "/api/ps/paper/settings":
+        return {"ok": True, "settings": PAPER.set_settings(body)}
+    if path == "/api/ps/paper/reset":
+        if body.get("confirm") != "reset":
+            raise ValueError("Send confirm: reset to clear every paper trade.")
+        PAPER.reset()
+        return {"ok": True}
     if path == "/api/ps/run":
         kind = body.get("kind")
         if kind not in ("intraday", "eod"):

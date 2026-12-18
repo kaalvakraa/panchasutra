@@ -6,7 +6,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:panchasutra/main.dart' as app;
 
-const sections = ['Market Lab', 'Top 10', 'Intraday', 'End of day', '28 filters', 'Connectors', 'Health', 'Settings'];
+const sections = ['Market Lab', 'Top 10', 'Intraday', 'End of day', 'Paper trading', '28 filters', 'Connectors', 'Health', 'Settings'];
 
 Future<void> pumpFor(WidgetTester tester, Duration d) async {
   final end = DateTime.now().add(d);

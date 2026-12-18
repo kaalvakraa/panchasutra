@@ -85,6 +85,9 @@ def _bg(fn, *a, **k):
 def run(log=print):
     S.init()
     LIVE.AN.STREAM_PRIORITY["fn"] = stream_priority
+    from . import paper as PAPER
+    LIVE.AN.STREAM_FIRST["fn"] = PAPER.open_symbols
+    PAPER.start()                                # paper trades fill and close while the app is open
     _bg(LIVE.run, log=log)
     u = D.universe()
     if D.need_bootstrap(u):

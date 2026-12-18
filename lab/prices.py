@@ -30,6 +30,7 @@ MIN = {}            # symbol -> {minute_start_epoch: last price in that minute} 
 _MIN_DAY = {"d": None}
 STATUS = {"state": "free", "since": None, "ticks": 0, "error": None, "subscribed": 0, "login": None,
           "stream_state": None, "stream_error": None, "streamed": 0, "stream_limit": 0, "polled": 0}
+STREAM_FIRST = {"fn": None}      # fn() -> symbols streamed right after the indices (the app's paper trades)
 STREAM_PRIORITY = {"fn": None}   # an app may set fn() -> symbols to stream first, after the indices and the user's own list
 _SESSION = {}       # {"broker", "day", "s"}: today's login of the broker in use, in memory
 _PENDING = {}       # broker -> (state, time): a login page we opened and are waiting for
@@ -541,15 +542,19 @@ def set_stream_list(symbols):
 
 
 def choose_stream(symbols, limit):
-    """The symbols the stream carries, in order: indices, the user's own list, what the app ranks first
+    """The symbols the stream carries, in order: indices, stocks with open paper trades (STREAM_FIRST), the user's own list, what the app ranks first
     (STREAM_PRIORITY), then the rest. Only symbols the feed knows, and at most `limit`."""
     have, out = set(symbols), []
-    first = []
+    first, paper = [], []
+    try:
+        paper = list(STREAM_FIRST["fn"]() or []) if STREAM_FIRST["fn"] else []
+    except Exception:
+        paper = []
     try:
         first = list(STREAM_PRIORITY["fn"]() or []) if STREAM_PRIORITY["fn"] else []
     except Exception:
         first = []
-    for x in list(INDEX_TOKENS) + stream_list() + first + list(symbols):
+    for x in list(INDEX_TOKENS) + paper + stream_list() + first + list(symbols):
         if x in have and x not in out:
             out.append(x)
         if len(out) >= limit:

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../scroll.dart';
 import '../state.dart';
 import '../widgets.dart';
 
@@ -105,7 +106,7 @@ class _ConnectorsScreenState extends State<ConnectorsScreen> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const ScreenHeader(icon: Icons.hub, title: 'Connectors', info: 'Data servers (MCP) the app can use. Add one by name and address, then test it to see what it offers.'),
       Expanded(
-        child: ListView(padding: const EdgeInsets.fromLTRB(24, 4, 24, 24), children: [
+        child: ScrollArea(builder: (_, sc) => ListView(controller: sc, padding: const EdgeInsets.fromLTRB(24, 4, 24, 24), children: [
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -165,7 +166,7 @@ class _ConnectorsScreenState extends State<ConnectorsScreen> {
               onUseForEod: (tool) => _post('/api/ps/connectors/eod-tool', tool == null ? {} : {'connector': c['name'], 'tool': tool},
                   done: tool == null ? 'The daily-price tool is picked automatically again.' : 'Daily prices will come from $tool.'),
             ),
-        ]),
+        ])),
       ),
     ]);
   }

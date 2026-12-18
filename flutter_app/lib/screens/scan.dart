@@ -2,8 +2,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../scroll.dart';
 import '../state.dart';
 import '../theme.dart';
+import '../trade.dart';
 import '../widgets.dart';
 
 class ScanScreen extends StatefulWidget {
@@ -19,6 +21,7 @@ class _ScanScreenState extends State<ScanScreen> {
   int? scanId;
   bool loading = false;
   late final AppState app = AppScope.read(context);
+  late final LiveQuotes live = LiveQuotes(app.engine);
 
   String get title => widget.kind == 'eod' ? 'End-of-day scan' : 'Intraday scan (every 5 minutes)';
   String get about => widget.kind == 'eod'
@@ -35,9 +38,26 @@ class _ScanScreenState extends State<ScanScreen> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // prices every second while this section is on show
+    live.active = TickerMode.valuesOf(context).enabled;
+  }
+
+  @override
   void dispose() {
     app.scansDone.removeListener(_latest);
+    live.dispose();
     super.dispose();
+  }
+
+  Future<void> trade(Map<String, dynamic> hit, Map<String, dynamic> group) async {
+    final tr = await showPaperTrade(context,
+        symbol: '${hit['symbol']}',
+        plan: hit['plan'] is Map ? Map<String, dynamic>.from(hit['plan'] as Map) : null,
+        kind: widget.kind,
+        origin: '${widget.kind == 'eod' ? 'EOD' : 'Intraday'} #${group['id']} ${group['title']}');
+    if (mounted) tradePlaced(context, tr);
   }
 
   void _latest() {
@@ -55,6 +75,10 @@ class _ScanScreenState extends State<ScanScreen> {
           data = d;
           error = null;
         });
+        live.symbols = {
+          for (final g in (d['filters'] as List?) ?? const [])
+            for (final h in ((g as Map)['hits'] as List?) ?? const []) '${(h as Map)['symbol']}'
+        };
       }
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
@@ -143,6 +167,21 @@ class _ScanScreenState extends State<ScanScreen> {
             Stat('Hits', '${s['n_hits'] ?? 0}', color: Palette.accent),
             Stat('Filters with hits', '$withHits of ${groups.length}'),
             Stat('New this scan', '$fresh', color: fresh > 0 ? Palette.live : null),
+            ListenableBuilder(
+              listenable: live,
+              builder: (_, _) {
+                var past = 0;
+                for (final g in groups) {
+                  for (final h in (g['hits'] as List?) ?? const []) {
+                    final p = (h as Map)['plan'] as Map?, q = live.quotes['${h['symbol']}'];
+                    if (p == null || q == null) continue;
+                    final ltp = q['ltp'] as num, e = p['entry'] as num;
+                    if (p['side'] == 'sell' ? ltp <= e : ltp >= e) past++;
+                  }
+                }
+                return Tooltip(message: 'Stocks whose price is now past the suggested entry', child: Stat('Past the entry now', '$past', color: past > 0 ? Palette.bull : null));
+              },
+            ),
             const SizedBox(width: Gap.lg),
             SizedBox(
               width: 220,
@@ -177,11 +216,15 @@ class _ScanScreenState extends State<ScanScreen> {
                               Expanded(
                                 child: rows.isEmpty
                                     ? Message(q.isEmpty ? 'No stock matched.' : 'No stock called "$query" in this scan.')
-                                    : Scrollbar(
-                                        child: ListView.builder(
-                                          padding: const EdgeInsets.only(bottom: Gap.xl),
-                                          itemCount: rows.length,
-                                          itemBuilder: (_, i) => _buildRow(t, rows[i]),
+                                    : ScrollArea(
+                                        builder: (_, sc) => ListenableBuilder(
+                                          listenable: live,
+                                          builder: (_, _) => ListView.builder(
+                                            controller: sc,
+                                            padding: const EdgeInsets.only(bottom: Gap.xl),
+                                            itemCount: rows.length,
+                                            itemBuilder: (_, i) => _buildRow(t, rows[i]),
+                                          ),
                                         ),
                                       ),
                               ),
@@ -214,8 +257,10 @@ class _ScanScreenState extends State<ScanScreen> {
     return _HitRow(
       r.hit!,
       rankBy: g['rank_by'] as String?,
+      quote: live.quotes['${r.hit!['symbol']}'],
       open: opened.contains(key),
       onTap: () => setState(() => opened.contains(key) ? opened.remove(key) : opened.add(key)),
+      onTrade: () => trade(r.hit!, g),
     );
   }
 }
@@ -229,7 +274,7 @@ class _Row {
   final bool empty;
 }
 
-const _wStock = 260.0, _wPrice = 120.0, _wRank = 150.0;
+const _wPrice = 130.0, _wLevel = 96.0, _wStatus = 120.0;
 
 class _ColumnLabels extends StatelessWidget {
   const _ColumnLabels();
@@ -241,11 +286,13 @@ class _ColumnLabels extends StatelessWidget {
       color: Palette.card2,
       padding: const EdgeInsets.fromLTRB(Gap.xl + Gap.sm, Gap.sm, Gap.lg + 28, Gap.sm),
       child: Row(children: [
-        SizedBox(width: _wStock, child: Text('STOCK', style: st)),
-        SizedBox(width: _wPrice, child: Text('PRICE', textAlign: TextAlign.right, style: st)),
-        SizedBox(width: _wRank, child: Text('RANKED BY', textAlign: TextAlign.right, style: st)),
-        const Spacer(),
-        Text('CONDITIONS', style: st),
+        Expanded(flex: 3, child: Text('STOCK', style: st)),
+        SizedBox(width: _wPrice, child: Text('PRICE NOW', textAlign: TextAlign.right, style: st)),
+        SizedBox(width: _wLevel, child: Text('ENTRY', textAlign: TextAlign.right, style: st)),
+        SizedBox(width: _wLevel, child: Text('STOP', textAlign: TextAlign.right, style: st)),
+        SizedBox(width: _wLevel, child: Text('TARGET', textAlign: TextAlign.right, style: st)),
+        SizedBox(width: _wStatus, child: Text('STATUS', textAlign: TextAlign.right, style: st)),
+        Expanded(flex: 2, child: Text('PAPER TRADE · DETAILS', textAlign: TextAlign.right, maxLines: 1, overflow: TextOverflow.ellipsis, style: st)),
       ]),
     );
   }
@@ -318,17 +365,38 @@ class _GroupHeading extends StatelessWidget {
 }
 
 class _HitRow extends StatelessWidget {
-  const _HitRow(this.h, {this.rankBy, required this.open, required this.onTap});
+  const _HitRow(this.h, {this.rankBy, this.quote, required this.open, required this.onTap, required this.onTrade});
   final Map<String, dynamic> h;
   final String? rankBy;
+  final Map<String, dynamic>? quote;
   final bool open;
-  final VoidCallback onTap;
+  final VoidCallback onTap, onTrade;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final conds = (h['conditions'] as List?) ?? const [];
+    final plan = h['plan'] is Map ? Map<String, dynamic>.from(h['plan'] as Map) : null;
+    final sell = plan?['side'] == 'sell';
+    final ltp = (quote?['ltp'] as num?) ?? (h['close'] as num?);
     const figs = TextStyle(fontFeatures: tabular);
+    String status = '';
+    Color statusColor = Palette.text2;
+    if (plan != null && ltp != null) {
+      final e = plan['entry'] as num;
+      final past = sell ? ltp <= e : ltp >= e;
+      if (past) {
+        status = sell ? 'below entry' : 'above entry';
+        statusColor = Palette.bull;
+        final s = plan['stop'] as num;
+        if (sell ? ltp >= s : ltp <= s) {
+          status = 'past the stop';
+          statusColor = Palette.bear;
+        }
+      } else {
+        status = '${((e - ltp).abs() / ltp * 100).toStringAsFixed(2)}% to entry';
+      }
+    }
     return InkWell(
       onTap: onTap,
       hoverColor: Palette.card2,
@@ -340,27 +408,52 @@ class _HitRow extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(Gap.xl + Gap.sm, Gap.sm, Gap.lg, Gap.sm),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            SizedBox(
-              width: _wStock,
+            Expanded(
+              flex: 3,
               child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 2, children: [
                 Padding(
                   padding: const EdgeInsets.only(right: Gap.sm),
                   child: Text('${h['symbol']}', style: const TextStyle(fontWeight: FontWeight.w600)),
                 ),
-                SourcePill('${h['symbol']}'),
+                if (plan != null) Pill(sell ? 'sell' : 'buy', color: sell ? Palette.bear : Palette.bull),
+                if (quote == null) SourcePill('${h['symbol']}'),
                 if (h['is_new'] == true) const Pill('new', color: liveColor),
                 if (h['suspect'] != null)
                   Tooltip(message: 'Prices in doubt: ${h['suspect']}', child: const Pill('suspect prices', color: Palette.bear)),
               ]),
             ),
-            SizedBox(width: _wPrice, child: Text(fmtNum(h['close']), textAlign: TextAlign.right, style: figs)),
             SizedBox(
-                width: _wRank,
-                child: Text('${rankBy ?? 'rank'} ${fmtNum(h['rank_value'])}', textAlign: TextAlign.right, style: t.textTheme.bodySmall?.merge(figs))),
-            const Spacer(),
-            Text(conds.length == 1 ? '1 condition' : '${conds.length} conditions', style: t.textTheme.bodySmall),
-            const SizedBox(width: Gap.xs),
-            Icon(open ? Icons.expand_less : Icons.expand_more, size: 18, color: Palette.text2),
+              width: _wPrice,
+              child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                if (quote != null) ...[SourceDot('${quote!['src']}'), const SizedBox(width: 6)],
+                TickingPrice(ltp, style: const TextStyle(fontWeight: FontWeight.w600)),
+              ]),
+            ),
+            SizedBox(width: _wLevel, child: Text(fmtNum(plan?['entry']), textAlign: TextAlign.right, style: figs.copyWith(color: sell ? Palette.bear : Palette.bull))),
+            SizedBox(width: _wLevel, child: Text(fmtNum(plan?['stop']), textAlign: TextAlign.right, style: figs.copyWith(color: Palette.text2))),
+            SizedBox(width: _wLevel, child: Text(fmtNum(plan?['target1']), textAlign: TextAlign.right, style: figs.copyWith(color: Palette.text2))),
+            SizedBox(width: _wStatus, child: Text(status, textAlign: TextAlign.right, style: t.textTheme.bodySmall?.copyWith(color: statusColor))),
+            Expanded(
+              flex: 2,
+              child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                const SizedBox(width: Gap.sm),
+                Flexible(
+                  child: Text(conds.length == 1 ? '1 condition' : '${conds.length} conditions',
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: t.textTheme.bodySmall),
+                ),
+                Icon(open ? Icons.expand_less : Icons.expand_more, size: 18, color: Palette.text2),
+                const SizedBox(width: Gap.sm),
+                Tooltip(
+                  message: 'Paper trade ${h['symbol']} with the suggested prices or your own',
+                  child: OutlinedButton.icon(
+                    onPressed: onTrade,
+                    style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: Gap.sm)),
+                    icon: const Icon(Icons.science_outlined, size: 16),
+                    label: const Text('Paper trade'),
+                  ),
+                ),
+              ]),
+            ),
           ]),
           if (open) ...[
             if (h['suspect'] != null)
@@ -368,6 +461,14 @@ class _HitRow extends StatelessWidget {
                 padding: const EdgeInsets.only(top: Gap.sm),
                 child: Text('Self-healing marked this signal: ${h['suspect']}.', style: const TextStyle(color: Palette.bear, fontSize: 12)),
               ),
+            if (plan != null) Padding(padding: const EdgeInsets.only(top: Gap.sm), child: PlanCard(plan, ltp: ltp, onTrade: onTrade)),
+            Padding(
+              padding: const EdgeInsets.only(top: Gap.md),
+              child: Text(
+                  'Why it matched${rankBy != null && h['rank_value'] != null ? ' (ranked by $rankBy ${fmtNum(h['rank_value'])})' : ''}'
+                  '${h['bar_time'] != null ? ', on the bar of ${fmtWhen(h['bar_time'])}' : ''}',
+                  style: t.textTheme.labelMedium),
+            ),
             Padding(padding: const EdgeInsets.only(top: Gap.xs, bottom: Gap.xs), child: Conditions(conds)),
           ],
         ]),

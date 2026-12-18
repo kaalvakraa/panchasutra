@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../scroll.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -84,7 +85,8 @@ class _HealthScreenState extends State<HealthScreen> {
         ),
         Expanded(
           // a CustomScrollView builds the day's events only as they scroll into view (there can be hundreds)
-          child: CustomScrollView(
+          child: ScrollArea(builder: (_, sc) => CustomScrollView(
+            controller: sc,
             slivers: [
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.xs, Gap.xl, 0),
@@ -147,7 +149,7 @@ class _HealthScreenState extends State<HealthScreen> {
                 sliver: SliverList.builder(itemCount: events.length, itemBuilder: (_, i) => _EventRow(events[i])),
               ),
             ],
-          ),
+          )),
         ),
       ],
     );

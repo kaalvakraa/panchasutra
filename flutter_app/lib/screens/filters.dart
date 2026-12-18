@@ -2,6 +2,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../scroll.dart';
 import '../state.dart';
 import '../widgets.dart';
 
@@ -95,10 +96,13 @@ class _FiltersScreenState extends State<FiltersScreen> {
       Expanded(
         child: error != null
             ? Message(error!, error: true, onRetry: load)
-            : ListView.builder(
-                padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
-                itemCount: shown.length,
-                itemBuilder: (_, i) => _FilterCard(shown[i], onToggle: (v) => toggle(shown[i], v)),
+            : ScrollArea(
+                builder: (_, c) => ListView.builder(
+                  controller: c,
+                  padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+                  itemCount: shown.length,
+                  itemBuilder: (_, i) => _FilterCard(shown[i], onToggle: (v) => toggle(shown[i], v)),
+                ),
               ),
       ),
     ]);

@@ -69,6 +69,12 @@ Map<String, dynamic> score(String kind) => {
       'model': why['model'],
     };
 
+const plan = {
+  'side': 'buy', 'entry': 4105.05, 'stop': 4060.0, 'target1': 4172.6, 'target2': 4240.2, 'risk': 45.05, 'risk_pct': 1.0,
+  'rr': 1.5, 'rr2': 3.0, 'qty': 22, 'atr': 38.2, 'risk_rupees': 991.1, 'capital_needed': 90311.1, 'timeframe': '15m',
+  'bar': '2026-12-15 15:15', 'basis': 'From the 15-minute bar of 15:15: one tick over its high, stop under its low.',
+};
+
 Map<String, dynamic> scan(String kind) => {
       'scan': {'id': 5, 'kind': kind, 'as_of': '2026-12-15 15:25', 'n_symbols': 210, 'n_hits': 3, 'source': 'Yahoo'},
       'history': [
@@ -90,6 +96,7 @@ Map<String, dynamic> scan(String kind) => {
               'rank_value': 2.5,
               'is_new': true,
               'suspect': 'broker and Yahoo prices 4.0% apart',
+              'plan': plan,
               'conditions': [
                 {'text': 'Close > first 15-minute high', 'values': {'lhs': 4100.2, 'rhs': 4090.0}}
               ]
@@ -102,6 +109,8 @@ Map<String, dynamic> scan(String kind) => {
 
 class Fake {
   final posts = <String, Map<String, dynamic>>{};
+  bool liveQuotes = false;
+  double tcs = 4110.0;
   final connectors = <Map<String, dynamic>>[];
   Map<String, dynamic> conn() => {
         'connectors': connectors,
@@ -138,7 +147,11 @@ class Fake {
         body = {'ok': true, 'text': 'RELIANCE close 1,512.40', 'data': null};
         return http.Response(jsonEncode(body), 200, headers: {'content-type': 'application/json; charset=utf-8'});
       }
-      body = {'ok': true, if (p == '/api/ps/stream') 'list': ['RELIANCE', 'TCS'], 'started': 'eod'};
+      body = p == '/api/ps/paper/order'
+          ? {
+              'trade': {...b, 'id': 9, 'status': b['price'] == null ? 'open' : 'pending', 'fill_price': b['price'] == null ? tcs : null}
+            }
+          : {'ok': true, if (p == '/api/ps/stream') 'list': ['RELIANCE', 'TCS'], 'started': 'eod'};
     } else {
       body = switch (p) {
         '/api/ps/status' => {
@@ -160,6 +173,24 @@ class Fake {
         '/api/ps/score' => score(r.url.queryParameters['kind'] ?? 'eod'),
         '/api/ps/scan' => scan(r.url.queryParameters['kind'] ?? 'eod'),
         '/api/ps/connectors' => conn(),
+        '/api/ps/paper' => fixture('ps_paper'),
+        '/api/ps/paper/search' => {
+            'results': [
+              if ('TATA MOTORS TATAMOTORS'.contains(r.url.queryParameters['q'] ?? '-'))
+                {'symbol': 'TATAMOTORS', 'name': 'Tata Motors Ltd', 'quote': {'ltp': 742.3, 'src': 'polled', 't': 1797400000, 'chg_pct': 1.2}}
+            ]
+          },
+        '/api/ps/paper/quote' => {
+            'symbol': r.url.queryParameters['symbol'],
+            'quote': {'ltp': tcs, 'src': 'live', 't': 1797400000, 'chg_pct': 0.4},
+            'feed': {'text': 'FYERS streams 100 stocks live.'},
+            'plan': plan,
+          },
+        '/api/ps/quotes' => {
+            'quotes': liveQuotes ? {'TCS': {'ltp': tcs, 'src': 'live', 't': 1797400000, 'chg_pct': 0.4}} : {},
+            'feed': {'text': 'FYERS streams 100 stocks live.'},
+            'market': 'open',
+          },
         '/api/ps/health' => {
             'on': true,
             'hold': false,
@@ -213,19 +244,21 @@ void main() {
       expect(find.text(s), findsWidgets);
     }
     expect(find.text('live stream'), findsOneWidget);
-    expect(find.text('Why, by SHAP'), findsOneWidget);
-    expect(find.textContaining('61% chance'), findsOneWidget);
+    expect(find.text("The model's view (SHAP)"), findsOneWidget);
+    await t.tap(find.text("The model's view (SHAP)"));
+    await t.pumpAndSettle();
+    expect(find.textContaining('61% chance'), findsWidgets);
     expect(find.text('+5.1 pts'), findsOneWidget);
     expect(find.text('-1.0 pts'), findsOneWidget);
     expect(find.text('#4 Daily breakout'), findsOneWidget);
     expect(find.textContaining('One condition short'), findsOneWidget);
     await t.tap(find.text('STOCK2'));
     await t.pumpAndSettle();
-    expect(find.textContaining('model is not trained yet'), findsOneWidget);
+    expect(find.textContaining('model is not trained yet'), findsWidgets);
     // the arrow keys move through the list
     await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await t.pumpAndSettle();
-    expect(find.textContaining('61% chance'), findsOneWidget);
+    expect(find.textContaining('61% chance'), findsWidgets);
     expect(find.text('STOCK3'), findsNWidgets(2));
     await t.tap(find.text('Both'));
     await t.pumpAndSettle();
@@ -238,10 +271,10 @@ void main() {
     await t.tap(find.text('Top 10'));
     await t.pumpAndSettle();
     expect(find.text('RELIANCE'), findsOneWidget);
-    expect(find.text('Why, by SHAP, and the matched filters'), findsWidgets);
-    await t.tap(find.text('Why, by SHAP, and the matched filters').first);
+    expect(find.text("The model's view (SHAP)"), findsWidgets);
+    await t.tap(find.text("The model's view (SHAP)").first);
     await t.pumpAndSettle();
-    expect(find.textContaining('61% chance'), findsOneWidget);
+    expect(find.textContaining('61% chance'), findsWidgets);
   });
 
   testWidgets('intraday and end of day scans list the hits and run on demand', (t) async {
@@ -385,5 +418,106 @@ void main() {
     await t.tap(find.text('Market Lab').first);
     await t.pumpAndSettle();
     expect(find.text('Open in browser'), findsOneWidget);
+  });
+
+  testWidgets('an intraday hit shows its entry, stop and targets, and a paper trade takes the engine prices', (t) async {
+    final (_, fake) = await pumpApp(t);
+    await t.tap(find.text('Intraday'));
+    await t.pumpAndSettle();
+    expect(find.text('ENTRY'), findsOneWidget);
+    expect(find.text('4,105.05'), findsWidgets);
+    expect(find.text('4,060.00'), findsWidgets);
+    await t.tap(find.text('Paper trade').first);
+    await t.pumpAndSettle();
+    expect(find.text('Paper trade TCS'), findsOneWidget);
+    expect(find.text("Engine's suggested prices"), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Quantity'), findsOneWidget);
+    await t.tap(find.text('Place paper buy'));
+    await t.pumpAndSettle();
+    final o = fake.posts['/api/ps/paper/order']!;
+    expect(o['symbol'], 'TCS');
+    expect(o['side'], 'buy');
+    expect(o['qty'], 22);
+    expect(o['price'], 4105.05);
+    expect(o['stop'], 4060.0);
+    expect(o['source'], 'suggested');
+    expect(find.textContaining('Paper order waiting: Buy 22 TCS'), findsOneWidget);
+  });
+
+  testWidgets('a paper trade with my own entry and quantity', (t) async {
+    final (_, fake) = await pumpApp(t);
+    await t.tap(find.text('Intraday'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Paper trade').first);
+    await t.pumpAndSettle();
+    await t.enterText(find.widgetWithText(TextField, 'Entry price'), '4100');
+    await t.enterText(find.widgetWithText(TextField, 'Quantity'), '7');
+    await t.pump();
+    await t.tap(find.text('Place paper buy'));
+    await t.pumpAndSettle();
+    final o = fake.posts['/api/ps/paper/order']!;
+    expect(o['qty'], 7);
+    expect(o['price'], 4100.0);
+    expect(o['source'], 'manual');
+  });
+
+  testWidgets('prices tick every second when the broker sends them', (t) async {
+    final (_, fake) = await pumpApp(t);
+    fake.liveQuotes = true;
+    await t.tap(find.text('Intraday'));
+    await t.pumpAndSettle();
+    await t.pump(const Duration(milliseconds: 1100));
+    await t.pumpAndSettle();
+    expect(find.text('4,110.00'), findsOneWidget);
+    fake.tcs = 4121.5;
+    await t.pump(const Duration(milliseconds: 1100));
+    await t.pumpAndSettle();
+    expect(find.text('4,121.50'), findsOneWidget);
+    expect(find.text('PAST THE ENTRY NOW'), findsOneWidget);
+  });
+
+  testWidgets('paper trading lists open, waiting and finished trades, and finds any stock', (t) async {
+    await pumpApp(t);
+    await t.tap(find.text('Paper trading'));
+    await t.pumpAndSettle();
+    expect(find.text('OPEN TRADES'), findsWidgets);
+    expect(find.text('WAITING ORDERS'), findsOneWidget);
+    expect(find.text('FINISHED'), findsOneWidget);
+    expect(find.text('TCS'), findsOneWidget);
+    expect(find.text('INFY'), findsOneWidget);
+    expect(find.text('SBIN'), findsOneWidget);
+    expect(find.textContaining('target hit'), findsOneWidget);
+    expect(find.textContaining('+₹125.00'), findsWidgets);
+    expect(find.textContaining('+₹545.00'), findsWidgets);
+    await t.enterText(find.byType(TextField).first, 'TATA');
+    await t.pump(const Duration(milliseconds: 200));
+    await t.pumpAndSettle();
+    expect(find.text('TATAMOTORS'), findsOneWidget);
+    await t.tap(find.text('Trade').first);
+    await t.pumpAndSettle();
+    expect(find.text('Paper trade TATAMOTORS'), findsOneWidget);
+    await t.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Cancel')));
+    await t.pumpAndSettle();
+  });
+
+  testWidgets('page down and the arrow keys scroll the list on screen', (t) async {
+    await pumpApp(t);
+    await t.tap(find.text('28 filters'));
+    await t.pumpAndSettle();
+    final list = find.byType(Scrollable).evaluate().map((e) => (e as StatefulElement).state as ScrollableState).reduce((a, b) => a.position.viewportDimension >= b.position.viewportDimension ? a : b);
+    expect(list.position.pixels, 0);
+    await t.sendKeyEvent(LogicalKeyboardKey.pageDown);
+    await t.pumpAndSettle();
+    final down = list.position.pixels;
+    expect(down, greaterThan(300));
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await t.pumpAndSettle();
+    expect(list.position.pixels, lessThan(down));
+    await t.sendKeyEvent(LogicalKeyboardKey.end);
+    await t.pumpAndSettle();
+    expect(list.position.pixels, list.position.maxScrollExtent);
+    await t.sendKeyEvent(LogicalKeyboardKey.home);
+    await t.pumpAndSettle();
+    expect(list.position.pixels, 0);
   });
 }

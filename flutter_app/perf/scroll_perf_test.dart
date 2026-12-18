@@ -180,7 +180,7 @@ void main() {
 
     await binding.watchPerformance(() async {
       for (var round = 0; round < 3; round++) {
-        for (final s in ['Top 10', 'Intraday', 'End of day', '28 filters', 'Health', 'Settings']) {
+        for (final s in ['Top 10', 'Intraday', 'End of day', 'Paper trading', '28 filters', 'Health', 'Settings']) {
           await open(t, s);
         }
       }

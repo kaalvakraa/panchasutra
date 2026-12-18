@@ -114,8 +114,41 @@ CI runs the same speed test on the code before and after, and a profile-mode fra
 A dark theme with one set of colours, spacing and corner sizes (`flutter_app/lib/theme.dart`); all text meets
 WCAG AA contrast. Top 10 shows all ten stocks at once with the chosen one's details beside them (arrow keys move
 through the list); the scan lists have column labels, a stock search, a "hide filters with no hits" switch and
-summary figures; Ctrl+1 to Ctrl+8 switch sections. Every Market Lab page keeps its layout and features and gets a
+summary figures; Ctrl+1 to Ctrl+9 switch sections. Every Market Lab page keeps its layout and features and gets a
 shared finishing layer (`web/polish.css`, `web/polish.js`). Pictures: `docs/design/`.
+
+### Trade plans and paper trading
+Every stock in Top 10, Intraday and End of day carries a **trade plan** worked out by the engine:
+
+| | Buy setup | Sell setup |
+|---|---|---|
+| Entry | one tick above the bar's high (or close, if higher) | one tick below the bar's low (or close, if lower) |
+| Stop loss | the bar's low, kept between 0.5 and 1.5 ATR (14) from the entry | the bar's high, same limits |
+| Target 1 / Target 2 | 1.5 and 3 times the risk | the same, downwards |
+| Quantity | risk 1% of the pretend capital (₹1,00,000 by default), never more than the capital | the same |
+
+Intraday plans use 15-minute bars built from the stored 5-minute bars; end-of-day plans use daily bars. Prices
+sit on NSE's tick (₹0.01 under ₹250, ₹0.05 above). The setup side follows the filter (or, in Top 10, whether
+more bullish or bearish filters matched). These are rules, not advice.
+
+**Paper trading** (its own section, and a **Paper trade** button on every stock) places pretend trades at real
+prices; nothing is ever sent to the broker. The ticket opens with the engine's entry, stop, target and quantity,
+or you type your own. A trade can fill at once at the market price, or wait for its entry price. While the
+market is open the engine checks every second: waiting orders fill when the price reaches them (a buy above
+fills at that price or worse), stops and targets close trades, and intraday trades are closed at 15:20. The
+section searches any NSE stock by symbol or name and shows open trades, waiting orders, finished trades, today's
+profit or loss, booked profit, money invested, free capital and win rate. Capital and risk per trade can be
+changed; trades are kept in `data/ps/paper.json`.
+
+Prices and P&L on screen update **every second**. Each price says where it comes from: **live** (the broker's
+stream), **polled** (asked from the broker each round), **delayed** (Yahoo, about 15 minutes late, used when no
+broker is connected) or **last close**. FYERS' free plan streams about 100 stocks: the stocks with open paper
+trades get those places first, the rest are polled.
+
+### Scrolling
+Every list has one scrollbar you can drag, the mouse wheel and touchpad glide instead of jumping, and the keys
+work without clicking the list first: Page Up / Page Down, the arrow keys, Home and End scroll the list under
+the mouse (or the main list on screen).
 
 ### Connectors (NSE's data servers)
 The **Connectors** section lists data servers that speak MCP (the Model Context Protocol). Add one by name and
