@@ -7,6 +7,7 @@ import '../state.dart';
 import '../theme.dart';
 import '../trade.dart';
 import '../widgets.dart';
+import 'score.dart' show TradeTag;
 
 class ScanScreen extends StatefulWidget {
   const ScanScreen({super.key, required this.kind});
@@ -212,6 +213,18 @@ class _ScanScreenState extends State<ScanScreen> {
                   selected: hideEmpty,
                   onSelected: (v) => setState(() => hideEmpty = v),
                 ),
+                if ('${s['note'] ?? ''}'.isNotEmpty)
+                  SizedBox(
+                    width: double.infinity,
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const Padding(padding: EdgeInsets.only(top: 1), child: Icon(Icons.info_outline, size: 15, color: Palette.warn)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text('This scan: ${s['note']}',
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Palette.warn)),
+                      ),
+                    ]),
+                  ),
               ],
             ),
           ),
@@ -494,6 +507,13 @@ class _HitRow extends StatelessWidget {
                         if (plan != null) Pill(sell ? 'sell' : 'buy', color: sell ? Palette.bear : Palette.bull),
                         if (quote == null) SourcePill('${h['symbol']}'),
                         if (h['is_new'] == true) const Pill('new', color: liveColor),
+                        if (h['forming'] == true)
+                          Tooltip(
+                            message: 'Found on a candle that has not closed yet${h['bar_close'] != null ? ' (it closes at ${fmtWhen(h['bar_close'])})' : ''}. It can still disappear.',
+                            child: const Pill('forming', color: Palette.warn),
+                          ),
+                        if (h['verified'] != null) _VerifiedPill('${h['verified']}'),
+                        if (h['trade'] is Map) TradeTag(h['trade'] as Map, warnings: false),
                         if (h['suspect'] != null)
                           Tooltip(
                             message: 'Prices in doubt: ${h['suspect']}',
@@ -611,6 +631,26 @@ class _HitRow extends StatelessWidget {
               ),
             ),
             if (open) ...[
+              if (h['trade'] is Map) ...[
+                if (((h['trade'] as Map)['warnings'] as List? ?? const []).isNotEmpty)
+                  Padding(padding: const EdgeInsets.only(top: Gap.sm), child: TradeTag(h['trade'] as Map)),
+                if ((h['trade'] as Map)['tradable'] != true)
+                  Padding(
+                    padding: const EdgeInsets.only(top: Gap.xs),
+                    child: Text('${(h['trade'] as Map)['why'] ?? ''}', style: t.textTheme.bodySmall),
+                  ),
+              ],
+              if (h['first_seen'] != null || h['bar_close'] != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: Gap.xs),
+                  child: Text(
+                    [
+                      if (h['first_seen'] != null) 'First seen ${fmtWhen(h['first_seen'])}',
+                      if (h['bar_close'] != null) 'candle ${h['forming'] == true ? 'closes' : 'closed'} ${fmtWhen(h['bar_close'])}',
+                    ].join(', '),
+                    style: t.textTheme.bodySmall,
+                  ),
+                ),
               if (h['suspect'] != null)
                 Padding(
                   padding: const EdgeInsets.only(top: Gap.sm),
@@ -641,5 +681,24 @@ class _HitRow extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+
+/// Where the candles behind an intraday hit came from, so a sampled signal is not taken as firm.
+class _VerifiedPill extends StatelessWidget {
+  const _VerifiedPill(this.how);
+  final String how;
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, color, tip) = switch (how) {
+      'streamed' => ('streamed', Palette.bull, "Candles built from every trade on the broker's stream."),
+      'official' => ('checked', Palette.bull, "Checked against the broker's own 5-minute candles."),
+      'delayed' => ('delayed', Palette.text2, "Yahoo's candles, about 15 minutes late. Connect a broker for live ones."),
+      'sampled' => ('sampled', Palette.warn, 'Built from sampled prices and not checked; highs, lows and volume may be off.'),
+      _ => (how, Palette.muted, how),
+    };
+    return Tooltip(message: tip, child: Pill(label, color: color));
   }
 }

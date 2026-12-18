@@ -42,6 +42,22 @@ Map<String, dynamic> score(String kind) => {
             'symbol': i == 1 ? 'RELIANCE' : 'STOCK$i',
             'matched': 12 - i,
             'of': 21,
+            'score': i == 3 ? 2 : 6 - i / 2,
+            'long_score': i == 3 ? 2 : 6 - i / 2,
+            'short_score': i == 3 ? 2 : 0,
+            'families_of': 9,
+            'direction': i == 3 ? 'conflict' : 'long',
+            'family_names': {
+              'long': ['Breakouts', 'Momentum'],
+              'short': i == 3 ? ['Breakdowns'] : <String>[],
+              'setup': <String>[],
+            },
+            'trade': {
+              'tag': i == 1 ? 'Cash long' : 'Watch only',
+              'tradable': i == 1,
+              'why': i == 1 ? 'Can be bought in cash' : 'Two sides agree at once',
+              'warnings': i == 1 ? ['Results on 18 Dec'] : <String>[],
+            },
             'bull': 9 - (i ~/ 2),
             'bear': i % 3,
             'lean': 'mostly bullish',
@@ -77,7 +93,7 @@ const plan = {
 };
 
 Map<String, dynamic> scan(String kind) => {
-      'scan': {'id': 5, 'kind': kind, 'as_of': '2026-12-15 15:25', 'n_symbols': 210, 'n_hits': 3, 'source': 'Yahoo'},
+      'scan': {'id': 5, 'kind': kind, 'as_of': '2026-12-15 15:25', 'n_symbols': 210, 'n_hits': 3, 'source': 'Yahoo', 'note': '1 dropped after checking the broker\'s candles'},
       'history': [
         {'id': 5, 'as_of': '2026-12-15 15:25', 'n_hits': 3},
         {'id': 4, 'as_of': '2026-12-15 15:20', 'n_hits': 2},
@@ -97,6 +113,11 @@ Map<String, dynamic> scan(String kind) => {
               'rank_value': 2.5,
               'is_new': true,
               'suspect': 'broker and Yahoo prices 4.0% apart',
+              'forming': true,
+              'bar_close': '2026-12-15 15:30:00+05:30',
+              'first_seen': '2026-12-15T15:20:04+05:30',
+              'verified': 'sampled',
+              'trade': {'tag': 'Cash long', 'tradable': true, 'why': 'Can be bought in cash', 'warnings': ['Ex-dividend tomorrow']},
               'plan': plan,
               'conditions': [
                 {'text': 'Close > first 15-minute high', 'values': {'lhs': 4100.2, 'rhs': 4090.0}}
@@ -126,6 +147,7 @@ class Fake {
         'eod_source': connectors.any((c) => c['test'] != null) ? {'connector': 'nse-bhavcopy', 'tool': 'get_equity_history'} : null,
         'nse': {'error': null},
       };
+  Map<String, dynamic>? broker;
   late final client = MockClient((r) async {
     final p = r.url.path;
     Map<String, dynamic> body;
@@ -152,12 +174,18 @@ class Fake {
           ? {
               'trade': {...b, 'id': 9, 'status': b['price'] == null ? 'open' : 'pending', 'fill_price': b['price'] == null ? tcs : null}
             }
-          : {'ok': true, if (p == '/api/ps/stream') 'list': ['RELIANCE', 'TCS'], 'started': 'eod'};
+          : {
+              'ok': true,
+              if (p == '/api/ps/stream') 'list': ['RELIANCE', 'TCS'],
+              if (p == '/api/ps/paper/export') 'path': r'C:\Users\me\Panchasutra\data\ps\exports\paper_trades.csv',
+              'started': 'eod'
+            };
     } else {
       body = switch (p) {
         '/api/ps/status' => {
             ...fixture('ps_status'),
             'sources': {'RELIANCE': 'stream', 'TCS': 'poll'},
+            'broker': ?broker,
             'jobs': [
               {'id': 'download', 'label': 'Downloading price history (first run)', 'done': 50, 'total': 200, 'percent': 25}
             ],
@@ -200,6 +228,20 @@ class Fake {
               'yahoo': {'state': 'ok', 'since': null, 'why': null},
               'nse': {'state': 'down', 'since': 1797400000, 'why': 'NSE gave nothing back'},
             },
+            'verify': {'checked': 12, 'kept': 10, 'dropped': 2, 'sampled': 3, 'error': null},
+            'symbols': {
+              'unmapped': [
+                {'symbol': 'OLDCO', 'now': 'NEWCO'}
+              ],
+              'renamed': [
+                {'isin': 'INE000X01011', 'old': 'OLDCO', 'new': 'NEWCO', 'found': '2026-12-14'}
+              ],
+              'checked': 1797400000,
+              'total': 210,
+            },
+            'adjustments': [
+              {'symbol': 'TCS', 'ex_date': '2026-12-10', 'factor': 0.5, 'source': 'nse'}
+            ],
             'suspect': [
               {'symbol': 'INFY', 'why': 'broker and Yahoo prices 4.0% apart', 'since': 1797400000, 'kind': 'intraday', 'until': 1797403600}
             ],
@@ -245,8 +287,14 @@ void main() {
       expect(find.text(s), findsWidgets);
     }
     expect(find.text('live stream'), findsOneWidget);
-    expect(find.text("The model's view (SHAP)"), findsOneWidget);
-    await t.tap(find.text("The model's view (SHAP)"));
+    expect(find.text("The model's view (SHAP): explains, does not predict"), findsOneWidget);
+    // the family score, how it can be traded and its warning
+    expect(find.text('Cash long'), findsWidgets);
+    expect(find.text('Results on 18 Dec'), findsOneWidget);
+    expect(find.textContaining('Breakouts, Momentum'), findsOneWidget);
+    expect(find.text('of 9 families'), findsOneWidget);
+    expect(find.text('conflict'), findsOneWidget);
+    await t.tap(find.text("The model's view (SHAP): explains, does not predict"));
     await t.pumpAndSettle();
     expect(find.textContaining('61% chance'), findsWidgets);
     expect(find.text('+5.1 pts'), findsOneWidget);
@@ -272,8 +320,8 @@ void main() {
     await t.tap(find.text('Top 10'));
     await t.pumpAndSettle();
     expect(find.text('RELIANCE'), findsOneWidget);
-    expect(find.text("The model's view (SHAP)"), findsWidgets);
-    await t.tap(find.text("The model's view (SHAP)").first);
+    expect(find.text("The model's view (SHAP): explains, does not predict"), findsWidgets);
+    await t.tap(find.text("The model's view (SHAP): explains, does not predict").first);
     await t.pumpAndSettle();
     expect(find.textContaining('61% chance'), findsWidgets);
   });
@@ -341,9 +389,13 @@ void main() {
     expect(find.text('Scans'), findsOneWidget);
     await t.tap(find.text('Save scan settings'));
     await t.pumpAndSettle();
-    expect(fake.posts['/api/ps/settings']!.keys.toSet(), {'free_intraday_universe', 'eod_time', 'apply_fixes', 'record_ticks'});
+    expect(fake.posts['/api/ps/settings']!.keys.toSet(),
+        {'free_intraday_universe', 'eod_time', 'apply_fixes', 'record_ticks', 'early_forming', 'seal_grace', 'eod_fresh_pct'});
+    expect(fake.posts['/api/ps/settings']!['seal_grace'], '20');
     expect(find.text("Record today's prices for replay", skipOffstage: false), findsOneWidget);
-    await t.scrollUntilVisible(find.text('Retrain now'), 200, scrollable: list);
+    // the broker card has scrolled out of the lazily built list, so find the list from what is on screen now
+    final list2 = find.ancestor(of: find.text('Save scan settings'), matching: find.byType(Scrollable)).first;
+    await t.scrollUntilVisible(find.text('Retrain now'), 200, scrollable: list2);
     await t.ensureVisible(find.text('Retrain now'));
     await t.pumpAndSettle();
     expect(find.text('Explanations (SHAP)'), findsOneWidget);
@@ -365,6 +417,26 @@ void main() {
     await t.tap(find.text('Hold back signals on doubtful prices'));
     await t.pumpAndSettle();
     expect(fake.posts['/api/ps/settings'], {'heal_hold': true});
+    expect(find.textContaining('checked against the broker', skipOffstage: false), findsOneWidget);
+    expect(find.textContaining('2 dropped because they did not hold', skipOffstage: false), findsOneWidget);
+    expect(find.textContaining('OLDCO (now NEWCO)', skipOffstage: false), findsOneWidget);
+    expect(find.textContaining('TCS on 2026-12-10', skipOffstage: false), findsOneWidget);
+  });
+
+  testWidgets("a broker that needs today's login shows a banner that opens Settings", (t) async {
+    final (app, fake) = await pumpApp(t);
+    expect(find.textContaining("needs today's login"), findsNothing);
+    fake.broker = {'state': 'login', 'name': 'FYERS', 'mode': 'fyers', 'error': null, 'keys_unreadable': 0};
+    await app.refresh();
+    await t.pumpAndSettle();
+    expect(find.textContaining("FYERS needs today's login"), findsOneWidget);
+    await t.tap(find.text('Log in'));
+    await t.pumpAndSettle();
+    expect(find.text('Your broker (live prices)'), findsOneWidget);
+    fake.broker = {'state': 'connecting', 'name': 'FYERS', 'mode': 'fyers', 'error': null, 'keys_unreadable': 1};
+    await app.refresh();
+    await t.pumpAndSettle();
+    expect(find.textContaining('saved keys could not be read'), findsOneWidget);
   });
 
   testWidgets('a signal on doubtful prices carries a mark', (t) async {
@@ -372,6 +444,14 @@ void main() {
     await t.tap(find.text('Intraday'));
     await t.pumpAndSettle();
     expect(find.text('suspect prices'), findsOneWidget);
+    expect(find.text('forming'), findsOneWidget);
+    expect(find.text('sampled'), findsOneWidget);
+    expect(find.text('Cash long'), findsOneWidget);
+    expect(find.textContaining('1 dropped after checking'), findsOneWidget);
+    await t.tap(find.text('TCS').first);
+    await t.pumpAndSettle();
+    expect(find.text('Ex-dividend tomorrow'), findsOneWidget);
+    expect(find.textContaining('First seen 15 Dec, 3:20 PM'), findsOneWidget);
   });
 
   testWidgets('connectors: add a suggested NSE server, test it, see its tools, try one', (t) async {
@@ -478,7 +558,7 @@ void main() {
   });
 
   testWidgets('paper trading lists open, waiting and finished trades, and finds any stock', (t) async {
-    await pumpApp(t);
+    final (_, fake) = await pumpApp(t);
     await t.tap(find.text('Paper trading'));
     await t.pumpAndSettle();
     expect(find.text('OPEN TRADES'), findsWidgets);
@@ -499,6 +579,18 @@ void main() {
     expect(find.text('Paper trade TATAMOTORS'), findsOneWidget);
     await t.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Cancel')));
     await t.pumpAndSettle();
+    expect(find.text('CHARGES PAID'), findsOneWidget);
+    await t.tap(find.byTooltip('Save every paper trade as a spreadsheet (CSV)'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('paper_trades.csv'), findsOneWidget);
+    await t.tap(find.text('Capital and risk'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Take off charges'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    expect(fake.posts['/api/ps/paper/settings']!['costs'], isFalse);
+    expect(fake.posts['/api/ps/paper/settings']!['slippage'], 'auto');
   });
 
   testWidgets('page down and the arrow keys scroll the list on screen', (t) async {

@@ -28,6 +28,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String universe = 'fno_stocks';
   bool fixes = false;
   bool record = false;
+  bool early = false;
+  final grace = TextEditingController();
+  final freshPct = TextEditingController();
   String? brokerMsg, brokerErr, saveMsg, streamMsg;
   bool busy = false;
   Timer? _rtTimer;
@@ -41,6 +44,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       fixes = st['apply_fixes'] == true;
       record = st['record_ticks'] == true;
       eodTime.text = '${st['eod_time'] ?? '16:15'}';
+      early = st['early_forming'] == true;
+      grace.text = '${st['seal_grace'] ?? 20}';
+      freshPct.text = '${st['eod_fresh_pct'] ?? 98}'.replaceFirst(RegExp(r'\.0$'), '');
       await loadBrokers();
       _rtTimer = Timer.periodic(const Duration(seconds: 4), (_) => loadRt());
     });
@@ -49,7 +55,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void dispose() {
     _rtTimer?.cancel();
-    for (final c in [...fields.values, pasted, streamList, eodTime]) {
+    for (final c in [...fields.values, pasted, streamList, eodTime, grace, freshPct]) {
       c.dispose();
     }
     super.dispose();
@@ -159,7 +165,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> saveScan() async {
     try {
-      await app.engine.post('/api/ps/settings', {'free_intraday_universe': universe, 'eod_time': eodTime.text.trim(), 'apply_fixes': fixes, 'record_ticks': record});
+      await app.engine.post('/api/ps/settings', {
+        'free_intraday_universe': universe,
+        'eod_time': eodTime.text.trim(),
+        'apply_fixes': fixes,
+        'record_ticks': record,
+        'early_forming': early,
+        'seal_grace': grace.text.trim(),
+        'eod_fresh_pct': freshPct.text.trim(),
+      });
       await app.refresh();
       setState(() => saveMsg = 'Saved.');
     } on ApiError catch (e) {
@@ -383,6 +397,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
         value: record,
         onChanged: (v) => setState(() => record = v),
       ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Early intraday signals (forming candles)'),
+        subtitle: Text(
+            'Off: a 15-minute or hourly filter only looks at candles that have closed, so a signal cannot appear and then vanish. '
+            'On: it also looks at the candle still forming, and those hits are marked "forming".',
+            style: t.textTheme.bodySmall),
+        value: early,
+        onChanged: (v) => setState(() => early = v),
+      ),
+      Row(children: [
+        const SizedBox(width: 260, child: Text('Wait after a candle closes (seconds)')),
+        SizedBox(width: 100, child: TextField(controller: grace, decoration: const InputDecoration(isDense: true, hintText: '20'))),
+        const SizedBox(width: 12),
+        Flexible(child: Text('5 to 55. Gives the last trades of a candle time to arrive before it is scanned.', style: t.textTheme.bodySmall)),
+      ]),
+      Row(children: [
+        const SizedBox(width: 260, child: Text('End-of-day scan waits for (%)')),
+        SizedBox(width: 100, child: TextField(controller: freshPct, decoration: const InputDecoration(isDense: true, hintText: '98'))),
+        const SizedBox(width: 12),
+        Flexible(child: Text("50 to 100. The share of stocks that must have today's closing price before the scan runs.", style: t.textTheme.bodySmall)),
+      ]),
       Row(children: [
         FilledButton(onPressed: saveScan, child: const Text('Save scan settings')),
         const SizedBox(width: 12),

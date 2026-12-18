@@ -58,10 +58,12 @@ class _StartUpState extends State<StartUp> {
   @override
   void initState() {
     super.initState();
-    _life = AppLifecycleListener(onExitRequested: () async {
-      app?.engine.stop();
-      return AppExitResponse.exit;
-    });
+    _life = AppLifecycleListener(
+      onExitRequested: () async {
+        app?.engine.stop();
+        return AppExitResponse.exit;
+      },
+    );
     connect();
   }
 
@@ -80,9 +82,11 @@ class _StartUpState extends State<StartUp> {
       fraction = 0;
     });
     try {
-      final e = await Engine.connect(progress: (s, f) {
-        if (mounted) setState(() => (step = s, fraction = f > fraction ? f : fraction));
-      });
+      final e = await Engine.connect(
+        progress: (s, f) {
+          if (mounted) setState(() => (step = s, fraction = f > fraction ? f : fraction));
+        },
+      );
       final a = AppState(e)..start();
       if (mounted) setState(() => app = a);
     } catch (e) {
@@ -95,17 +99,30 @@ class _StartUpState extends State<StartUp> {
     if (app != null) return AppScope(state: app!, child: const Shell());
     return Scaffold(
       body: Center(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text('Panchasutra', style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 24),
-          if (error == null) ...[
-            SizedBox(width: 320, child: PercentBar(fraction: fraction, label: step)),
-          ] else ...[
-            SizedBox(width: 520, child: Text(error!, textAlign: TextAlign.center, style: TextStyle(color: Theme.of(context).colorScheme.error))),
-            const SizedBox(height: 12),
-            FilledButton(onPressed: connect, child: const Text('Try again')),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Panchasutra', style: Theme.of(context).textTheme.headlineMedium),
+            const SizedBox(height: 24),
+            if (error == null) ...[
+              SizedBox(
+                width: 320,
+                child: PercentBar(fraction: fraction, label: step),
+              ),
+            ] else ...[
+              SizedBox(
+                width: 520,
+                child: Text(
+                  error!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+              const SizedBox(height: 12),
+              FilledButton(onPressed: connect, child: const Text('Try again')),
+            ],
           ],
-        ]),
+        ),
       ),
     );
   }
@@ -143,8 +160,7 @@ class _ShellState extends State<Shell> {
     // when nothing that takes keys (a text box, the Top 10 list) has them.
     return CallbackShortcuts(
       bindings: {
-        for (var i = 0; i < _dests.length && i < 9; i++)
-          SingleActivator(LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i), control: true): () => _go(i),
+        for (var i = 0; i < _dests.length && i < 9; i++) SingleActivator(LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i), control: true): () => _go(i),
       },
       child: Focus(
         autofocus: true,
@@ -155,50 +171,70 @@ class _ShellState extends State<Shell> {
           return KeyEventResult.ignored;
         },
         child: Scaffold(
-          body: Column(children: [
-            Expanded(
-              child: Row(children: [
-                // on a short window the sections scroll instead of running off the bottom
-                LayoutBuilder(
-                  builder: (context, box) => SingleChildScrollView(
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(minHeight: box.maxHeight),
-                      child: IntrinsicHeight(
-                        child: NavigationRail(
-                          selectedIndex: tab,
-                          labelType: NavigationRailLabelType.all,
-                          minWidth: 84,
-                          groupAlignment: -1,
-                          leading: const Padding(padding: EdgeInsets.only(top: Gap.sm, bottom: Gap.md), child: _Brand()),
-                          onDestinationSelected: _go,
-                          destinations: _dests,
+          body: Column(
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    // on a short window the sections scroll instead of running off the bottom
+                    LayoutBuilder(
+                      builder: (context, box) => SingleChildScrollView(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(minHeight: box.maxHeight),
+                          child: IntrinsicHeight(
+                            child: NavigationRail(
+                              selectedIndex: tab,
+                              labelType: NavigationRailLabelType.all,
+                              minWidth: 84,
+                              groupAlignment: -1,
+                              leading: const Padding(
+                                padding: EdgeInsets.only(top: Gap.sm, bottom: Gap.md),
+                                child: _Brand(),
+                              ),
+                              onDestinationSelected: _go,
+                              destinations: _dests,
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                    const VerticalDivider(width: 1),
+                    Expanded(
+                      child: Column(
+                        children: [
+                          BrokerBanner(onOpenSettings: () => _go(8)),
+                          Expanded(
+                            child: IndexedStack(
+                              index: tab,
+                              children: [
+                                for (final (i, w) in const <Widget>[
+                                  MarketLabScreen(),
+                                  ScoreScreen(),
+                                  ScanScreen(kind: 'intraday'),
+                                  ScanScreen(kind: 'eod'),
+                                  PaperScreen(),
+                                  FiltersScreen(),
+                                  ConnectorsScreen(),
+                                  HealthScreen(),
+                                  SettingsScreen(),
+                                ].indexed)
+                                  // a hidden section neither paints nor ticks its animations
+                                  TickerMode(
+                                    enabled: i == tab,
+                                    child: RepaintBoundary(child: w),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                const VerticalDivider(width: 1),
-                Expanded(
-                  child: IndexedStack(index: tab, children: [
-                    for (final (i, w) in const <Widget>[
-                      MarketLabScreen(),
-                      ScoreScreen(),
-                      ScanScreen(kind: 'intraday'),
-                      ScanScreen(kind: 'eod'),
-                      PaperScreen(),
-                      FiltersScreen(),
-                      ConnectorsScreen(),
-                      HealthScreen(),
-                      SettingsScreen(),
-                    ].indexed)
-                      // a hidden section neither paints nor ticks its animations
-                      TickerMode(enabled: i == tab, child: RepaintBoundary(child: w)),
-                  ]),
-                ),
-              ]),
-            ),
-            const StatusBar(),
-          ]),
+              ),
+              const StatusBar(),
+            ],
+          ),
         ),
       ),
     );
@@ -211,18 +247,66 @@ class _Brand extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Tooltip(
-        message: 'Panchasutra',
-        child: Container(
-          width: 40,
-          height: 40,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(colors: [Color(0xFF2856D8), Color(0xFF7AA2FF)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-            borderRadius: BorderRadius.circular(Radii.md),
-          ),
-          child: const Text('P5', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Colors.white, letterSpacing: -0.5)),
+    message: 'Panchasutra',
+    child: Container(
+      width: 40,
+      height: 40,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(colors: [Color(0xFF2856D8), Color(0xFF7AA2FF)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+        borderRadius: BorderRadius.circular(Radii.md),
+      ),
+      child: const Text(
+        'P5',
+        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Colors.white, letterSpacing: -0.5),
+      ),
+    ),
+  );
+}
+
+/// Shown over every section when the chosen broker needs today's login, refused the keys, or its saved keys could
+/// not be read on this computer. Until then prices come from Yahoo, about 15 minutes late.
+class BrokerBanner extends StatelessWidget {
+  const BrokerBanner({super.key, required this.onOpenSettings});
+  final VoidCallback onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final b = (app.status['broker'] as Map?) ?? const {};
+    final name = '${b['name'] ?? 'Your broker'}';
+    final state = '${b['state'] ?? ''}';
+    final unreadable = (b['keys_unreadable'] as num? ?? 0) > 0;
+    final String? text;
+    if (b['mode'] == null || b['mode'] == 'free') {
+      text = null;
+    } else if (unreadable) {
+      text = "$name's saved keys could not be read on this computer. Enter them again in Settings to get live prices.";
+    } else if (state == 'login') {
+      text = "$name needs today's login. Until then prices come from Yahoo, about 15 minutes late.";
+    } else if (state == 'error') {
+      text = "$name did not accept the connection${'${b['error'] ?? ''}'.isNotEmpty ? ': ${b['error']}' : ''}. Prices come from Yahoo for now.";
+    } else {
+      text = null;
+    }
+    if (text == null) return const SizedBox.shrink();
+    final t = Theme.of(context);
+    return Material(
+      color: Palette.warn.withValues(alpha: 0.12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Gap.lg, vertical: Gap.sm),
+        child: Row(
+          children: [
+            const Icon(Icons.link_off, size: 18, color: Palette.warn),
+            const SizedBox(width: Gap.sm),
+            Expanded(child: Text(text, style: t.textTheme.bodyMedium)),
+            const SizedBox(width: Gap.sm),
+            TextButton(onPressed: onOpenSettings, child: Text(state == 'login' && !unreadable ? 'Log in' : 'Open Settings')),
+          ],
         ),
-      );
+      ),
+    );
+  }
 }
 
 /// One line at the bottom: where prices come from, the next intraday scan, downloads and problems.
@@ -235,37 +319,42 @@ class StatusBar extends StatelessWidget {
     final t = Theme.of(context);
     final s = app.status;
     final jobs = [for (final j in (s['jobs'] as List? ?? const [])) Map<String, dynamic>.from(j as Map)];
-    final parts = <String>[
-      if ((s['source'] ?? '') != '') 'Prices: ${s['source']}',
-      if (s['next_intraday'] != null) 'Next intraday scan ${s['next_intraday']}',
-    ];
+    final parts = <String>[if ((s['source'] ?? '') != '') 'Prices: ${s['source']}', if (s['next_intraday'] != null) 'Next intraday scan ${s['next_intraday']}'];
     final err = app.error ?? (s['error'] as String?);
     return Material(
       color: t.colorScheme.surfaceContainer,
       shape: const Border(top: BorderSide(color: Palette.border)),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: Gap.lg, vertical: 6),
-        child: Row(children: [
-          Icon(Icons.circle, size: 10, color: app.error != null ? bearColor : bullColor),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(err ?? parts.join('   ·   '),
+        child: Row(
+          children: [
+            Icon(Icons.circle, size: 10, color: app.error != null ? bearColor : bullColor),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                err ?? parts.join('   ·   '),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: t.textTheme.bodySmall?.copyWith(color: err != null ? t.colorScheme.error : null)),
-          ),
-          for (final j in jobs.take(2))
-            Flexible(
-              child: Padding(
-                padding: const EdgeInsets.only(left: 16),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 440),
-                  child: PercentBar(dense: true, fraction: (j['percent'] as num? ?? 0) / 100, label: '${j['label']} (${j['done']} of ${j['total']})'),
-                ),
+                style: t.textTheme.bodySmall?.copyWith(color: err != null ? t.colorScheme.error : null),
               ),
             ),
-          if (jobs.length > 2) Padding(padding: const EdgeInsets.only(left: 8), child: Text('+${jobs.length - 2} more', style: t.textTheme.bodySmall)),
-        ]),
+            for (final j in jobs.take(2))
+              Flexible(
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 16),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 440),
+                    child: PercentBar(dense: true, fraction: (j['percent'] as num? ?? 0) / 100, label: '${j['label']} (${j['done']} of ${j['total']})'),
+                  ),
+                ),
+              ),
+            if (jobs.length > 2)
+              Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Text('+${jobs.length - 2} more', style: t.textTheme.bodySmall),
+              ),
+          ],
+        ),
       ),
     );
   }

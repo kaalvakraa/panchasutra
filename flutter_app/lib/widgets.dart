@@ -20,7 +20,9 @@ String fmtNum(Object? v, [int digits = 2]) {
 /// "2026-12-16 15:25" style times from the engine, shown as "16 Dec, 3:25 PM".
 String fmtWhen(Object? iso) {
   if (iso is! String || iso.isEmpty) return '';
-  final d = DateTime.tryParse(iso.replaceFirst(' ', 'T'));
+  // engine times are Indian market times; an offset (+05:30) would make DateTime turn them into UTC, so keep the
+  // wall-clock time as written
+  final d = DateTime.tryParse(iso.replaceFirst(' ', 'T').replaceFirst(RegExp(r'(Z|[+-]\d\d:?\d\d)$'), ''));
   if (d == null) return iso;
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   final h = d.hour % 12 == 0 ? 12 : d.hour % 12;

@@ -1,5 +1,5 @@
-// Top 10 score: stocks ranked by how many filters they match, each with the conditions behind it and its SHAP
-// explanation.
+// Top 10 score: stocks ranked by how many filter families agree (long and short counted apart, conflicts shown, not
+// netted), each with how it can be traded, warnings, the conditions behind it and its SHAP explanation.
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -218,10 +218,12 @@ class _RankRow extends StatelessWidget {
     final t = Theme.of(context);
     final matched = (e['matched'] as num?) ?? 0, of = (e['of'] as num?) ?? 0;
     final rank = e['rank'] as int? ?? 0;
+    final dir = e['direction'] as String?;
+    final fams = (e['families_of'] as num?) ?? 0;
     return Semantics(
       selected: selected,
       button: true,
-      label: 'Rank $rank, ${e['symbol']}, $matched of $of filters',
+      label: 'Rank $rank, ${e['symbol']}, ${directionWord(dir)}, score ${fmtScore(e['score'])} of $fams families',
       child: Material(
         color: selected ? Palette.raised : Colors.transparent,
         child: InkWell(
@@ -267,10 +269,10 @@ class _RankRow extends StatelessWidget {
               ),
               const SizedBox(width: Gap.md),
               SizedBox(
-                width: 52,
+                width: 70,
                 child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  Text('$matched', style: t.textTheme.titleMedium?.copyWith(fontFeatures: tabular)),
-                  Text('of $of', style: t.textTheme.bodySmall?.copyWith(fontFeatures: tabular)),
+                  Text(fmtScore(e['score']), style: t.textTheme.titleMedium?.copyWith(fontFeatures: tabular, color: directionColor(dir))),
+                  Text(dir == 'conflict' ? 'conflict' : 'of $fams fam.', style: t.textTheme.bodySmall?.copyWith(fontFeatures: tabular, color: dir == 'conflict' ? Palette.warn : null)),
                 ]),
               ),
             ]),
@@ -340,7 +342,8 @@ class _Detail extends StatelessWidget {
             ]),
             const SizedBox(height: Gap.sm),
             Wrap(children: [
-              Pill('${e['lean'] ?? ''}', color: '${e['lean']}'.contains('bull') ? bullColor : ('${e['lean']}'.contains('bear') ? bearColor : null)),
+              Pill(directionWord(e['direction'] as String?), color: directionColor(e['direction'] as String?)),
+              if (e['trade'] is Map) TradeTag(e['trade'] as Map, warnings: false),
               if ((e['bull'] ?? 0) > 0) Pill('${e['bull']} bullish', color: bullColor),
               if ((e['bear'] ?? 0) > 0) Pill('${e['bear']} bearish', color: bearColor),
               if (e['rvol'] != null) Pill('volume ${fmtNum(e['rvol'], 1)}x normal', color: ((e['rvol'] as num) >= 1.5) ? Palette.live : null),
@@ -350,11 +353,18 @@ class _Detail extends StatelessWidget {
         ),
         const SizedBox(width: Gap.md),
         Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Text('${e['matched']}', style: t.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w600, fontFeatures: tabular)),
-          Text('of ${e['of']} filters', style: t.textTheme.bodySmall),
-          if (e['closeness'] != null) Text('${e['closeness']}% of conditions', style: t.textTheme.bodySmall),
+          Text(fmtScore(e['score']),
+              style: t.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w600, fontFeatures: tabular, color: directionColor(e['direction'] as String?))),
+          Text('of ${e['families_of'] ?? 0} families', style: t.textTheme.bodySmall),
+          Text('long ${fmtScore(e['long_score'])} · short ${fmtScore(e['short_score'])}', style: t.textTheme.bodySmall?.copyWith(fontFeatures: tabular)),
+          Text('${e['matched']} of ${e['of']} filters', style: t.textTheme.bodySmall),
         ]),
       ]),
+      if (e['family_names'] is Map) _Families(e['family_names'] as Map, conflict: e['direction'] == 'conflict'),
+      if (e['trade'] is Map && ((e['trade'] as Map)['warnings'] as List? ?? const []).isNotEmpty)
+        Padding(padding: const EdgeInsets.only(top: Gap.sm), child: TradeTag(e['trade'] as Map)),
+      if (e['trade'] is Map && (e['trade'] as Map)['tradable'] != true)
+        Padding(padding: const EdgeInsets.only(top: Gap.xs), child: Text('${(e['trade'] as Map)['why'] ?? ''}', style: t.textTheme.bodySmall)),
       const SizedBox(height: Gap.lg),
       if (plan != null)
         PlanCard(plan, ltp: ltp, onTrade: onTrade)
@@ -379,12 +389,47 @@ class _Detail extends StatelessWidget {
           tilePadding: EdgeInsets.zero,
           childrenPadding: const EdgeInsets.only(bottom: Gap.sm),
           expandedCrossAxisAlignment: CrossAxisAlignment.start,
-          title: Text("The model's view (SHAP)", style: t.textTheme.titleSmall),
+          title: Text("The model's view (SHAP): explains, does not predict", style: t.textTheme.titleSmall),
           subtitle: Text(why == null ? (e['why_error'] != null ? 'Not available: ${e['why_error']}' : 'Not available: the model is not trained yet') : '${why['text'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: t.textTheme.bodySmall),
           children: [WhyPanel(why, error: e['why_error'] as String?)],
         ),
       ),
     ]);
+  }
+}
+
+/// Which filter families agree, on each side. A family counts once however many of its filters hit.
+class _Families extends StatelessWidget {
+  const _Families(this.names, {required this.conflict});
+  final Map names;
+  final bool conflict;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    List<String> of(String k) => [for (final x in (names[k] as List?) ?? const []) '$x'];
+    final parts = <InlineSpan>[];
+    void add(String label, List<String> xs, Color c) {
+      if (xs.isEmpty) return;
+      if (parts.isNotEmpty) parts.add(const TextSpan(text: '   '));
+      parts.add(TextSpan(text: '$label: ', style: TextStyle(color: c, fontWeight: FontWeight.w600)));
+      parts.add(TextSpan(text: xs.join(', ')));
+    }
+    add('Long', of('long'), Palette.bull);
+    add('Short', of('short'), Palette.bear);
+    add('Setup', of('setup'), Palette.text2);
+    if (parts.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: Gap.sm),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text.rich(TextSpan(children: parts), style: t.textTheme.bodySmall),
+        if (conflict)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text('Bullish and bearish families at once: shown side by side, not netted.', style: t.textTheme.bodySmall?.copyWith(color: Palette.warn)),
+          ),
+      ]),
+    );
   }
 }
 
@@ -458,7 +503,11 @@ class WhyPanel extends StatelessWidget {
         borderRadius: BorderRadius.circular(Radii.sm),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Why, by SHAP', style: t.textTheme.titleSmall),
+        Wrap(spacing: Gap.sm, runSpacing: Gap.xs, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Text('Why, by SHAP', style: t.textTheme.titleSmall),
+          Pill('${why!['role'] ?? 'Explains, does not predict'}', color: Palette.muted),
+          if (why!['edge'] is Map) EdgeBadge(why!['edge'] as Map),
+        ]),
         const SizedBox(height: 4),
         Text('${why!['text']}', style: t.textTheme.bodyMedium),
         const SizedBox(height: 8),
@@ -466,7 +515,7 @@ class WhyPanel extends StatelessWidget {
         const SizedBox(height: 6),
         Text(
             'Model trained on ${model['rows']} past bars of ${model['stocks']} stocks; test AUC ${model['auc'] ?? 'n/a'} (0.5 is a coin toss). '
-            'It explains; the ranking is the filter count.',
+            'It explains what the model looked at; it is not a forecast. The ranking is the family score.',
             style: t.textTheme.bodySmall),
       ]),
     );
@@ -511,6 +560,77 @@ class _ShapBar extends StatelessWidget {
             child: Text('${pts >= 0 ? '+' : ''}${pts.toStringAsFixed(1)} pts',
                 textAlign: TextAlign.right, style: TextStyle(fontSize: 13, color: c))),
       ]),
+    );
+  }
+}
+
+
+/// Long, short, conflict or setup, as the engine decided from the agreeing families.
+Color directionColor(String? d) => switch (d) {
+      'long' => Palette.bull,
+      'short' => Palette.bear,
+      'conflict' => Palette.warn,
+      _ => Palette.text2,
+    };
+
+String directionWord(String? d) => switch (d) {
+      'long' => 'Long',
+      'short' => 'Short',
+      'conflict' => 'Conflict',
+      'setup' => 'Setup, no direction',
+      _ => 'No direction',
+    };
+
+String fmtScore(Object? v) {
+  final n = v is num ? v : 0;
+  return n == n.roundToDouble() ? '${n.toInt()}' : n.toStringAsFixed(1);
+}
+
+/// How the idea can be traded (cash long, intraday short, futures short, watch only) and its warnings.
+class TradeTag extends StatelessWidget {
+  const TradeTag(this.trade, {super.key, this.warnings = true});
+  final Map? trade;
+  final bool warnings;
+
+  @override
+  Widget build(BuildContext context) {
+    if (trade == null) return const SizedBox.shrink();
+    final t = Theme.of(context);
+    final ok = trade!['tradable'] == true;
+    final warn = [for (final w in (trade!['warnings'] as List?) ?? const []) '$w'];
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Tooltip(message: '${trade!['why'] ?? ''}', child: Pill('${trade!['tag']}', color: ok ? Palette.accent : Palette.muted)),
+      if (warnings)
+        for (final w in warn)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Padding(padding: EdgeInsets.only(top: 1), child: Icon(Icons.warning_amber_rounded, size: 15, color: Palette.warn)),
+              const SizedBox(width: 6),
+              Flexible(child: Text(w, style: t.textTheme.bodySmall?.copyWith(color: Palette.warn))),
+            ]),
+          ),
+    ]);
+  }
+}
+
+/// The SHAP model's edge on held-out data, as a badge.
+class EdgeBadge extends StatelessWidget {
+  const EdgeBadge(this.edge, {super.key});
+  final Map? edge;
+
+  @override
+  Widget build(BuildContext context) {
+    if (edge == null) return const SizedBox.shrink();
+    final c = switch ('${edge!['level']}') {
+      'none' => Palette.bear,
+      'weak' => Palette.warn,
+      'some' || 'strong' => Palette.bull,
+      _ => Palette.muted,
+    };
+    return Tooltip(
+      message: 'How well the model told winners from losers on bars it did not learn from (AUC; 0.5 is a coin toss).',
+      child: Pill('${edge!['label']}', color: c),
     );
   }
 }

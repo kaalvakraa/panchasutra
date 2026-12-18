@@ -135,6 +135,8 @@ class _HealthScreenState extends State<HealthScreen> {
                         ]),
                       ),
                     ],
+                    const SectionLabel('Data checks'),
+                    _DataChecks(d),
                     const SectionLabel('What self-healing did today'),
                     if (events.isEmpty)
                       Padding(
@@ -204,6 +206,67 @@ class _EventRow extends StatelessWidget {
       title: Text(e['symbol'] != null ? '${e['symbol']}: ${e['what']}' : '${e['what']}'),
       subtitle: Text('${e['done']}'),
       trailing: Text('${e['time']}', style: t.textTheme.bodySmall),
+    );
+  }
+}
+
+
+/// The intraday signal check, renamed or missing symbols and recent splits and bonuses, as Health reports them.
+class _DataChecks extends StatelessWidget {
+  const _DataChecks(this.d);
+  final Map d;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final v = (d['verify'] as Map?) ?? const {};
+    final sym = (d['symbols'] as Map?) ?? const {};
+    final unmapped = [for (final x in (sym['unmapped'] as List?) ?? const []) x as Map];
+    final renamed = [for (final x in (sym['renamed'] as List?) ?? const []) x as Map];
+    final adj = [for (final x in (d['adjustments'] as List?) ?? const []) x as Map];
+    Widget line(IconData icon, Color c, String title, String sub) => ListTile(
+          dense: true,
+          leading: Icon(icon, color: c, size: 20),
+          title: Text(title),
+          subtitle: sub.isEmpty ? null : Text(sub, style: t.textTheme.bodySmall),
+        );
+    final dropped = (v['dropped'] as num?) ?? 0, sampled = (v['sampled'] as num?) ?? 0;
+    return Card(
+      child: Column(children: [
+        line(
+          Icons.fact_check_outlined,
+          dropped > 0 ? Palette.warn : Palette.bull,
+          "Intraday signals checked against the broker's own candles: ${v['checked'] ?? 0}",
+          [
+            '${v['kept'] ?? 0} held',
+            if (dropped > 0) '$dropped dropped because they did not hold',
+            if (sampled > 0) '$sampled shown as sampled (not checked)',
+            if ('${v['error'] ?? ''}'.isNotEmpty) 'last problem: ${v['error']}',
+          ].join(', '),
+        ),
+        line(
+          Icons.badge_outlined,
+          unmapped.isEmpty ? Palette.bull : Palette.warn,
+          unmapped.isEmpty
+              ? 'Every stock on the scan list is on NSE\'s instrument list${sym['total'] != null ? ' (${sym['total']})' : ''}'
+              : '${unmapped.length} stock${unmapped.length == 1 ? '' : 's'} on the scan list not on NSE\'s instrument list',
+          [
+            if (unmapped.isNotEmpty)
+              unmapped.take(10).map((x) => x['now'] != null ? '${x['symbol']} (now ${x['now']})' : '${x['symbol']}').join(', '),
+            if (renamed.isNotEmpty) 'Renamed: ${renamed.reversed.take(5).map((r) => '${r['old']} to ${r['new']}').join(', ')}',
+            if (sym['checked'] is num)
+              'Last checked ${fmtWhen(DateTime.fromMillisecondsSinceEpoch(((sym['checked'] as num) * 1000).round()).toIso8601String())}',
+          ].join('. '),
+        ),
+        line(
+          Icons.call_split,
+          adj.isEmpty ? Palette.text2 : Palette.live,
+          adj.isEmpty ? 'No splits or bonuses in the last 30 days' : 'Splits and bonuses in the last 30 days: ${adj.length}',
+          adj.isEmpty
+              ? 'Past prices are adjusted when a stock splits or issues a bonus, so filters do not see a false crash.'
+              : adj.take(8).map((a) => '${a['symbol']} on ${a['ex_date']} (prices before it ×${a['factor']})').join(', '),
+        ),
+      ]),
     );
   }
 }

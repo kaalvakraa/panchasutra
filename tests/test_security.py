@@ -83,3 +83,14 @@ def test_engine_json_is_readable_only_by_you(tmp_path):
     p = tmp_path / "engine.json"
     engine.write_private(p, json.dumps({"token": "x"}))
     assert (os.stat(p).st_mode & 0o777) == 0o600
+
+
+def test_status_tells_the_app_when_the_broker_needs_a_login_or_keys_cannot_be_read(monkeypatch):
+    from ps import api as API
+    from lab import prices as AN
+    from lab import secure as SEC
+    monkeypatch.setitem(SEC.STATE, "unreadable", 2)
+    monkeypatch.setitem(AN.STATUS, "state", "login")
+    b = API._broker_line()
+    assert b["state"] == "login" and b["keys_unreadable"] == 2
+    assert set(b) == {"state", "name", "mode", "error", "keys_unreadable"}

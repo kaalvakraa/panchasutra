@@ -24,9 +24,17 @@ def status():
     st = SC.settings()
     src = LIVE.describe() if LIVE.active() else ("broker selected but not connected: Yahoo, delayed" if AN.enabled() else "Yahoo (free, delayed about 15 minutes)")
     return {"data": {**D.STATE}, "source": src, "broker_history": {**BD.STATE},
-            "broker_state": AN.STATUS.get("state"), "running": dict(SC.RUNNING), "next_intraday": SCH.STATE["next_intraday"],
+            "broker_state": AN.STATUS.get("state"), "broker": _broker_line(), "running": dict(SC.RUNNING), "next_intraday": SCH.STATE["next_intraday"],
             "last": {k: S.latest_scan(k) for k in ("intraday", "eod")}, "settings": st, "explainer": XAI.status(),
             "error": SC.ERRORS["eod"] or SC.ERRORS["intraday"] or SCH.STATE["last_error"], "nse": _nse_state(), "jobs": jobs(), "stream": AN.public_status().get("stream"), "sources": AN.sources()}
+
+
+def _broker_line():
+    """What the app-wide banner needs when the chosen broker wants today's login or its saved keys cannot be read."""
+    from lab import secure as SEC
+    pub = AN.public_status()
+    return {"state": pub.get("state"), "name": pub.get("name"), "mode": pub.get("mode"), "error": pub.get("error"),
+            "keys_unreadable": int(SEC.STATE.get("unreadable", 0))}
 
 
 def _nse_state():

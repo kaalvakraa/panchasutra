@@ -140,20 +140,40 @@ class _PaperScreenState extends State<PaperScreen> {
     final s = (data?['settings'] as Map?) ?? const {};
     final cap = TextEditingController(text: '${(s['capital'] as num? ?? 100000).round()}');
     final risk = TextEditingController(text: '${s['risk_pct'] ?? 1}');
+    var costs = s['costs'] != false;
+    var slip = '${s['slippage'] ?? 'auto'}' != 'off';
+    final asOf = '${data?['costs_as_of'] ?? ''}';
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Paper trading money'),
         content: SizedBox(
-          width: 420,
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            TextField(controller: cap, decoration: const InputDecoration(labelText: 'Pretend capital', prefixText: '₹ ')),
-            const SizedBox(height: Gap.md),
-            TextField(
-                controller: risk,
-                decoration: const InputDecoration(
-                    labelText: 'Risk per trade', suffixText: '%', helperText: "The suggested quantity loses this share of the capital if the stop is hit")),
-          ]),
+          width: 440,
+          child: StatefulBuilder(
+            builder: (ctx, setDialog) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              TextField(controller: cap, decoration: const InputDecoration(labelText: 'Pretend capital', prefixText: '₹ ')),
+              const SizedBox(height: Gap.md),
+              TextField(
+                  controller: risk,
+                  decoration: const InputDecoration(
+                      labelText: 'Risk per trade', suffixText: '%', helperText: "The suggested quantity loses this share of the capital if the stop is hit")),
+              const SizedBox(height: Gap.md),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: costs,
+                onChanged: (v) => setDialog(() => costs = v),
+                title: const Text('Take off charges'),
+                subtitle: Text('Brokerage, STT, exchange, SEBI, stamp duty and GST from a discount broker\'s schedule${asOf.isNotEmpty ? ' (as of $asOf)' : ''}'),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: slip,
+                onChanged: (v) => setDialog(() => slip = v),
+                title: const Text('Allow for slippage'),
+                subtitle: const Text('Market orders and stops fill a little worse, more on thinly traded stocks'),
+              ),
+            ]),
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
@@ -162,11 +182,26 @@ class _PaperScreenState extends State<PaperScreen> {
       ),
     );
     if (ok == true) {
-      await act('/api/ps/paper/settings', {'capital': cap.text.replaceAll(',', '').trim(), 'risk_pct': risk.text.trim()},
+      await act('/api/ps/paper/settings',
+          {'capital': cap.text.replaceAll(',', '').trim(), 'risk_pct': risk.text.trim(), 'costs': costs, 'slippage': slip ? 'auto' : 'off'},
           'Saved. Suggested quantities now use these numbers.');
     }
     cap.dispose();
     risk.dispose();
+  }
+
+  Future<void> exportCsv() async {
+    try {
+      final r = await app.engine.post('/api/ps/paper/export', const {});
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Saved every paper trade to ${r['path']}'),
+          duration: const Duration(seconds: 8),
+        ));
+      }
+    } on ApiError catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
   }
 
   Future<void> resetAll() async {
@@ -202,6 +237,7 @@ class _PaperScreenState extends State<PaperScreen> {
         actions: [
           if (market.isNotEmpty) Pill(market == 'open' ? 'market open' : 'market $market', color: market == 'open' ? Palette.bull : null),
           OutlinedButton.icon(onPressed: d == null ? null : editSettings, icon: const Icon(Icons.tune, size: 18), label: const Text('Capital and risk')),
+          IconButton(tooltip: 'Save every paper trade as a spreadsheet (CSV)', onPressed: d == null ? null : exportCsv, icon: const Icon(Icons.download_outlined)),
           IconButton(tooltip: 'Clear every paper trade', onPressed: d == null ? null : resetAll, icon: const Icon(Icons.delete_sweep_outlined)),
         ],
       ),
@@ -217,6 +253,12 @@ class _PaperScreenState extends State<PaperScreen> {
                     Stat('Invested now', '₹${fmtNum(tot['invested'] ?? 0, 0)}'),
                     Stat('Free capital', '₹${fmtNum(tot['free'] ?? 0, 0)}'),
                     Stat('Win rate', tot['win_rate'] == null ? '–' : '${tot['win_rate']}% of ${tot['closed']}'),
+                    Tooltip(
+                      message: (d?['settings'] as Map?)?['costs'] == false
+                          ? 'Charges are switched off in Capital and risk'
+                          : 'Brokerage, taxes and fees taken off finished trades. Profit and loss shown is after them.',
+                      child: Stat('Charges paid', '₹${fmtNum(tot['costs'] ?? 0, 0)}'),
+                    ),
                   ]),
                   const SizedBox(height: Gap.lg),
                   _SearchBox(
@@ -231,7 +273,7 @@ class _PaperScreenState extends State<PaperScreen> {
                     _Empty('No open paper trade. Search a stock above, or press Paper trade on a stock in Top 10, Intraday or End of day.')
                   else
                     _Table(
-                      head: const ['STOCK', 'QTY', 'ENTRY', 'PRICE NOW', 'PROFIT / LOSS', 'STOP', 'TARGET', ''],
+                      head: const ['STOCK', 'QTY', 'ENTRY', 'PRICE NOW', 'P/L AFTER CHARGES', 'STOP', 'TARGET', ''],
                       widths: const [210, 70, 100, 150, 170, 90, 90, 0],
                       rows: [for (final tr in open) _openRow(t, tr)],
                     ),
@@ -246,7 +288,7 @@ class _PaperScreenState extends State<PaperScreen> {
                   if (history.isNotEmpty) ...[
                     const SectionLabel('Finished'),
                     _Table(
-                      head: const ['STOCK', 'QTY', 'ENTRY', 'EXIT', 'PROFIT / LOSS', 'WHY IT ENDED', '', ''],
+                      head: const ['STOCK', 'QTY', 'ENTRY', 'EXIT', 'P/L AFTER CHARGES', 'WHY IT ENDED', '', ''],
                       widths: const [210, 70, 100, 150, 170, 380, 1, 1],
                       rows: [for (final tr in (showAllHistory ? history : history.take(15))) _doneRow(t, tr)],
                     ),
@@ -287,7 +329,10 @@ class _PaperScreenState extends State<PaperScreen> {
         Text('${tr['qty']}', style: const TextStyle(fontFeatures: tabular)),
         Text(fmtNum(tr['fill_price']), style: const TextStyle(fontFeatures: tabular)),
         _live(t, tr),
-        Pnl(tr['pnl'] as num?, pct: tr['pnl_pct'] as num?),
+        Tooltip(
+          message: 'If you closed now: ₹${fmtNum(tr['gross_pnl'])} on the price, less about ₹${fmtNum(tr['costs_est'] ?? 0)} in charges and slippage',
+          child: Pnl(tr['pnl'] as num?, pct: tr['pnl_pct'] as num?),
+        ),
         Text(fmtNum(tr['stop']), style: const TextStyle(color: Palette.bear, fontFeatures: tabular)),
         Text(fmtNum(tr['target']), style: const TextStyle(color: Palette.bull, fontFeatures: tabular)),
         Wrap(alignment: WrapAlignment.end, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -319,7 +364,14 @@ class _PaperScreenState extends State<PaperScreen> {
         Text('${tr['qty']}', style: const TextStyle(fontFeatures: tabular)),
         Text(fmtNum(tr['fill_price']), style: const TextStyle(fontFeatures: tabular)),
         Text(tr['status'] == 'cancelled' ? 'cancelled' : fmtNum(tr['exit_price']), style: const TextStyle(fontFeatures: tabular)),
-        tr['status'] == 'closed' ? Pnl(tr['pnl'] as num?, pct: tr['pnl_pct'] as num?) : const SizedBox.shrink(),
+        tr['status'] == 'closed'
+            ? Tooltip(
+                message: tr['gross_pnl'] == null
+                    ? 'Profit or loss'
+                    : '₹${fmtNum(tr['gross_pnl'])} on the price, less ₹${fmtNum(tr['costs'] ?? 0)} in charges',
+                child: Pnl(tr['pnl'] as num?, pct: tr['pnl_pct'] as num?),
+              )
+            : const SizedBox.shrink(),
         Text('${tr['exit_reason'] ?? tr['note'] ?? ''}${tr['exit_time'] != null ? ' · ${fmtWhen('${tr['exit_time']}'.substring(0, 16))}' : ''}',
             style: t.textTheme.bodySmall, maxLines: 2),
         const SizedBox.shrink(),
