@@ -160,7 +160,7 @@ def run(stocks=300, yahoo=0, log=print):
     srv = app.Server(("127.0.0.1", 0), app.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        rep["routes"] = bench_routes(srv.server_address[1], token=app.TOKEN)
+        rep["routes"] = bench_routes(srv.server_address[1], token=getattr(app, "TOKEN", None))
     finally:
         srv.shutdown()
     if yahoo:

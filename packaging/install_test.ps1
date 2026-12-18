@@ -45,8 +45,8 @@ if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Panchasu
 
 Step 'First start'
 $p = StartApp
-$key = (Get-Content "$data\engine.json" | ConvertFrom-Json).token
-$r = Invoke-RestMethod http://127.0.0.1:8810/api/ps/settings -Method Post -ContentType 'application/json' -Headers @{ 'X-Requested-With' = 'marketlab'; 'X-Panchasutra-Token' = $key } -Body '{"eod_time": "16:20"}'
+$apiKey = (Get-Content "$data\engine.json" | ConvertFrom-Json).token
+$r = Invoke-RestMethod http://127.0.0.1:8810/api/ps/settings -Method Post -ContentType 'application/json' -Headers @{ 'X-Requested-With' = 'marketlab'; 'X-Panchasutra-Token' = $apiKey } -Body '{"eod_time": "16:20"}'
 if ($r.settings.eod_time -ne '16:20') { throw 'could not save a setting' }
 StopApp $p
 "first start reached Ready 100%, a setting was saved, and the engine stopped with the app"
