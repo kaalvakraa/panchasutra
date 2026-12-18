@@ -10,6 +10,7 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:panchasutra/api.dart';
 import 'package:panchasutra/main.dart';
+import 'package:panchasutra/scroll.dart';
 import 'package:panchasutra/state.dart';
 
 Map<String, dynamic> fixture(String name) => jsonDecode(File('test/fixtures/$name.json').readAsStringSync()) as Map<String, dynamic>;
@@ -504,7 +505,7 @@ void main() {
     await pumpApp(t);
     await t.tap(find.text('28 filters'));
     await t.pumpAndSettle();
-    final list = find.byType(Scrollable).evaluate().map((e) => (e as StatefulElement).state as ScrollableState).reduce((a, b) => a.position.viewportDimension >= b.position.viewportDimension ? a : b);
+    final list = find.descendant(of: find.byType(ScrollArea), matching: find.byType(Scrollable)).evaluate().map((e) => (e as StatefulElement).state as ScrollableState).reduce((a, b) => a.position.viewportDimension >= b.position.viewportDimension ? a : b);
     expect(list.position.pixels, 0);
     await t.sendKeyEvent(LogicalKeyboardKey.pageDown);
     await t.pumpAndSettle();
@@ -519,5 +520,27 @@ void main() {
     await t.sendKeyEvent(LogicalKeyboardKey.home);
     await t.pumpAndSettle();
     expect(list.position.pixels, 0);
+  });
+
+  testWidgets('a small window keeps every screen inside its edges', (t) async {
+    await pumpApp(t);
+    t.view.physicalSize = const Size(900, 640);
+    for (final s in ['Top 10', 'Intraday', 'End of day', 'Paper trading', '28 filters', 'Connectors', 'Health', 'Settings']) {
+      await t.ensureVisible(find.text(s).first);       // the sections scroll on a short window
+      await t.pumpAndSettle();
+      await t.tap(find.text(s).first);
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull, reason: s);
+    }
+    await t.ensureVisible(find.text('Intraday').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Intraday').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('TCS'));
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    await t.tap(find.byTooltip('Paper trade TCS with the suggested prices or your own').first);
+    await t.pumpAndSettle();
+    expect(find.text('Paper trade TCS'), findsOneWidget);
   });
 }

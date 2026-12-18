@@ -277,7 +277,7 @@ class _PaperScreenState extends State<PaperScreen> {
       ]);
 
   Widget _live(ThemeData t, Map<String, dynamic> tr) => Row(children: [
-        TickingPrice(tr['ltp'] as num?, style: t.textTheme.bodyLarge),
+        Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: TickingPrice(tr['ltp'] as num?, style: t.textTheme.bodyLarge))),
         const SizedBox(width: Gap.sm),
         Flexible(child: SourceDot('${tr['src']}', label: true)),
       ]);

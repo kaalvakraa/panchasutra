@@ -158,14 +158,24 @@ class _ShellState extends State<Shell> {
           body: Column(children: [
             Expanded(
               child: Row(children: [
-                NavigationRail(
-                  selectedIndex: tab,
-                  labelType: NavigationRailLabelType.all,
-                  minWidth: 84,
-                  groupAlignment: -1,
-                  leading: const Padding(padding: EdgeInsets.only(top: Gap.sm, bottom: Gap.md), child: _Brand()),
-                  onDestinationSelected: _go,
-                  destinations: _dests,
+                // on a short window the sections scroll instead of running off the bottom
+                LayoutBuilder(
+                  builder: (context, box) => SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: box.maxHeight),
+                      child: IntrinsicHeight(
+                        child: NavigationRail(
+                          selectedIndex: tab,
+                          labelType: NavigationRailLabelType.all,
+                          minWidth: 84,
+                          groupAlignment: -1,
+                          leading: const Padding(padding: EdgeInsets.only(top: Gap.sm, bottom: Gap.md), child: _Brand()),
+                          onDestinationSelected: _go,
+                          destinations: _dests,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
                 const VerticalDivider(width: 1),
                 Expanded(

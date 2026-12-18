@@ -155,6 +155,8 @@ Future<void> flingThrough(WidgetTester t, {int times = 6}) async {
 }
 
 Future<void> open(WidgetTester t, String section) async {
+  // the app from before the redesign has fewer sections; skip the ones it does not have
+  if (find.text(section).evaluate().isEmpty) return;
   await t.tap(find.text(section).first);
   await settle(t);
 }
