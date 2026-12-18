@@ -72,8 +72,13 @@ OPEN_DAY = dt.datetime(2026, 12, 16, 11, 0, tzinfo=M.IST)          # a Wednesday
 @pytest.fixture
 def paper(monkeypatch, tmp_path):
     monkeypatch.setattr(P, "PATH", tmp_path / "paper.json")
+    monkeypatch.setattr(P, "DB", tmp_path / "paper.db")
+    monkeypatch.setattr(P, "BACKUPS", tmp_path / "backups")
+    monkeypatch.setattr(P, "EXPORTS", tmp_path / "exports")
     P._STATE["doc"] = None
+    P._STATE["backup_day"] = None
     P._QUOTES.clear()
+    P._MARK.clear()
     prices = {}
 
     def quote(sym, fetch=False):
@@ -86,6 +91,7 @@ def paper(monkeypatch, tmp_path):
     monkeypatch.setattr(M, "market_status", lambda t=None: "open")
     monkeypatch.setattr(M, "is_open", lambda: True)
     monkeypatch.setattr(M, "now_ist", lambda: OPEN_DAY)
+    P.set_settings({"costs": False, "slippage": "off"})       # these tests check prices; costs have their own tests
     return prices
 
 
@@ -108,11 +114,12 @@ def test_order_at_a_price_waits_then_fills_when_touched(paper):
     paper["INFY"] = 1512.0
     assert P.step(OPEN_DAY)
     tr = P._find(t["id"])
-    assert tr["status"] == "open" and tr["fill_price"] == 1512.0        # a buy-above fills at the price or worse
+    assert tr["status"] == "open" and tr["fill_price"] == 1510.0        # the price passed 1510 between the checks
     paper["INFY"] = 1541.0
     assert P.step(OPEN_DAY)
     tr = P._find(t["id"])
-    assert tr["status"] == "closed" and tr["exit_reason"] == "target hit" and tr["pnl"] == pytest.approx((1541 - 1512) * 5)
+    assert tr["status"] == "closed" and tr["exit_reason"] == "target hit" and tr["exit_price"] == 1540.0
+    assert tr["pnl"] == pytest.approx((1540 - 1510) * 5)
 
 
 def test_stop_closes_a_short(paper):
@@ -121,7 +128,7 @@ def test_stop_closes_a_short(paper):
     paper["SBIN"] = 811.0
     P.step(OPEN_DAY)
     tr = P._find(t["id"])
-    assert tr["exit_reason"] == "stop hit" and tr["pnl"] == -220.0
+    assert tr["exit_reason"] == "stop hit" and tr["exit_price"] == 810.0 and tr["pnl"] == -200.0
 
 
 def test_intraday_trades_square_off_at_1520(paper):
@@ -177,7 +184,7 @@ def test_trades_survive_a_restart(paper):
 
 def test_settings_change_the_plans_quantity(paper):
     P.set_settings({"capital": 500000, "risk_pct": 2})
-    assert P.settings() == {"capital": 500000.0, "risk_pct": 2.0}
+    assert {k: P.settings()[k] for k in ("capital", "risk_pct")} == {"capital": 500000.0, "risk_pct": 2.0}
     with pytest.raises(ValueError):
         P.set_settings({"risk_pct": 50})
     p = PLAN.make("buy", 102, 99, 101.5, 3.0, **{k: v for k, v in zip(("capital", "risk_pct"), (500000, 2))})

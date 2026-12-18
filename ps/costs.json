@@ -1,0 +1,30 @@
+{
+ "as_of": "2026-12-17",
+ "source": "A discount broker's published NSE equity charges (Zerodha's charges page, read on 2026-12-17). Edit these numbers to match your own broker; the app reads this file each time it starts.",
+ "note": "Percentages are of the order's value. Brokerage is per executed order, the lower of the percentage and the cap. GST is charged on brokerage, exchange and SEBI charges.",
+ "intraday": {
+  "brokerage_pct": 0.03,
+  "brokerage_cap": 20.0,
+  "stt_buy_pct": 0.0,
+  "stt_sell_pct": 0.025,
+  "stamp_buy_pct": 0.003,
+  "dp_sell": 0.0
+ },
+ "delivery": {
+  "brokerage_pct": 0.0,
+  "brokerage_cap": 0.0,
+  "stt_buy_pct": 0.1,
+  "stt_sell_pct": 0.1,
+  "stamp_buy_pct": 0.015,
+  "dp_sell": 15.34
+ },
+ "exchange_pct": 0.00307,
+ "sebi_per_crore": 10.0,
+ "gst_pct": 18.0,
+ "slippage_pct": {
+  "liquid": 0.03,
+  "thin": 0.10,
+  "very_thin": 0.25,
+  "unknown": 0.05
+ }
+}
