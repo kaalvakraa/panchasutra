@@ -4,16 +4,32 @@ Panchasutra checks NSE stocks against the 28 "panchasutra" screeners from Charti
 
 - **Intraday scan every 5 minutes** (09:20 to 15:30 IST) for the 15-minute and 1-hour filters. With your broker
   connected it builds the candles from your broker's live prices; without one it uses Yahoo's free, delayed
-  5-minute candles for F&O stocks.
+  5-minute candles for F&O stocks. A 15-minute or hourly filter looks only at candles that have closed (plus a
+  short wait, 20 seconds by default), so a signal cannot appear and then vanish; hits on stocks whose candles were
+  built from sampled prices are checked against the broker's own 5-minute candles before they are shown, and each
+  hit says how its candles were checked (streamed, checked, delayed or sampled). An "early" setting also looks at
+  the forming candle and marks those hits "forming".
 - **End-of-day scan** after the close (16:15 IST by default) for the daily filters, listing the stocks each filter
   found. Its daily prices come from NSE's own data server when you add it under **Connectors**, and from Yahoo otherwise.
-- **Top 10 score**: every stock is scored by how many filters it matches (bullish and bearish counted apart), and the
-  top 10 are listed with the exact conditions and values that matched, a plain-language explanation, and the filters
-  it was one condition short of. Each one is also explained with **SHAP** values from a model trained on your own
-  price history (see "Explanations" below). No AI service or API key is used.
+  It waits until 98% of the stocks have today's closing price, and past prices are adjusted for splits and bonuses so
+  a filter does not see a false crash. Renamed or missing symbols are matched by ISIN and listed under **Health**.
+- **Top 10 score**: every stock is scored by how many filter **families** agree (seven families such as DMI trend,
+  RSI momentum and breakouts; a family counts once however many of its filters hit). Long and short are scored
+  apart and a stock with both is shown as a **conflict**, never netted. Each of the top 10 shows how it can actually
+  be traded (cash long, intraday short, futures short or watch only) with liquidity and event warnings, the exact
+  conditions and values that matched, and the filters it was one condition short of. Each one is also explained
+  with **SHAP** values from a model trained on your own price history, labelled "explains, does not predict" with
+  its tested edge (see "Explanations" below). No AI service or API key is used.
+- **Signal ledger**: every signal is logged whether or not you trade it, and its outcome is worked out from the
+  stored prices, so each filter shows its real record (see "Signal ledger" below).
 - **Scan and alert only.** Nothing in this app places, changes or cancels orders.
 
 Every scan is kept in a local SQLite file (`data/ps/panchasutra.db`), so any result can be looked at again.
+
+### Check the download
+The installer is not code-signed yet, so Windows SmartScreen may warn "unknown publisher". Each build publishes
+the installer's SHA-256 next to it (`Panchasutra-Setup-<version>.exe.sha256`, and in the workflow summary). To
+check your copy, run in PowerShell: `Get-FileHash .\Panchasutra-Setup-<version>.exe -Algorithm SHA256` and compare.
 
 ### Install on Windows
 Download `Panchasutra-Setup-<version>.exe` from the repository's **Releases** page (or from the
@@ -26,7 +42,7 @@ years of daily and six months of hourly history, which takes a while; the screen
 pip install -r requirements.txt
 python engine.py                         # the scanner on its own (no window), at http://127.0.0.1:8810
 python app.py                            # or the full Market Lab server; open http://localhost:8810/panchasutra.html
-python -m pytest -q tests                # all tests (about 120, a few seconds)
+python -m pytest -q tests                # all tests (about 240, under a minute)
 ```
 
 ### Tests
@@ -138,7 +154,41 @@ market is open the engine checks every second: waiting orders fill when the pric
 fills at that price or worse), stops and targets close trades, and intraday trades are closed at 15:20. The
 section searches any NSE stock by symbol or name and shows open trades, waiting orders, finished trades, today's
 profit or loss, booked profit, money invested, free capital and win rate. Capital and risk per trade can be
-changed; trades are kept in `data/ps/paper.json`.
+changed; trades are kept in `data/ps/paper.db` (SQLite; an older `paper.json` is moved in on first start).
+
+Fills are meant not to flatter the results:
+- **Between checks:** the engine remembers the price range since its last look (and the day's high and low after a
+  restart only when they are from today), so a target or stop touched between two checks still counts.
+- **Stop first:** when one range touches both the stop and the target, the stop counts, because the order is unknown.
+- **Opening gaps:** a trade whose stop the price opened past exits at the open, not at the stop; a waiting order
+  the price opened past fills at the open.
+- **Charges:** brokerage, STT, exchange, SEBI, stamp duty and GST from `ps/costs.json` (a discount broker's
+  published schedule, dated; edit the file if your broker charges differently). Open trades show what you would
+  keep if you closed now.
+- **Slippage:** market orders, stop entries and stop exits fill a little worse: 0.03% for liquid stocks, 0.10% and
+  0.25% for thin ones (by 20-day average turnover). Targets and limit orders fill at their price.
+- **Journal:** every order, fill, exit and change is also written to an events table that the database itself
+  refuses to change or delete. A backup is made each day (the last 14 kept in `data/ps/backups`), and **Export**
+  saves every trade as a spreadsheet (CSV).
+Both charges and slippage can be switched off under **Capital and risk**.
+
+### Signal ledger
+Every signal the scans find goes into `data/ps/ledger.db`, traded or not, once per filter, stock and day, and is
+never changed afterwards (the database refuses it). Each row keeps the first-seen time, the candle's close time,
+the filter and a fingerprint of its rules (an edited filter starts a new record), the stock's ISIN where known, the
+direction, the price, the suggested plan and how the candles were checked.
+
+After each end-of-day scan the engine works out the outcomes the stored prices now settle:
+- **The plan:** played out on the bars after the signal. It starts only if the price reaches the entry; the stop
+  counts first when one bar touches both; a gap past the stop exits at the open; intraday plans close at 15:20,
+  end-of-day plans after 5 trading days. The result is in **R** (units of the plan's risk) after charges.
+- **1, 3 and 5 days:** the move from the signal's price to the close 1, 3 and 5 trading days later, in the signal's
+  direction, with the best and worst move on the way (before charges).
+
+The **28 filters** section shows each filter's line, for example "42 signals, 31 played out, 55% won, average
++0.21R after charges", marked "too few to judge" under 30. The ledger also works out the family weights the score
+formula could use, shrunk toward "no edge" until a family has enough resolved signals, but the score keeps equal
+weights: the numbers are shown, not acted on.
 
 Prices and P&L on screen update **every second**. Each price says where it comes from: **live** (the broker's
 stream), **polled** (asked from the broker each round), **delayed** (Yahoo, about 15 minutes late, used when no
@@ -603,6 +653,14 @@ The same guides are inside the app. Click your broker to open it.
 
 ### Are my keys safe?
 - They are stored only on your computer, in `data/settings.json`. The page never shows them again.
+- On Windows the secret fields (API secret, PIN, TOTP key, saved login sessions) are encrypted with Windows' own
+  data protection (DPAPI) for your Windows account, so the file is unreadable on another computer or account.
+  Keys saved by an older version are encrypted the first time the new version starts. If a value can no longer be
+  read (for example after moving to a new computer), the app asks you to enter that broker's keys again. On other
+  systems the file is readable only by your user.
+- The engine answers only this computer, and only callers that carry the key it makes at each start (it writes the
+  key to `data/engine.json`, readable only by you, for the app). Another program or web page cannot read your
+  scans, paper trades or broker status. Only one engine runs at a time.
 - They are sent to one place: your own broker. There is no Market Lab server.
 - The `data` folder is listed in `.gitignore`, so Git leaves it out if you publish your copy. If you share the folder or a ZIP of it yourself, **delete `data/settings.json` first** (and `data/secrets.json` if you used an older version).
 - Market Lab only reads prices. It contains no code that places orders.
