@@ -15,7 +15,7 @@ class ApiError implements Exception {
 }
 
 class Engine {
-  Engine._(this.base, this.process, [http.Client? client]) : _client = client ?? http.Client();
+  Engine._(this.base, this.process, [http.Client? client, this.token]) : _client = client ?? http.Client();
 
   /// For tests: an engine answered by `client` (for example http/testing's MockClient).
   factory Engine.forTest(String base, http.Client client) => Engine._(base, null, client);
@@ -25,6 +25,10 @@ class Engine {
 
   /// The engine program this app started, or null when it found one already running.
   final Process? process;
+
+  /// This launch's key, from engine.json (the engine makes a new one each time it starts and refuses requests
+  /// without it, so other programs and websites cannot use it).
+  final String? token;
 
   static const defaultPort = 8810;
   final http.Client _client;
@@ -37,6 +41,23 @@ class Engine {
       return Directory('${env['LOCALAPPDATA']}\\Panchasutra\\data');
     }
     return Directory('${env['HOME'] ?? '.'}/.panchasutra/data');
+  }
+
+  /// engine.json, which the running engine keeps up to date (port, key, start-up progress), or null.
+  static Map<String, dynamic>? _info() {
+    try {
+      final f = File('${dataDir().path}${Platform.pathSeparator}engine.json');
+      return Map<String, dynamic>.from(jsonDecode(f.readAsStringSync()) as Map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String? _token() {
+    final env = Platform.environment['PANCHASUTRA_TOKEN'];
+    if (env != null && env.isNotEmpty) return env;
+    final t = _info()?['token'];
+    return t is String && t.isNotEmpty ? t : null;
   }
 
   static Future<bool> _answers(String base) async {
@@ -70,12 +91,17 @@ class Engine {
     final given = Platform.environment['PANCHASUTRA_ENGINE'];
     if (given != null && given.isNotEmpty) {
       final b = given.endsWith('/') ? given.substring(0, given.length - 1) : given;
-      if (await _answers(b)) return Engine._(b, null);
+      if (await _answers(b)) return Engine._(b, null, null, _token());
       throw ApiError('No Panchasutra engine answers at $b.');
     }
-    const local = 'http://127.0.0.1:$defaultPort';
     progress?.call('Looking for a running scanner', 0.05);
-    if (await _answers(local)) return Engine._(local, null);
+    final running = _info();
+    if (running != null && running['port'] is num && running['token'] is String) {
+      final b = 'http://127.0.0.1:${(running['port'] as num).toInt()}';
+      if (await _answers(b)) return Engine._(b, null, null, running['token'] as String);
+    }
+    const local = 'http://127.0.0.1:$defaultPort';
+    if (await _answers(local)) return Engine._(local, null, null, _token());
 
     final cmd = _command();
     if (cmd == null) {
@@ -94,21 +120,35 @@ class Engine {
     for (var i = 0; i < 240 && !exited; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
       var port = defaultPort;
+      String? key;
       try {
         final j = jsonDecode(info.readAsStringSync()) as Map<String, dynamic>;
         if (j['pid'] == p.pid) {
           if (j['port'] is num) port = (j['port'] as num).toInt();
+          if (j['token'] is String) key = j['token'] as String;
           if (j['percent'] is num) progress?.call('${j['stage'] ?? 'Starting the scanner'}', ((j['percent'] as num) / 100).clamp(0.1, 0.99).toDouble());
         }
       } catch (_) {}
       final b = 'http://127.0.0.1:$port';
-      if (await _answers(b)) return Engine._(b, p);
+      if (key != null && await _answers(b)) return Engine._(b, p, null, key);
+    }
+    // Another engine for the same data folder may already be running (only one runs at a time): use it.
+    final other = _info();
+    if (other != null && other['port'] is num && other['token'] is String) {
+      final b = 'http://127.0.0.1:${(other['port'] as num).toInt()}';
+      if (await _answers(b)) return Engine._(b, null, null, other['token'] as String);
     }
     p.kill();
     throw ApiError('The scanner did not start. Its log is engine.log in ${dataDir().path}.');
   }
 
-  static const _headers = {'Content-Type': 'application/json', 'X-Requested-With': 'marketlab'};
+  Map<String, String> get _headers => {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'marketlab',
+        'X-Panchasutra-Token': ?token,
+      };
+
+  Map<String, String> get _getHeaders => {'X-Panchasutra-Token': ?token};
 
   /// Answers bigger than this are decoded on a background thread, so a long scan list never stalls a frame.
   static const bigAnswer = 64 * 1024;
@@ -132,7 +172,9 @@ class Engine {
 
   Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) async {
     try {
-      final r = await _client.get(Uri.parse('$base$path').replace(queryParameters: query)).timeout(const Duration(seconds: 30));
+      final r = await _client
+          .get(Uri.parse('$base$path').replace(queryParameters: query), headers: _getHeaders)
+          .timeout(const Duration(seconds: 30));
       return Map<String, dynamic>.from(await _decode(r) as Map);
     } on ApiError {
       rethrow;

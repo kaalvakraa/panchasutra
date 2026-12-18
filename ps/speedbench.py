@@ -41,8 +41,8 @@ YAHOO = ["RELIANCE", "TCS", "HDFCBANK", "INFY", "ICICIBANK", "HINDUNILVR", "ITC"
 class Client:
     """One connection, kept open between asks when the server allows it (as the app's HTTP client does)."""
 
-    def __init__(self, port):
-        self.port, self.conn, self.connects = port, None, 0
+    def __init__(self, port, token=None):
+        self.port, self.conn, self.connects, self.token = port, None, 0, token
 
     def get(self, path):
         for attempt in range(2):
@@ -50,7 +50,10 @@ class Client:
                 self.conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
                 self.connects += 1
             try:
-                self.conn.request("GET", path, headers={"Accept-Encoding": "gzip", "Connection": "keep-alive"})
+                h = {"Accept-Encoding": "gzip", "Connection": "keep-alive"}
+                if self.token:
+                    h["X-Panchasutra-Token"] = self.token
+                self.conn.request("GET", path, headers=h)
                 r = self.conn.getresponse()
                 raw = r.read()
                 if r.getheader("Connection", "").lower() == "close" or r.version == 10:
@@ -68,9 +71,9 @@ def _ms(xs):
     return round(statistics.median(xs) * 1000, 1)
 
 
-def bench_routes(port, n=20):
+def bench_routes(port, n=20, token=None):
     out = {}
-    c = Client(port)
+    c = Client(port, token)
     for path in ROUTES:
         times, sent, size = [], 0, 0
         for i in range(n):
@@ -157,7 +160,7 @@ def run(stocks=300, yahoo=0, log=print):
     srv = app.Server(("127.0.0.1", 0), app.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        rep["routes"] = bench_routes(srv.server_address[1])
+        rep["routes"] = bench_routes(srv.server_address[1], token=app.TOKEN)
     finally:
         srv.shutdown()
     if yahoo:

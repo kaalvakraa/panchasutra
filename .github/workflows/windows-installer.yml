@@ -71,13 +71,17 @@ jobs:
             try { $r = Invoke-RestMethod http://127.0.0.1:8810/api/ps/status -TimeoutSec 3; $ok = $true; $r | ConvertTo-Json -Depth 3 } catch {}
           }
           if ($ok) {
-            $c = Invoke-RestMethod http://127.0.0.1:8810/api/ps/connectors -TimeoutSec 5
+            $key = (Get-Content "$env:PANCHASUTRA_DATA\engine.json" | ConvertFrom-Json).token
+            if (-not $key) { throw "engine.json has no launch key" }
+            try { Invoke-RestMethod http://127.0.0.1:8810/api/ps/connectors -TimeoutSec 5 | Out-Null; throw "an API route answered without the key" } catch { if ($_.Exception.Response.StatusCode.value__ -ne 403) { throw } }
+            "Without the key: refused (403), as it should be."
+            $c = Invoke-RestMethod http://127.0.0.1:8810/api/ps/connectors -TimeoutSec 5 -Headers @{ 'X-Panchasutra-Token' = $key }
             "Suggested connectors: " + (($c.suggested | ForEach-Object { $_.name }) -join ', ')
             $page = (Invoke-WebRequest http://127.0.0.1:8810/ -UseBasicParsing -TimeoutSec 10).Content
             if ($page -notmatch '<title>Market Lab') { throw "Market Lab's page is missing from the engine" }
             foreach ($pg in 'smart.html','sector.html','lab.html','panchasutra.html') { (Invoke-WebRequest "http://127.0.0.1:8810/$pg" -UseBasicParsing -TimeoutSec 10).StatusCode | Out-Null }
             "Market Lab pages served."
-            Get-Content "$env:PANCHASUTRA_DATA\engine.json"
+            (Get-Content "$env:PANCHASUTRA_DATA\engine.json" | ConvertFrom-Json | Select-Object pid, stage, percent, port) | ConvertTo-Json
           }
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           if (-not $ok) { Get-Content "$env:PANCHASUTRA_DATA\engine.log" -ErrorAction SilentlyContinue; throw "The app did not start its engine on port 8810" }
@@ -99,10 +103,22 @@ jobs:
         shell: pwsh
         run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ steps.ver.outputs.version }}" packaging\panchasutra.iss'
 
+      - name: SHA-256 of the setup .exe (compare it with the one you download)
+        shell: pwsh
+        run: |
+          Get-ChildItem dist\Panchasutra-Setup-*.exe | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)" | Set-Content -Encoding ascii "$($_.FullName).sha256"
+            "SHA-256 $h  $($_.Name)"
+            "### Setup checksum`n`nSHA-256 ``$h``  $($_.Name)" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          }
+
       - uses: actions/upload-artifact@v4
         with:
           name: Panchasutra-Setup-${{ steps.ver.outputs.version }}
-          path: dist/Panchasutra-Setup-*.exe
+          path: |
+            dist/Panchasutra-Setup-*.exe
+            dist/Panchasutra-Setup-*.exe.sha256
           if-no-files-found: error
 
       - name: Build an older-numbered setup to test updating
@@ -122,7 +138,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/Panchasutra-Setup-*.exe
+          files: |
+            dist/Panchasutra-Setup-*.exe
+            dist/Panchasutra-Setup-*.exe.sha256
 
   # A clean install on Windows Server 2022 (Windows 10 based) and 2025 (Windows 11 based): first start, an update
   # from an older version that keeps your data, and an uninstall.

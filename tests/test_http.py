@@ -31,7 +31,7 @@ def offline(monkeypatch):
 
 
 def call(base, path, body=None, headers=None):
-    h = {"X-Requested-With": "marketlab", "Content-Type": "application/json"} if headers is None else headers
+    h = {"X-Requested-With": "marketlab", "Content-Type": "application/json", app.TOKEN_HEADER: app.TOKEN} if headers is None else headers
     req = urllib.request.Request(base + path, data=None if body is None else json.dumps(body).encode(), headers=h)
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
@@ -122,7 +122,7 @@ def test_one_connection_answers_many_questions_and_big_answers_are_gzipped(base)
     port = int(base.rsplit(":", 1)[1])
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     for path in ("/api/ps/status", "/api/ps/filters", "/smart.html", "/api/ps/filters", "/"):
-        c.request("GET", path, headers={"Accept-Encoding": "gzip"})
+        c.request("GET", path, headers={"Accept-Encoding": "gzip", app.TOKEN_HEADER: app.TOKEN})
         r = c.getresponse()
         raw = r.read()
         assert r.status == 200 and r.version == 11
@@ -150,7 +150,7 @@ def test_a_refused_post_still_reads_its_body_so_the_next_question_works(base):
     c.request("GET", "/api/ps/status")
     r = c.getresponse()
     assert r.status == 200 and isinstance(json.loads(r.read()), dict)
-    c.request("POST", "/api/ps/settings", body=b"x" * 200001, headers={"X-Requested-With": "marketlab"})
+    c.request("POST", "/api/ps/settings", body=b"x" * 200001, headers={"X-Requested-With": "marketlab", app.TOKEN_HEADER: app.TOKEN})
     r = c.getresponse()
     assert r.status == 413
     r.read()
@@ -182,3 +182,33 @@ def test_the_shared_finish_files_are_served(base, path, kind):
     with urllib.request.urlopen(base + path) as r:
         assert r.status == 200 and kind in r.headers.get("Content-Type", "")
         assert len(r.read()) > 200
+
+
+def test_api_routes_need_this_launchs_key(base):
+    code, out = call(base, "/api/ps/filters", headers={})
+    assert code == 403 and "key" in out["error"]
+    code, _ = call(base, "/api/ps/filters", headers={app.TOKEN_HEADER: "wrong"})
+    assert code == 403
+    code, _ = call(base, "/api/ps/status", headers={})                    # "is an engine here?" stays open
+    assert code == 200
+    code, _ = call(base, "/api/ps/settings", {"apply_fixes": False}, headers={"X-Requested-With": "marketlab", "Content-Type": "application/json"})
+    assert code == 403
+
+
+def test_market_lab_pages_get_the_key_as_a_strict_cookie(base):
+    import http.client
+    port = int(base.rsplit(":", 1)[1])
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    c.request("GET", "/smart.html")
+    r = c.getresponse()
+    r.read()
+    cookie = r.getheader("Set-Cookie")
+    assert cookie and "HttpOnly" in cookie and "SameSite=Strict" in cookie and app.TOKEN in cookie
+    c.request("GET", "/api/ps/filters", headers={"Cookie": cookie.split(";")[0]})
+    r = c.getresponse()
+    assert r.status == 200 and json.loads(r.read())["filters"]
+    c.request("GET", "/api/ps/filters", headers={"Cookie": cookie.split(";")[0], "Host": "evil.example"})
+    r = c.getresponse()
+    assert r.status == 403
+    r.read()
+    c.close()

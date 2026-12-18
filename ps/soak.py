@@ -99,7 +99,8 @@ def run(symbols=None, stocks=120, day=None, file=None, every=2.0, api=True, log=
     day_d = pd.Timestamp(day).date()
 
     def ask(path):
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=30) as r:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers={app.TOKEN_HEADER: app.TOKEN})
+        with urllib.request.urlopen(req, timeout=30) as r:
             json.loads(r.read())
 
     def on_slot(slot, upto):

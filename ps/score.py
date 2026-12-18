@@ -181,6 +181,7 @@ def top(kind="eod", n=10, scan_id=None, why=False):
         a["score"] = max(a["long_score"], a["short_score"])
         a["direction"] = direction(a["long_score"], a["short_score"], a["families"]["setup"])
         a["families_of"] = len(a.pop("fams_of"))
+        a["family_names"] = {k: [family_label(x) for x in v] for k, v in a["families"].items()}
     rows.sort(key=lambda a: (-a["score"], a["direction"] == "conflict", -(a["cond_passed"] / a["cond_total"] if a["cond_total"] else 0),
                              -(a["rvol"] or 0), a["symbol"]))
     fno = set(u.get("fno") or [])

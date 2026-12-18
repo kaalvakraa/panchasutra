@@ -5,7 +5,9 @@ Run ./run.sh, then open http://localhost:8810.
 Two data engines run side by side: sm/ (the Smart Money tape) and sx/ (the Sector Map)."""
 import html
 import gzip
+import hmac
 import json
+import secrets
 import os
 import threading
 import time
@@ -34,6 +36,12 @@ from ps import scheduler as PSS
 
 ROOT = Path(__file__).resolve().parent
 PORT = int(os.environ.get("MARKETLAB_PORT", "8810"))
+# A new key every time the program starts. The app reads it from engine.json in the data folder and sends it
+# with every request; Market Lab's own pages get it as a cookie that other websites cannot read or send. So only
+# the app and the pages this program serves can use the /api/ routes, not other programs or websites.
+TOKEN = secrets.token_urlsafe(32)
+TOKEN_HEADER = "X-Panchasutra-Token"
+OPEN_ROUTES = ("/api/ps/status",)     # answers "is an engine here?" with nothing private
 _C = {}
 
 
@@ -404,7 +412,24 @@ class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
         if not self.path.startswith("/api/"):          # pages always fresh: a change shows on the next reload
             self.send_header("Cache-Control", "no-cache")
+            path = urlparse(self.path).path
+            if (path == "/" or path.endswith(".html")) and not path.startswith("/broker/"):
+                self.send_header("Set-Cookie", f"{self._cookie_name()}={TOKEN}; Path=/; HttpOnly; SameSite=Strict")
         super().end_headers()
+
+    def _cookie_name(self):
+        return f"ps_token_{self.server.server_address[1]}"
+
+    def _authorized(self):
+        """The request carries this launch's key: in the app's header, or in the cookie Market Lab's pages got."""
+        given = self.headers.get(TOKEN_HEADER)
+        if given is None:
+            for part in (self.headers.get("Cookie") or "").split(";"):
+                k, _, v = part.strip().partition("=")
+                if k == self._cookie_name():
+                    given = v
+                    break
+        return bool(given) and hmac.compare_digest(given.encode(), TOKEN.encode())
 
     def send_json(self, obj, code=200):
         body = json.dumps(obj, default=str, separators=(",", ":")).encode()
@@ -528,6 +553,8 @@ class Handler(SimpleHTTPRequestHandler):
         raw = self.rfile.read(n) if n else b""        # always read the whole body, so the next question on this connection starts clean
         if not self._local():
             return self.send_json({"error": "forbidden"}, 403)
+        if not self._authorized():
+            return self.send_json({"error": "forbidden: this request did not carry the app's key (restart the app if this keeps happening)"}, 403)
         try:
             body = json.loads(raw or b"{}")
             if u.path == "/api/rt/keys":
@@ -562,6 +589,10 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
+        if u.path.startswith("/api/") and u.path not in OPEN_ROUTES:
+            host = (self.headers.get("Host") or "").split(":")[0]
+            if host not in ("localhost", "127.0.0.1") or not self._authorized():
+                return self.send_json({"error": "forbidden: this request did not carry the app's key (restart the app if this keeps happening)"}, 403)
         page = self._page(u.path)
         if page is not None and self._wants_gzip():
             return self.send_page(page)
@@ -647,6 +678,11 @@ def boot(scanner_only=False):
     Panchasutra scans, and leaves out Sector Map, Smart Money, Strategy Lab and the news, which the desktop app
     does not show and which would otherwise share the computer's time with the scans."""
     log = lambda m: print(m, flush=True)
+    try:
+        if AN.protect_saved():
+            log("settings: broker keys saved by an earlier version are now encrypted (Windows Data Protection)")
+    except Exception as e:
+        log(f"settings: could not encrypt the saved broker keys ({type(e).__name__})")
     try:
         U.U["list"] = U.nifty500()
     except Exception as e:                           # offline at start (desktop app): keep going, retried below

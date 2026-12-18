@@ -19,6 +19,7 @@ except ImportError:                        # an older install: run install.bat /
     websocket = None
 
 from lab import brokers as B
+from lab import secure as SEC
 from sm import market as M
 
 SETTINGS = M.DATA / "settings.json"
@@ -46,10 +47,60 @@ def _read():
         try:
             d = json.loads(p.read_text())
             if isinstance(d, dict):
-                return d
+                return _unseal(d)
         except Exception:
             pass
     return {}
+
+
+def _secret_keys(bid):
+    return [f["key"] for f in B.ALL[bid].fields if f.get("secret", True)]
+
+
+def _seal(d):
+    """A copy of the settings with every secret broker field, and today's logins, encrypted (Windows; see lab.secure)."""
+    out = dict(d)
+    for bid in B.ALL:
+        a = out.get(bid)
+        if isinstance(a, dict):
+            a = dict(a)
+            for k in _secret_keys(bid):
+                if a.get(k):
+                    a[k] = SEC.seal(str(a[k]))
+            out[bid] = a
+    if isinstance(out.get("sessions"), dict) and out["sessions"] and SEC.PROTECT["on"]():
+        out["sessions"] = SEC.seal(json.dumps(out["sessions"]))
+    return out
+
+
+def _unseal(d):
+    out = dict(d)
+    for bid in B.ALL:
+        a = out.get(bid)
+        if isinstance(a, dict):
+            out[bid] = {k: SEC.open_(v) for k, v in a.items()}
+    if SEC.is_sealed(out.get("sessions")):
+        try:
+            out["sessions"] = json.loads(SEC.open_(out["sessions"]) or "{}")
+        except ValueError:
+            out["sessions"] = {}
+    return out
+
+
+def protect_saved():
+    """Encrypt keys saved by an earlier version in plain text (once, at start-up, on Windows)."""
+    if not SEC.PROTECT["on"]():
+        return False
+    try:
+        raw = json.loads(SETTINGS.read_text())
+    except Exception:
+        return False
+    plain = any(isinstance(raw.get(bid), dict) and any(raw[bid].get(k) and not SEC.is_sealed(raw[bid][k]) for k in _secret_keys(bid))
+                for bid in B.ALL) or (isinstance(raw.get("sessions"), dict) and bool(raw["sessions"]))
+    if plain:
+        with _SAVE:
+            _write(_read())
+    return plain
 
 
 def _keys(bid, d=None):
@@ -80,7 +131,7 @@ def _write(d):
     tmp = SETTINGS.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)      # readable only by you (no effect on Windows)
     with os.fdopen(fd, "w") as f:
-        f.write(json.dumps(d, indent=1))
+        f.write(json.dumps(_seal(d), indent=1))
     os.replace(tmp, SETTINGS)
     if OLD_SECRETS.exists():                 # one place for the keys from now on
         try:
