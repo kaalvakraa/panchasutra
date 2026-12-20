@@ -278,7 +278,7 @@ def finish_login(bid, q):
     state, t = _PENDING.get(bid, (None, 0))
     if not state or time.time() - t > 900:
         raise ValueError(f"This login was not started from Market Lab, or it took too long. Press Log in to {b.name} again.")
-    if q.get("state") and bid in ("fyers", "paytm") and not secrets.compare_digest(q["state"], state):
+    if q.get("state") and bid in ("fyers", "paytm", "iifl") and not secrets.compare_digest(q["state"], state):
         raise ValueError(f"This login does not belong to the one Market Lab started. Press Log in to {b.name} again.")
     try:
         s = b.exchange(_keys(bid), q)
@@ -486,7 +486,7 @@ class Feed:
                     if self.off.wait(b.gap):
                         return
                 misses = 0
-                if b.stream and websocket is not None and self.stream_thread is None:
+                if b.stream and (websocket is not None or getattr(b, "stream_mqtt", False)) and self.stream_thread is None:
                     self.stream_thread = threading.Thread(target=self._stream_loop, args=(s,), daemon=True)
                     self.stream_thread.start()
             except B.Refused:
@@ -575,11 +575,23 @@ class Feed:
                     err["e"] = B.Refused(f"{b.name} refused the live stream (HTTP {code}).") if code in (401, 403) else \
                         ValueError(f"{b.name} live stream lost: {str(e)[:120]}")
 
+            def on_tick(name, k):                # streams that are not WebSockets (IIFL's MQTT) hand ticks here
+                sym = back.get(name)
+                if sym and k:
+                    state["got"] += 1
+                    self.live_stream.add(sym)
+                    _store(sym, k, "stream", self.b.id)
+                    if state["got"] == 1 or state["got"] % 200 == 0:
+                        self.status.update(stream_state="live", streamed=len(self.live_stream), stream_error=None)
+
             try:
-                url, headers = b.stream_ws(self.keys, s)
-                _guard_url(url)
-                self.sws = websocket.WebSocketApp(url, header=headers or [], on_open=on_open, on_message=on_message, on_error=on_error)
-                self.sws.run_forever(ping_interval=0)
+                if getattr(b, "stream_mqtt", False):
+                    b.stream_run(self.keys, s, names, on_tick, self.off, lambda: _heard(self.b.id))
+                else:
+                    url, headers = b.stream_ws(self.keys, s)
+                    _guard_url(url)
+                    self.sws = websocket.WebSocketApp(url, header=headers or [], on_open=on_open, on_message=on_message, on_error=on_error)
+                    self.sws.run_forever(ping_interval=0)
             except B.Refused as e:
                 err["e"] = e
             except Exception as e:

@@ -18,6 +18,7 @@ import json
 import os
 import re
 import struct
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -1594,4 +1595,167 @@ class Paytm(Broker):
             yield out
 
 
-ALL = {b.id: b for b in (Angel(), Zerodha(), Upstox(), Dhan(), Groww(), Fyers(), Kotak(), FivePaisa(), MStock(), Shoonya(), Flattrade(), Paytm())}
+class IIFL(Broker):
+    """IIFL Capital, IIFL Markets API (ONT). Login in the browser each day; quotes and history over REST; a live
+    stream over MQTT (TLS verified). Untested on a real account: the details come from IIFL's SDK, not its docs."""
+    id, name, color = "iifl", "IIFL Capital", "#f97316"
+    site, docs = "https://developers.iiflcapital.com/", "https://developers.iiflcapital.com/"
+    cost, free, speed = "Free with an IIFL Capital account", True, "Live stream (untested on a real account)"
+    kind, daily = "rest", True
+    tested = False
+    ready = ("Your IIFL Capital login", "A static public IP (fixed internet address) registered on your IIFL app")
+    fields = (field("app_key", "App Key", "My Apps, then the three dots, then View All Details", False),
+              field("app_secret", "App Secret", "Shown with the App Key; can be regenerated there"))
+    steps = (
+        ("Open the developer portal", f"Go to {a('https://developers.iiflcapital.com/', 'developers.iiflcapital.com')} and log in with your IIFL Capital account."),
+        ("Create an app", f"Create an app for yourself. As <b>Redirect URL</b> paste exactly: {REDIRECT('iifl')}"),
+        ("Register your static IP", "IIFL accepts calls only from one fixed public internet address (a <b>static IP</b>) registered on the app. "
+                                    "A home connection usually has an address that changes; ask your internet provider for a static one."),
+        ("Copy the two keys", "Open <b>My Apps</b>, press the three dots, then <b>View All Details</b>, and copy the <b>App Key</b> and <b>App Secret</b>."),
+        DAILY("IIFL Capital"))
+    gap = 1 / 8                # at most 8 requests a second
+    every = 2.0
+    history_tfs = ("1m", "5m", "60m", "1d")
+    history_span = {"1m": 30, "5m": 30, "60m": 180, "1d": 365}
+    stream = True
+    stream_mqtt = True
+    stream_tested = False
+    history_tested = False
+    _contracts = {"day": None, "map": {}}
+
+    def login_url(self, k, state):
+        from ps.feed import iifl as IF
+        return IF.login_url(k["app_key"], self.redirect(), state)
+
+    def _post(self, path, body, s=None):
+        from ps.feed import iifl as IF
+        h = {"Authorization": f"Bearer {s['token']}"} if s else {}
+        try:
+            return call(self.name, IF.BASE + path, h, body=body)
+        except ValueError as e:
+            why = IF.explain(403 if isinstance(e, Refused) else 0, str(e))
+            if why:
+                raise Refused(why)
+            raise
+
+    def exchange(self, k, q):
+        from ps.feed import iifl as IF
+        code = q.get("authCode") or q.get("authcode") or q.get("auth_code")
+        cid = q.get("clientId") or q.get("clientid") or q.get("client_id")
+        if not code or not cid:
+            raise Refused("IIFL did not send a login code back. Press Log in and try once more.")
+        r = self._post("/getusersession", {"checkSum": IF.checksum(cid, code, k["app_secret"])})
+        tok = r.get("userSession") or (r.get("result") or {}).get("userSession") if isinstance(r, dict) else None
+        if not tok:
+            raise Refused("IIFL refused the login: " + (_message(json.dumps(r)) or "no session in its answer"))
+        return {"token": tok, "client": cid}
+
+    def _text(self, url, s=None):
+        from ps.feed.guard import check_url
+        check_url(url)
+        for fn in BEFORE_CALL:
+            fn(self.name, url)
+        h = {"User-Agent": "Panchasutra", **({"Authorization": f"Bearer {s['token']}"} if s else {})}
+        with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=30) as r:
+            return r.read().decode("utf-8", "replace")
+
+    def contracts(self, s=None):
+        """NSE symbol -> IIFL instrumentId, from IIFL's contract master (refreshed once a day, kept on disk)."""
+        from ps.feed import iifl as IF
+        today = M.now_ist().date().isoformat()
+        if self._contracts["day"] == today and self._contracts["map"]:
+            return self._contracts["map"]
+        f = DIR / "iifl_contracts.json"
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+            if d.get("day") == today:
+                self._contracts.update(day=today, map=d["map"])
+                return d["map"]
+        except Exception:
+            pass
+        m = IF.parse_contracts(self._text(IF.BASE + "/contractfiles/NSEEQ.csv", s))
+        idx = IF.parse_contracts(self._text(IF.BASE + "/contractfiles/INDICES.csv", s), segment="indices")
+        m.update({k: v for k, v in idx.items() if k in ("NIFTY 50", "NIFTY BANK")})
+        if "NIFTY 50" in m:
+            m["NIFTY"] = m["NIFTY 50"]
+        if "NIFTY BANK" in m:
+            m["BANKNIFTY"] = m["NIFTY BANK"]
+        if m:
+            DIR.mkdir(parents=True, exist_ok=True)
+            f.write_text(json.dumps({"day": today, "map": m}), encoding="utf-8")
+            self._contracts.update(day=today, map=m)
+        return m
+
+    def wire(self, symbols):
+        m = self.contracts()
+        return {s: m[s] for s in list(INDICES) + list(symbols) if s in m}
+
+    def sweep(self, k, s, w, memo):
+        back = {v: x for x, v in w.items()}
+        for part in chunks(w.values(), 50):
+            r = self._post("/marketdata/marketquotes", {"instruments": [{"exchange": "NSEEQ", "instrumentId": str(i)} for i in part]}, s)
+            out = []
+            for x in (r.get("result") or r.get("data") or []) if isinstance(r, dict) else []:
+                iid = str(x.get("instrumentId") or x.get("instrument_id") or "")
+                if iid in back and num(x.get("ltp")):
+                    out.append((back[iid], {"ltp": num(x.get("ltp")), "open": num(x.get("open")), "high": num(x.get("high")),
+                                            "low": num(x.get("low")), "prev": num(x.get("close") or x.get("previousClose")),
+                                            "vol": num(x.get("volume") or x.get("tradedVolume"))}))
+            yield out
+
+    def history(self, k, s, name, tf, start, end):
+        from ps.feed import iifl as IF
+        import datetime as _dt
+        d0 = _dt.datetime.utcfromtimestamp(start + 19800).date()
+        d1 = _dt.datetime.utcfromtimestamp(end + 19800).date()
+        r = self._post("/marketdata/historicaldata", IF.history_body(name, tf, d0, d1), s)
+        rows = (r.get("result") or r.get("data") or []) if isinstance(r, dict) else []
+        if isinstance(rows, dict):
+            rows = rows.get("candles") or []
+        out = []
+        for x in rows:
+            if isinstance(x, (list, tuple)) and len(x) >= 6:
+                out.append([iso_epoch(x[0]) if isinstance(x[0], str) else int(x[0]), num(x[1]), num(x[2]), num(x[3]), num(x[4]), num(x[5]) or 0])
+            elif isinstance(x, dict):
+                t = x.get("time") or x.get("timestamp") or x.get("date")
+                out.append([iso_epoch(t) if isinstance(t, str) else int(t), num(x.get("open")), num(x.get("high")), num(x.get("low")),
+                            num(x.get("close")), num(x.get("volume")) or 0])
+        return [r for r in out if r[0] and start <= r[0] <= end]
+
+    def history_budget(self):
+        return (240, 50000)
+
+    def stream_limit(self):
+        from ps.feed.limits import stream_cap
+        return stream_cap("iifl")
+
+    def stream_run(self, k, s, names, on_tick, off, heard):
+        """One MQTT connection: subscribe every name (in batches of 150) and hand each decoded packet to on_tick."""
+        from ps.feed import iifl as IF
+        from ps.feed import mqtt as MQ
+        user, pw = IF.mqtt_login(s["token"])
+        if not user:
+            raise Refused("IIFL's login did not include a stream user name. Log in again.")
+
+        def on_message(topic, payload):
+            heard()
+            try:
+                v = IF.decode(payload)
+            except ValueError:
+                return
+            on_tick(IF.iid_of(topic), {"ltp": v["ltp"], "open": v["open"], "high": v["high"], "low": v["low"], "prev": v["prev_close"],
+                                        "vol": v["cum_volume"], "t": v["exchange_ts"] or None, "bid": v["bid"], "ask": v["ask"], "lq": v["last_qty"]})
+        cl = MQ.Client(IF.MQTT_HOST, IF.MQTT_PORT, f"ps-{s.get('client', 'app')}"[:23], user, pw, IF.KEEPALIVE, on_message=on_message,
+                       batch=IF.SUBSCRIBE_BATCH)
+        try:
+            cl.connect()
+        except MQ.MqttError as e:
+            raise Refused(f"IIFL refused the live stream: {e}") if "refused" in str(e) else ValueError(f"IIFL live stream: {e}")
+        idx = set(NSE_INDEX_TOKENS) | set(INDICES)
+        cl.subscribe([IF.topic(v, index=sym in idx) for sym, v in list(names.items())[:IF.MAX_TOPICS]])
+        stop = threading.Thread(target=lambda: (off.wait(), cl.close()), daemon=True)
+        stop.start()
+        cl.loop()
+
+
+ALL = {b.id: b for b in (Angel(), Zerodha(), Upstox(), Dhan(), Groww(), Fyers(), Kotak(), FivePaisa(), MStock(), Shoonya(), Flattrade(), Paytm(), IIFL())}

@@ -273,6 +273,13 @@ def post(path, body):
             from .feed import runtime as RT
             RT.STATE["push"]["mode"] = body["mode"]
         return {"ok": True}
+    if path == "/api/ps/public_ip":                    # the "Show my public IP" button (IIFL's static IP); asks api.ipify.org
+        from .feed import iifl as IF
+        from sm import market as MK
+        try:
+            return {"ok": True, "ip": IF.public_ip(MK.get_json), "service": "api.ipify.org"}
+        except Exception as e:
+            raise ValueError(f"Could not ask api.ipify.org for your public IP ({type(e).__name__}).")
     if path == "/api/ps/live/focus":                   # what is on screen: the open stock window and the visible rows
         from .feed import runtime as RT
         import time as _t

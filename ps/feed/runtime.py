@@ -301,10 +301,37 @@ def tag_quote(sym, q, market_open=None, frac=None):
     return {**q, "tag": f["tag"], "label": f["label"], "icon": f["icon"]}
 
 
+def login_state(bid, now=None):
+    """Is the broker logged in today, and when does that login end (brokers end daily logins overnight; the app
+    counts to 06:00 IST the next morning and asks for a new login before 09:00)."""
+    AN = _an()
+    now = now or time.time()
+    try:
+        ok = bool(AN.saved(bid) and AN._session(bid))
+    except Exception:
+        ok = False
+    if not ok:
+        ist = (now + 19800) % 86400
+        return {"logged_in": False, "ask": 7 * 3600 <= ist < 9 * 3600, "text": "Not logged in today"}
+    day0 = (now + 19800) // 86400 * 86400 - 19800
+    end = day0 + 86400 + 6 * 3600
+    left = int(end - now)
+    return {"logged_in": True, "expires": end, "left_s": left,
+            "text": f"Logged in; the login ends about 06:00 tomorrow (in {left // 3600} h {left % 3600 // 60} min)"}
+
+
 def public():
     main, others = connected()
     bm = [b.meter() for b in BG.BUDGETS.values() if b.broker in ([main] if main else []) + others]
     return {"text": STATE["text"] or ("No broker connected: prices are Yahoo's, about 15 minutes late" if not main else ""),
             "brokers": [NAMES.get(b, b) for b in STATE["brokers"]], "streamed": len(POOL.plan.streamed), "polled": len(POOL.plan.polled),
             "doubled": len(POOL.plan.doubled), "universe": len(POOL.prio), "poll_every": STATE["poll_every"],
-            "short_line": STATE["short_line"], "budgets": bm, "health": HUB.health(), "push": dict(STATE["push"])}
+            "short_line": STATE["short_line"], "budgets": bm, "health": HUB.health(), "push": dict(STATE["push"]),
+            "logins": {b: login_state(b) for b in _an().B.ALL if _safe_saved(b)}, "streaming": dict(STATE["extra"])}
+
+
+def _safe_saved(bid):
+    try:
+        return bool(_an().saved(bid))
+    except Exception:
+        return False

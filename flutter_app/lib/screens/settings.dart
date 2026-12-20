@@ -20,6 +20,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final AppState app = AppScope.read(context);
   List<Map<String, dynamic>> brokers = const [];
   Map<String, dynamic> rt = const {};
+  Map<String, dynamic> live = const {};
+  String? publicIp;
   String? pick;
   final Map<String, TextEditingController> fields = {};
   final pasted = TextEditingController();
@@ -78,7 +80,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> loadRt() async {
     try {
       final r = await app.engine.get('/api/rt/status');
-      if (mounted) setState(() => rt = r);
+      Map<String, dynamic> lv = live;
+      try {
+        lv = await app.engine.get('/api/ps/live');
+      } catch (_) {}
+      if (mounted) {
+        setState(() {
+          rt = r;
+          live = lv;
+        });
+      }
     } catch (_) {}
   }
 
@@ -260,10 +271,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (b != null) ...[
           const SizedBox(height: 8),
           Wrap(children: [
-            Pill(b['streams'] == true ? 'live stream' : 'prices polled', color: b['streams'] == true ? liveColor : null),
-            Pill(((b['history'] as List?) ?? const []).isNotEmpty ? 'history download' : 'no history download'),
-            if (b['tested'] != true) const Pill('not yet tested with a real account'),
+            // what this broker can do here: stream, history, daily prices, each marked untested until run on a real account
+            Tooltip(
+              message: b['streams'] == true ? 'Prices stream tick by tick' : 'No stream: prices are asked (polled) inside the broker\'s limits',
+              child: Pill(b['streams'] == true ? 'Stream${b['stream_tested'] == true ? '' : ' · untested'}' : 'No stream (polled)', color: b['streams'] == true ? liveColor : null),
+            ),
+            Pill(((b['history'] as List?) ?? const []).isNotEmpty ? 'History${b['history_tested'] == true ? '' : ' · untested'}' : 'No history'),
+            if (((b['history'] as List?) ?? const []).contains('1d')) const Pill('Daily prices'),
+            if (b['tested'] != true) const Tooltip(message: 'Nobody has run a full live market day with this broker yet', child: Pill('untested on a real account')),
           ]),
+          if ((live['logins'] as Map?)?[pick] != null) ...[
+            const SizedBox(height: 6),
+            Text('${((live['logins'] as Map)[pick] as Map)['text']}', style: t.textTheme.bodySmall),
+          ],
+          if ((live['streaming'] as Map?)?[pick] != null)
+            Text('Streaming ${(live['streaming'] as Map)[pick]} stocks on this broker next to the one in use', style: t.textTheme.bodySmall),
+          if (pick == 'iifl') ...[
+            const SizedBox(height: 8),
+            Text(
+              'IIFL accepts calls only from one fixed (static) public internet address registered on your IIFL app. '
+              'A home connection usually has an address that changes, so it may work one day and not the next.',
+              style: t.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 4),
+            Row(children: [
+              OutlinedButton(
+                onPressed: () async {
+                  try {
+                    final r = await app.engine.post('/api/ps/public_ip', {});
+                    if (mounted) setState(() => publicIp = 'Your public IP right now: ${r['ip']} (asked from ${r['service']})');
+                  } on ApiError catch (e) {
+                    if (mounted) setState(() => publicIp = e.message);
+                  }
+                },
+                child: const Text('Show my public IP'),
+              ),
+              const SizedBox(width: 8),
+              Flexible(child: Text(publicIp ?? 'This asks api.ipify.org, an outside service, which sees your address.', style: t.textTheme.bodySmall)),
+            ]),
+          ],
           const SizedBox(height: 8),
           for (final (i, s) in steps.indexed)
             Padding(
