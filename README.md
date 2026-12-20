@@ -28,7 +28,13 @@ Panchasutra checks NSE stocks against the 28 "panchasutra" screeners from Charti
   note (see "The stock window" below).
 - **Your own screeners:** build one with rows, or paste a Chartink scan clause, try it on today's prices, and save
   it to run with the 28 (see "Your own screeners" below).
-- **Scan and alert only.** Nothing in this app places, changes or cancels orders.
+- **Live prices every second** from any connected broker, spread across all of them by a stream pool, each price
+  tagged live, polled, delayed, last close or stale (see "Your broker" below). IIFL Capital is supported too.
+- **Paper trading only.** Nothing in this app places, changes or cancels real orders; a guard refuses every broker
+  order, position and funds address.
+
+The full description of version 0.2.0 is in [docs/APP_DESCRIPTION.md](docs/APP_DESCRIPTION.md), and what changed in
+[CHANGELOG.md](CHANGELOG.md).
 
 Every scan is kept in a local SQLite file (`data/ps/panchasutra.db`), so any result can be looked at again.
 
@@ -48,7 +54,7 @@ years of daily and six months of hourly history, which takes a while; the screen
 pip install -r requirements.txt
 python engine.py                         # the scanner on its own (no window), at http://127.0.0.1:8810
 python app.py                            # or the full Market Lab server; open http://localhost:8810/panchasutra.html
-python -m pytest -q tests                # all tests (about 285, under a minute)
+python -m pytest -q tests                # all tests (about 390, under a minute; none touch the network)
 ```
 
 ### Tests
@@ -77,6 +83,11 @@ python -m pytest -q tests                # all tests (about 285, under a minute)
 - **Stock window, Pine Script, your screeners, the AI** (`tests/test_pine.py`, `tests/test_userfilters.py`,
   `tests/test_notes_ai_charts.py`): Pine indicators against the scans' own numbers, Chartink clauses read into
   rows, crosses and "or" groups, every chart timeframe, the PDF, and the AI trained and tested on days it never saw.
+- **Live feed** (`tests/test_feed.py`, `tests/test_iifl.py`, `python -m ps.feed.soak --symbols 520`): the stream pool,
+  request budgets, candles from ticks, freshness tags, failover, the push channel, IIFL's login and MQTT decoder on
+  recorded data, and a full simulated session at 520 stocks.
+- **Paper only and offline:** a test fails if any broker order, position or funds address or topic is reachable, and
+  the whole run fails if any test tries to reach the network.
 - **App:** `flutter analyze` and `flutter test` in `flutter_app/`; `flutter test integration_test -d windows`
   clicks through every section against a running engine.
 - **Windows:** the installer workflow builds the setup, then on Windows Server 2022 and 2025 does a clean install,
@@ -115,6 +126,11 @@ To run the app from source: install Flutter, start `python engine.py`, then in `
 starts `engine.py` itself).
 
 ### Speed and smoothness
+At full size, 520 stocks: intraday scan 3.7 s, end-of-day scan 4.4 s on GitHub's runner; a simulated full session
+of live prices for 520 stocks (22 million ticks) uses 0.7% of one processor and 234 MB, with a tick reaching the app
+in 0.15 s (p50). Details: [performance at 520 stocks](docs/reports/performance_520.md) and
+[live feed soak](docs/reports/feed_soak.md). The earlier figures below are for 300 stocks.
+
 Measured with `python -m ps.speedbench --stocks 300` (300 made-up stocks, same machine), before and after the
 December polish:
 
@@ -303,25 +319,31 @@ The code is in `ps/xai.py` and needs no extra library.
 With a broker connected, prices come from that broker; Yahoo is used only where the broker cannot help, and the
 screen says so. Each stock in the results carries a **live stream** or **polled** tag.
 
-| Broker | Live stream | History download (past days, and today's earlier candles) | Run with a real account |
+| Broker | Live stream (the app fills 95% of a cap) | History download (past days, and today's earlier candles) | Run with a real account |
 |---|---|---|---|
-| Angel One | Every stock | 1, 5, 60-minute and daily | Stream yes; history not yet |
-| Zerodha | Every stock (paid Kite Connect plan) | 1, 5, 60-minute and daily (same plan) | Not yet |
-| Upstox | Up to 2,000 stocks, added here | 1, 5, 60-minute and daily | Not yet |
-| Dhan | Every stock (paid Data API plan) | 1, 5, 60-minute and daily (same plan) | Not yet |
-| Groww | None in Groww's API: polled every few seconds | 1, 5, 60-minute and daily | Not yet |
-| FYERS | 100 stocks on the free plan, 5,000 on Prime, added here; the rest polled about once a minute (free) | 1, 5, 60-minute and daily | Not yet |
-| Kotak Neo | Last price for up to 3,000 stocks, added here; polling keeps the day's high, low and volume | None in Kotak's API | Not yet |
-| 5paisa | Every stock | 1, 5, 60-minute and daily | Not yet |
-| mStock | Every stock | 1, 5, 60-minute and daily | Not yet |
-| Shoonya, Flattrade | Every stock | 1, 5 and 60-minute | Not yet |
-| Paytm Money | Not added: its API pages need a login to read | Not added, same reason | Not yet |
+| Angel One | Up to 1,000 stocks a session | 1, 5, 60-minute and daily | Stream yes; history not yet |
+| Zerodha | 3 connections × 3,000 (paid Kite Connect plan) | 1, 5, 60-minute and daily (same plan) | Not yet |
+| Upstox | 2 connections, 5,000 keys in last-price mode | 1, 5, 60-minute and daily | Not yet |
+| Dhan | 5 × 5,000 (paid Data API plan); not tick-by-tick | 1, 5, 60-minute and daily (same plan) | Not yet |
+| FYERS | 100 stocks on the free plan (the app uses 95), 5,000 on Prime; the rest polled inside the request budget | 1, 5, 60-minute and daily | Not yet |
+| IIFL Capital | Yes, over MQTT (needs a static IP registered with IIFL) | 1, 5, 60-minute and daily | Not yet |
+| Kotak Neo | 200 per request; total not published, so 200 | None in Kotak's API | Not yet |
+| 5paisa, mStock | Caps not published, so 500 | 1, 5, 60-minute and daily | Not yet |
+| Shoonya, Flattrade | Caps not published, so 500 | 1, 5 and 60-minute | Not yet |
+| Groww | None (the feed's protocol is not published): polled | 1, 5, 60-minute and daily | Not yet |
+| Paytm Money | None: polled | None | Not yet |
 
-Which stocks get a limited stream: the indices, then the stocks you list under **Settings → Which stocks get the
-live stream**, then the latest top 10 scores and today's intraday hits, then F&O stocks, then the rest. Brokers
-whose daily allowance is large download about six months of hourly and a month of 5-minute candles once a week;
-FYERS's free plan (5,000 requests a day) fills in only today's earlier candles, F&O stocks first. The FYERS stream
-follows the message layout of FYERS's own Python SDK (fyers-apiv3, MIT license).
+Only Angel One's stream has run on a real account; no other broker has. Each untested capability carries an
+"untested" badge in the app. Every limit, with its source and the date it was checked, is in `ps/feed/limits.py`.
+
+**Which stocks stream.** The stream pool spreads stocks across every connected broker: first stocks with open
+paper trades or waiting orders, then the open stock window, the Top 10, today's intraday hits, the rows on screen,
+then the rest. With room to spare, the first three stream on two brokers at once, so a silent connection (5 seconds
+without a message) hands over at once. A stock moves at most once every 30 seconds. Stocks that don't fit are polled
+within each broker's request budget (planned at 80% of its limits; FYERS's free plan at 4 a second, 40 a minute and
+4,500 a day), and the status bar says how many are live and how many polled. Every price carries a tag: live,
+polled (with its age), delayed (Yahoo), last close or stale. The FYERS stream follows the message layout of
+FYERS's own Python SDK (fyers-apiv3, MIT license); the IIFL stream uses the app's own MQTT client.
 
 ### How the filters were turned into code
 The 28 definitions are in `ps/filters/panchasutra_filters.json`, one rule per Chartink condition, and
@@ -434,10 +456,11 @@ At the very top of the dashboard you choose where prices come from: **Free data*
 | **Shoonya (Finvasia)** | Free | Every tick, live | Once a day, on the broker’s own page | Not yet |
 | **Flattrade** | Free | Every tick, live | Once a day, on the broker’s own page | Not yet |
 | **Paytm Money** | See Paytm Money's current plan | About every 3 to 5 seconds | Once a day, on the broker’s own page | Not yet |
+| **IIFL Capital** | Free Markets API (needs a static IP registered with IIFL) | Every tick, live | Once a day, on the broker’s own page | Not yet |
 
 Costs were checked in December 2026; brokers change them, so look at your broker's page before you pay for anything.
 
-**About "Tested":** Angel One has been run with a real account. The other connections are built from each broker's official documentation and checked with made-up data, but nobody has confirmed them with a real account yet. If yours works, or does not, please [open an issue](https://github.com/heysanjeevv/market-lab/issues) with the message shown in the app. **Never paste your keys in an issue.**
+**About "Tested":** only Angel One's stream has run on a real account; no other broker has. The other connections are built from each broker's official documentation and checked with recorded or made-up data. If yours works, or does not, please [open an issue](https://github.com/heysanjeevv/market-lab/issues) with the message shown in the app. **Never paste your keys in an issue.**
 
 **Brokers that ask for a login every day:** Zerodha, FYERS, Shoonya, Flattrade and Paytm Money end the session each day; that is their rule. Press the blue **Log in** button at the top, log in on the broker's own page, and you come back to Market Lab. If the browser does not come back by itself, copy the address it shows and paste it in the box in the panel.
 
