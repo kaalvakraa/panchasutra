@@ -12,6 +12,7 @@ import 'package:panchasutra/api.dart';
 import 'package:panchasutra/main.dart';
 import 'package:panchasutra/scroll.dart';
 import 'package:panchasutra/state.dart';
+import 'package:panchasutra/ui_state.dart';
 
 Map<String, dynamic> fixture(String name) => jsonDecode(File('test/fixtures/$name.json').readAsStringSync()) as Map<String, dynamic>;
 
@@ -297,6 +298,7 @@ class Fake {
 }
 
 Future<(AppState, Fake)> pumpApp(WidgetTester t) async {
+  UiState.reset();   // each test starts as a first run: Market Lab, nothing folded
   t.view.physicalSize = const Size(1500, 1000);
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
@@ -743,5 +745,33 @@ void main() {
     expect(find.textContaining('Market Lab'), findsWidgets);
     await t.tap(find.text('Close'));
     await t.pumpAndSettle();
+  });
+
+  testWidgets('Ctrl+K searches a stock from anywhere and ? lists the shortcuts', (t) async {
+    await pumpApp(t);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await t.pumpAndSettle();
+    expect(find.text('Search a stock by name or symbol'), findsOneWidget);
+    await t.enterText(find.byType(TextField).last, 'TATA');
+    await t.pump(const Duration(milliseconds: 300));
+    await t.pumpAndSettle();
+    expect(find.text('TATAMOTORS'), findsOneWidget);
+    expect(find.text('Paper trade'), findsOneWidget);
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pumpAndSettle();
+    expect(find.text('Search a stock by name or symbol'), findsNothing);
+    await t.sendKeyEvent(LogicalKeyboardKey.slash, character: '?');
+    await t.pumpAndSettle();
+    expect(find.text('Keyboard shortcuts'), findsOneWidget);
+    expect(find.text('Search for a stock from anywhere'), findsOneWidget);
+  });
+
+  testWidgets('the app opens on the section used last time', (t) async {
+    await pumpApp(t);
+    await t.tap(find.text('Health'));
+    await t.pumpAndSettle();
+    expect(UiState.get<int>('tab'), 7);
   });
 }

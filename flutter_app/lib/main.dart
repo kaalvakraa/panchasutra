@@ -15,9 +15,11 @@ import 'screens/score.dart';
 import 'screens/health.dart';
 import 'screens/settings.dart';
 import 'scroll.dart';
+import 'shortcuts.dart';
 import 'state.dart';
 import 'theme.dart';
 import 'tray.dart';
+import 'ui_state.dart';
 import 'widgets.dart';
 
 void main() => runApp(const PanchasutraApp());
@@ -143,7 +145,7 @@ class Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> {
-  int tab = 0;
+  int tab = (UiState.get<int>('tab') ?? 0).clamp(0, 8);
 
   static const _dests = [
     NavigationRailDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: Text('Market Lab')),
@@ -158,7 +160,10 @@ class _ShellState extends State<Shell> {
   ];
 
   void _go(int i) {
-    if (i != tab && i >= 0 && i < _dests.length) setState(() => tab = i);
+    if (i != tab && i >= 0 && i < _dests.length) {
+      setState(() => tab = i);
+      UiState.set('tab', i);
+    }
   }
 
   @override
@@ -169,10 +174,15 @@ class _ShellState extends State<Shell> {
     return CallbackShortcuts(
       bindings: {
         for (var i = 0; i < _dests.length && i < 9; i++) SingleActivator(LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i), control: true): () => _go(i),
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () => showStockSearch(context),
       },
       child: Focus(
         autofocus: true,
         onKeyEvent: (_, ev) {
+          if (ev is KeyDownEvent && ev.character == '?' && !typing()) {
+            showShortcutSheet(context);
+            return KeyEventResult.handled;
+          }
           if ((ev is KeyDownEvent || ev is KeyRepeatEvent) && scrollKeys.contains(ev.logicalKey) && !HardwareKeyboard.instance.isControlPressed) {
             return ScrollAreaState.handleKey(ev.logicalKey) ? KeyEventResult.handled : KeyEventResult.ignored;
           }

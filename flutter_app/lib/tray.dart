@@ -9,6 +9,7 @@ import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'state.dart';
+import 'ui_state.dart';
 
 class AppTray with WindowListener, TrayListener {
   AppTray(this.app, this.navigator);
@@ -23,6 +24,7 @@ class AppTray with WindowListener, TrayListener {
     try {
       await windowManager.ensureInitialized();
       await windowManager.setPreventClose(true);
+      await _restoreBounds();
       windowManager.addListener(this);
       trayManager.addListener(this);
       await trayManager.setIcon('assets/tray_icon.ico');
@@ -37,6 +39,37 @@ class AppTray with WindowListener, TrayListener {
       // no tray on this system: closing the window simply quits
     }
   }
+
+  /// Put the window back where it was last time, if that place is still on a screen of a sensible size.
+  Future<void> _restoreBounds() async {
+    final b = UiState.get<Map>('window');
+    if (b == null) return;
+    final w = (b['w'] as num?)?.toDouble(), h = (b['h'] as num?)?.toDouble();
+    final x = (b['x'] as num?)?.toDouble(), y = (b['y'] as num?)?.toDouble();
+    if (w == null || h == null || w < 800 || h < 560) return;
+    await windowManager.setSize(Size(w, h));
+    if (x != null && y != null && x > -100 && y > -50) await windowManager.setPosition(Offset(x, y));
+    if (b['max'] == true) await windowManager.maximize();
+  }
+
+  Future<void> _saveBounds() async {
+    try {
+      final r = await windowManager.getBounds();
+      UiState.set('window', {'x': r.left, 'y': r.top, 'w': r.width, 'h': r.height, 'max': await windowManager.isMaximized()});
+    } catch (_) {}
+  }
+
+  @override
+  void onWindowResized() => _saveBounds();
+
+  @override
+  void onWindowMoved() => _saveBounds();
+
+  @override
+  void onWindowMaximize() => _saveBounds();
+
+  @override
+  void onWindowUnmaximize() => _saveBounds();
 
   Map<String, dynamic> get _today => Map<String, dynamic>.from(app.status['today'] as Map? ?? const {});
 
@@ -93,6 +126,7 @@ class AppTray with WindowListener, TrayListener {
 
   Future<void> _quit() async {
     _watch?.cancel();
+    UiState.flush();
     app.engine.stop();
     try {
       await trayManager.destroy();

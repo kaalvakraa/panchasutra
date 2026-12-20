@@ -8,6 +8,7 @@ import '../stock_window.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../trade.dart';
+import '../ui_state.dart';
 import '../widgets.dart';
 
 class ScoreScreen extends StatefulWidget {
@@ -17,7 +18,7 @@ class ScoreScreen extends StatefulWidget {
 }
 
 class _ScoreScreenState extends State<ScoreScreen> {
-  String kind = 'eod';
+  String kind = UiState.get<String>('top10_kind') ?? 'eod';
   Map<String, dynamic>? data;
   String? error;
   bool loading = false;
@@ -106,6 +107,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
           showSelectedIcon: false,
           onSelectionChanged: (s) {
             setState(() => kind = s.first);
+            UiState.set('top10_kind', s.first);
             load();
           },
         ),
@@ -136,7 +138,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
                                     margin: EdgeInsets.zero,
                                     child: Padding(
                                         padding: const EdgeInsets.all(Gap.lg),
-                                        child: _Detail(entries[i], compact: true, quote: live.quotes['${entries[i]['symbol']}'], onTrade: () => trade(entries[i])))),
+                                        child: _Detail(entries[i], compact: true, kindTf: kind == 'eod' ? '1d' : '5m', quote: live.quotes['${entries[i]['symbol']}'], onTrade: () => trade(entries[i])))),
                               ),
                             ),
                           );
@@ -160,6 +162,19 @@ class _ScoreScreenState extends State<ScoreScreen> {
                                     if (ev.logicalKey == LogicalKeyboardKey.arrowUp) {
                                       _move(entries, -1);
                                       return KeyEventResult.handled;
+                                    }
+                                    // Enter opens the chart, P the paper ticket, for the selected stock
+                                    final cur = sel;
+                                    if (ev is KeyDownEvent) {
+                                      if (ev.logicalKey == LogicalKeyboardKey.enter || ev.logicalKey == LogicalKeyboardKey.numpadEnter) {
+                                        openStockWindow(context, '${cur['symbol']}', tf: kind == 'eod' ? '1d' : '5m',
+                                            sub: 'Top 10 #${cur['rank']} · ${directionWord(cur['direction'] as String?)}');
+                                        return KeyEventResult.handled;
+                                      }
+                                      if (ev.logicalKey == LogicalKeyboardKey.keyP) {
+                                        trade(cur);
+                                        return KeyEventResult.handled;
+                                      }
                                     }
                                     return KeyEventResult.ignored;
                                   },
@@ -193,7 +208,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
                                     key: PageStorageKey('detail-${sel['symbol']}'),
                                     controller: sc,
                                     padding: const EdgeInsets.all(Gap.xl),
-                                    child: _Detail(sel, quote: live.quotes['${sel['symbol']}'], onTrade: () => trade(sel)),
+                                    child: _Detail(sel, kindTf: kind == 'eod' ? '1d' : '5m', quote: live.quotes['${sel['symbol']}'], onTrade: () => trade(sel)),
                                   ),
                                 ),
                               ),
@@ -315,8 +330,11 @@ class _Meter extends StatelessWidget {
 /// then why it ranks here (each matched filter with its two main conditions, all of them on a click), and the
 /// model's view (SHAP), folded.
 class _Detail extends StatelessWidget {
-  const _Detail(this.e, {this.compact = false, this.quote, this.onTrade});
+  const _Detail(this.e, {this.compact = false, this.quote, this.onTrade, this.kindTf = '1d'});
   final Map<String, dynamic> e;
+
+  /// The chart opens on the scan's timeframe: daily for end of day, 5 minutes for intraday.
+  final String kindTf;
   final bool compact;
   final Map<String, dynamic>? quote;
   final VoidCallback? onTrade;
@@ -336,13 +354,13 @@ class _Detail extends StatelessWidget {
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: Gap.md, runSpacing: Gap.xs, children: [
-              StockLink('${e['symbol']}',
+              StockLink('${e['symbol']}', tf: kindTf,
                   sub: 'Top 10 #${e['rank']} · ${directionWord(e['direction'] as String?)}', style: compact ? t.textTheme.titleMedium : t.textTheme.headlineSmall),
               TickingPrice(ltp, prefix: '₹', style: (compact ? t.textTheme.titleSmall : t.textTheme.titleLarge)?.copyWith(fontWeight: FontWeight.w600)),
-              if (chg != null) Text('${chg >= 0 ? '+' : ''}${chg.toStringAsFixed(2)}% today', style: TextStyle(color: chg >= 0 ? Palette.bull : Palette.bear, fontFeatures: tabular)),
+              if (chg != null) Text('${chg >= 0 ? '▲ ' : '▼ '}${fmtPct(chg)} today', style: TextStyle(color: chg >= 0 ? Palette.bull : Palette.bear, fontFeatures: tabular)),
               if (quote != null) SourceDot.of(quote, label: true) else SourcePill('${e['symbol']}'),
               OutlinedButton.icon(
-                onPressed: () => openStockWindow(context, '${e['symbol']}', sub: 'Top 10 #${e['rank']} · ${directionWord(e['direction'] as String?)}'),
+                onPressed: () => openStockWindow(context, '${e['symbol']}', tf: kindTf, sub: 'Top 10 #${e['rank']} · ${directionWord(e['direction'] as String?)}'),
                 style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
                 icon: const Icon(Icons.candlestick_chart_outlined, size: 16),
                 label: const Text('Chart'),

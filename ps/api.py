@@ -148,7 +148,7 @@ def scan_view(kind, scan_id=None):
         if f["scan"] != kind:
             continue
         hs = [h for h in hits if h["filter_id"] == f["id"]]
-        groups.append({"id": f["id"], "title": f["title"], "bias": f["bias"], "timeframe": TFL.get(f["timeframe"]), "enabled": f["enabled"],
+        groups.append({"id": f["id"], "title": f["title"], "bias": f["bias"], "timeframe": TFL.get(f["timeframe"]), "tf": f["timeframe"], "enabled": f["enabled"],
                        "rank_by": f.get("rank_by"), "hits": [{"symbol": h["symbol"], "close": h["details"].get("close"), "rank_value": h["rank_value"],
                                                              "is_new": bool(h["is_new"]), "conditions": h["details"]["conditions"],
                                                              "bar_time": h["details"].get("bar_time"),

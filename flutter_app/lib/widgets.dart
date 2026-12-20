@@ -9,12 +9,87 @@ const bullColor = Palette.bull;
 const bearColor = Palette.bear;
 const liveColor = Palette.live;
 
+/// Indian digit grouping: 1,23,45,678.50 (the last three digits, then pairs).
 String fmtNum(Object? v, [int digits = 2]) {
   if (v is! num) return '';
-  final s = v.toStringAsFixed(digits);
+  final neg = v < 0;
+  final s = v.abs().toStringAsFixed(digits);
   final parts = s.split('.');
-  final whole = parts[0].replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]},');
-  return parts.length > 1 ? '$whole.${parts[1]}' : whole;
+  var whole = parts[0];
+  if (whole.length > 3) {
+    final head = whole.substring(0, whole.length - 3);
+    final tail = whole.substring(whole.length - 3);
+    whole = '${head.replaceAllMapped(RegExp(r'(\d)(?=(\d{2})+$)'), (m) => '${m[1]},')},$tail';
+  }
+  final out = parts.length > 1 ? '$whole.${parts[1]}' : whole;
+  return neg ? '-$out' : out;
+}
+
+/// Rupees: "₹1,23,456.50"; with [compact], large values as lakh and crore ("₹12.35 L", "₹4.20 Cr").
+String fmtInr(Object? v, {bool compact = false, int digits = 2}) {
+  if (v is! num) return '';
+  final sign = v < 0 ? '-' : '';
+  final a = v.abs();
+  if (compact && a >= 1e7) return '$sign₹${(a / 1e7).toStringAsFixed(2)} Cr';
+  if (compact && a >= 1e5) return '$sign₹${(a / 1e5).toStringAsFixed(2)} L';
+  return '$sign₹${fmtNum(a, digits)}';
+}
+
+/// A percentage to two decimals with its sign: "+1.25%".
+String fmtPct(Object? v, {bool sign = true}) {
+  if (v is! num) return '';
+  return '${sign && v > 0 ? '+' : ''}${v.toStringAsFixed(2)}%';
+}
+
+/// How long ago, from seconds: "3 s ago", "4 min ago", "2 h ago".
+String fmtAge(Object? seconds) {
+  if (seconds is! num || seconds < 0) return '';
+  final s = seconds.round();
+  if (s < 60) return '$s s ago';
+  if (s < 3600) return '${s ~/ 60} min ago';
+  if (s < 86400) return '${s ~/ 3600} h ago';
+  return '${s ~/ 86400} d ago';
+}
+
+/// An epoch time as Indian market time with seconds: "14:05:09 IST" (IST has no daylight saving, so +5:30 always).
+String fmtClock(Object? epoch, {bool seconds = true}) {
+  if (epoch is! num) return '';
+  final d = DateTime.fromMillisecondsSinceEpoch((epoch * 1000).round(), isUtc: true).add(const Duration(hours: 5, minutes: 30));
+  String two(int x) => x.toString().padLeft(2, '0');
+  return '${two(d.hour)}:${two(d.minute)}${seconds ? ':${two(d.second)}' : ''} IST';
+}
+
+/// Plain-English meanings of the abbreviations the app shows, for tooltips.
+const glossary = <String, String>{
+  'ADX': 'Average Directional Index: how strong a trend is, whatever its direction (above 20 to 25 means a trend).',
+  'DMI': 'Directional Movement Index: +DI above -DI means buyers lead; a crossover is a change in who leads.',
+  'GFS': 'Grandfather-father-son: the same RSI check on three timeframes (month, week, day or hour).',
+  'NR4': 'Narrow range 4: today\'s high-to-low range is the smallest of the last 4 days, often before a big move.',
+  'NR7': 'Narrow range 7: the smallest daily range of the last 7 days.',
+  'NR21': 'Narrow range 21: the smallest daily range of the last 21 days.',
+  'PDH': 'Previous day high.',
+  'PDL': 'Previous day low.',
+  'BOS': 'Break of structure: price moved past the last swing high (or low).',
+  'FVG': 'Fair value gap: a gap between three candles that price often comes back to fill.',
+  'R multiple': 'Profit or loss measured in units of the risk taken: +2R means twice what you risked.',
+  'AUC': 'Area under the curve: 0.5 is a coin toss, 1.0 is perfect. Above 0.55 is a weak but real edge.',
+  'RSI': 'Relative Strength Index (14 days): above 70 is stretched up, below 30 stretched down.',
+  'EMA': 'Exponential moving average: an average that weights recent prices more.',
+  'VWAP': 'Volume-weighted average price for the day.',
+  'SHAP': 'A way to show which inputs pushed a model\'s estimate up or down.',
+  'F&O': 'Futures and options: the about 220 NSE stocks with derivatives.',
+  'EOD': 'End of day: after the 15:30 close.',
+  'T1': 'First target.',
+  'T2': 'Second target.',
+  'P&L': 'Profit and loss.',
+};
+
+/// The glossary entry for the first known abbreviation inside [text], if any.
+String? glossaryFor(String text) {
+  for (final e in glossary.entries) {
+    if (RegExp('(^|[^A-Za-z])${RegExp.escape(e.key)}(\$|[^A-Za-z0-9])').hasMatch(text)) return '${e.key}: ${e.value}';
+  }
+  return null;
 }
 
 /// "2026-12-16 15:25" style times from the engine, shown as "16 Dec, 3:25 PM".
@@ -52,12 +127,21 @@ List<String> linksIn(String? html) =>
     RegExp(r'href="(https://[^"]+)"').allMatches(html ?? '').map((m) => m.group(1)!).toList();
 
 class Pill extends StatelessWidget {
-  const Pill(this.text, {super.key, this.color});
+  const Pill(this.text, {super.key, this.color, this.tooltip});
   final String text;
   final Color? color;
 
+  /// Shown on hover; when null, an abbreviation in the text (ADX, NR7, GFS...) explains itself.
+  final String? tooltip;
+
   @override
   Widget build(BuildContext context) {
+    final tip = tooltip ?? glossaryFor(text);
+    final pill = _pill();
+    return tip == null ? pill : Tooltip(message: tip, child: pill);
+  }
+
+  Widget _pill() {
     final c = color ?? Palette.text2;
     return Container(
       margin: const EdgeInsets.only(right: 6, top: 2, bottom: 2),
@@ -78,8 +162,8 @@ class BiasPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => switch (bias) {
-        'bull' => const Pill('bullish', color: bullColor),
-        'bear' => const Pill('bearish', color: bearColor),
+        'bull' => const Pill('▲ bullish', color: bullColor),
+        'bear' => const Pill('▼ bearish', color: bearColor),
         _ => const Pill('neutral'),
       };
 }

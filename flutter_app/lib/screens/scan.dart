@@ -7,6 +7,7 @@ import '../stock_window.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../trade.dart';
+import '../ui_state.dart';
 import '../widgets.dart';
 import 'score.dart' show TradeTag;
 
@@ -100,7 +101,7 @@ class _ScanScreenState extends State<ScanScreen> {
   }
 
   // what the list shows: which filters are folded, which stocks are opened, and the search
-  final Set<int> folded = {};
+  late final Set<int> folded = {...?UiState.get<List>('folded_${widget.kind}')?.whereType<int>()};
   final Set<String> opened = {};
   bool hideEmpty = false;
   String query = '';
@@ -287,7 +288,10 @@ class _ScanScreenState extends State<ScanScreen> {
         g,
         count: r.count,
         folded: folded.contains(id),
-        onTap: () => setState(() => folded.contains(id) ? folded.remove(id) : folded.add(id)),
+        onTap: () {
+          setState(() => folded.contains(id) ? folded.remove(id) : folded.add(id));
+          UiState.set('folded_${widget.kind}', folded.toList());
+        },
       );
     }
     if (r.empty) {
@@ -306,6 +310,7 @@ class _ScanScreenState extends State<ScanScreen> {
       onTrade: () => trade(r.hit!, g),
       infoOnly: widget.kind == 'intraday' ? (data?['info_only'] as String?) : null,
       sub: '${widget.kind == 'eod' ? 'End of day' : 'Intraday'} · #${g['id']} ${g['title']}',
+      tf: (g['tf'] as String?) ?? (widget.kind == 'eod' ? '1d' : '5m'),
     );
   }
 }
@@ -454,12 +459,15 @@ class _GroupHeading extends StatelessWidget {
 }
 
 class _HitRow extends StatelessWidget {
-  const _HitRow(this.h, {this.rankBy, this.quote, required this.open, required this.onTap, required this.onTrade, this.sub, this.infoOnly});
+  const _HitRow(this.h, {this.rankBy, this.quote, required this.open, required this.onTap, required this.onTrade, this.sub, this.infoOnly, this.tf});
   final Map<String, dynamic> h;
 
   /// After the intraday cutoff (15:15): why this signal is information only (no paper ticket opens).
   final String? infoOnly;
   final String? rankBy, sub;
+
+  /// The filter's timeframe: the chart opens on it.
+  final String? tf;
   final Map<String, dynamic>? quote;
   final bool open;
   final VoidCallback onTap, onTrade;
@@ -512,9 +520,9 @@ class _HitRow extends StatelessWidget {
                       children: [
                         Padding(
                           padding: const EdgeInsets.only(right: Gap.sm),
-                          child: StockLink('${h['symbol']}', sub: sub, style: const TextStyle(fontWeight: FontWeight.w600)),
+                          child: StockLink('${h['symbol']}', sub: sub, tf: tf, style: const TextStyle(fontWeight: FontWeight.w600)),
                         ),
-                        if (plan != null) Pill(sell ? 'sell' : 'buy', color: sell ? Palette.bear : Palette.bull),
+                        if (plan != null) Pill(sell ? '▼ sell' : '▲ buy', color: sell ? Palette.bear : Palette.bull),
                         if (quote == null) SourcePill('${h['symbol']}'),
                         if (h['is_new'] == true) const Pill('new', color: liveColor),
                         if (h['forming'] == true)

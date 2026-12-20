@@ -14,31 +14,33 @@ import 'theme.dart';
 import 'widgets.dart';
 
 /// Opens the chart window for [symbol]. [sub] is the line under the name (which screener found it, for instance).
-Future<void> openStockWindow(BuildContext context, String symbol, {String? sub, String? strat}) {
+/// [tf] opens the chart on a timeframe: the scan's own ('5m', '15m', '1h', '1d'); the page's default otherwise.
+Future<void> openStockWindow(BuildContext context, String symbol, {String? sub, String? strat, String? tf}) {
   final engine = AppScope.read(context).engine;   // dialogs sit above the app's scope, so the engine is handed over
   engine.post('/api/ps/live/focus', {'window': symbol}).catchError((_) => <String, dynamic>{});   // stream it first
   return showDialog<void>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.55),
-    builder: (_) => StockWindow(engine: engine, symbol: symbol, sub: sub, strat: strat),
+    builder: (_) => StockWindow(engine: engine, symbol: symbol, sub: sub, strat: strat, tf: tf),
   ).whenComplete(() => engine.post('/api/ps/live/focus', {'window': null}).catchError((_) => <String, dynamic>{}));
 }
 
 /// The stock window's page on the engine (path and query; opened through a one-time sign-in code).
-String stockWindowPath(String symbol, {String? sub, String? strat}) {
-  final q = <String, String>{'sym': symbol, 'theme': 'dark', 'sub': ?sub, 'strat': ?strat};
+String stockWindowPath(String symbol, {String? sub, String? strat, String? tf}) {
+  final t = tf == null ? null : (const {'1h': '60m', '60m': '60m'}[tf] ?? tf);   // the page calls the hourly chart 60m
+  final q = <String, String>{'sym': symbol, 'theme': 'dark', 'sub': ?sub, 'strat': ?strat, 'tf': ?t};
   return Uri(path: '/stock.html', queryParameters: q).toString();
 }
 
 class StockWindow extends StatefulWidget {
-  const StockWindow({super.key, required this.engine, required this.symbol, this.sub, this.strat});
+  const StockWindow({super.key, required this.engine, required this.symbol, this.sub, this.strat, this.tf});
   final Engine engine;
   final String symbol;
 
   /// The open window's WebView, for the automated click-through (integration test) only.
   @visibleForTesting
   static WebviewController? testController;
-  final String? sub, strat;
+  final String? sub, strat, tf;
   @override
   State<StockWindow> createState() => _StockWindowState();
 }
@@ -49,7 +51,7 @@ class _StockWindowState extends State<StockWindow> {
   bool loading = true;
   String? error;
 
-  String get path => stockWindowPath(widget.symbol, sub: widget.sub, strat: widget.strat);
+  String get path => stockWindowPath(widget.symbol, sub: widget.sub, strat: widget.strat, tf: widget.tf);
   Future<String> signed() => widget.engine.signedUrl(path);
 
   @override
@@ -169,9 +171,9 @@ class _StockWindowState extends State<StockWindow> {
 
 /// A stock's name that opens its chart window when clicked.
 class StockLink extends StatelessWidget {
-  const StockLink(this.symbol, {super.key, this.sub, this.style, this.strat});
+  const StockLink(this.symbol, {super.key, this.sub, this.style, this.strat, this.tf});
   final String symbol;
-  final String? sub, strat;
+  final String? sub, strat, tf;
   final TextStyle? style;
 
   @override
@@ -180,7 +182,7 @@ class StockLink extends StatelessWidget {
       message: 'Open the chart of $symbol',
       child: InkWell(
         borderRadius: BorderRadius.circular(Radii.sm),
-        onTap: () => openStockWindow(context, symbol, sub: sub, strat: strat),
+        onTap: () => openStockWindow(context, symbol, sub: sub, strat: strat, tf: tf),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
           child: Row(

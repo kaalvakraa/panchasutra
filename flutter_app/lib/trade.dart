@@ -175,7 +175,7 @@ class LiveQuotes extends ChangeNotifier {
       'live' => (Palette.bull, '●', 'live', 'On a live broker stream with a healthy connection. The age is when the stock last traded.'),
       'polled' => (Palette.live, '◷', 'polled', 'A price asked from your broker (a snapshot), with its age. Your plan streams a limited number of stocks.'),
       'delayed' => (Palette.warn, '◔', 'delayed', "Yahoo Finance's price, about 15 minutes late."),
-      'stale' => (Palette.bear, '▲', 'stale', 'Subscribed, but the stream is unhealthy or this stock has not ticked for a minute while most others did.'),
+      'stale' => (Palette.bear, '⚠', 'stale', 'Subscribed, but the stream is unhealthy or this stock has not ticked for a minute while most others did.'),
       _ => (Palette.muted, '■', 'last close', 'Outside market hours, or no price for today yet.'),
     };
 
@@ -262,7 +262,7 @@ class _TickingPriceState extends State<TickingPrice> {
   }
 }
 
-/// Profit or loss in rupees, green or red, with a sign.
+/// Profit or loss in rupees, with ▲ or ▼, a sign and the long or short colour.
 class Pnl extends StatelessWidget {
   const Pnl(this.value, {super.key, this.pct, this.style});
   final num? value;
@@ -274,7 +274,8 @@ class Pnl extends StatelessWidget {
     final v = value ?? 0;
     final c = v > 0 ? Palette.bull : (v < 0 ? Palette.bear : Palette.text2);
     final sign = v > 0 ? '+' : (v < 0 ? '−' : '');
-    final txt = '$sign₹${fmtNum(v.abs())}${pct != null ? '  ($sign${fmtNum(pct!.abs())}%)' : ''}';
+    final arrow = v > 0 ? '▲ ' : (v < 0 ? '▼ ' : '');
+    final txt = '$arrow$sign₹${fmtNum(v.abs())}${pct != null ? '  ($sign${fmtNum(pct!.abs())}%)' : ''}';
     return Text(txt, style: (style ?? const TextStyle()).copyWith(color: c, fontFeatures: tabular, fontWeight: FontWeight.w600));
   }
 }

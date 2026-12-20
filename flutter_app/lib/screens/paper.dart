@@ -329,7 +329,7 @@ class _PaperScreenState extends State<PaperScreen> {
   }
 
   Widget _stock(ThemeData t, Map<String, dynamic> tr) => Row(children: [
-        Pill(tr['side'] == 'sell' ? 'SELL' : 'BUY', color: tr['side'] == 'sell' ? Palette.bear : Palette.bull),
+        Pill(tr['side'] == 'sell' ? '▼ SELL' : '▲ BUY', color: tr['side'] == 'sell' ? Palette.bear : Palette.bull),
         Flexible(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text('${tr['symbol']}', style: const TextStyle(fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis),

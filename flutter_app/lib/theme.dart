@@ -14,8 +14,10 @@ abstract final class Palette {
   static const text2 = Color(0xFFA3ADC2);
   static const muted = Color(0xFF8691A6);
   static const accent = Color(0xFF7AA2FF);
-  static const bull = Color(0xFF34D399);
-  static const bear = Color(0xFFF87171);
+  // Long and short: teal and orange rather than green and red, so the two stay apart with red-green colour
+  // blindness (deuteranopia, protanopia). Always shown with ▲ or ▼ too, never colour alone.
+  static const bull = Color(0xFF2DD4BF);
+  static const bear = Color(0xFFFB923C);
   static const live = Color(0xFF60A5FA);
   static const warn = Color(0xFFFBBF24);
 
