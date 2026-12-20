@@ -27,6 +27,7 @@ import pandas as pd
 from sm import market as M
 
 from . import data as D
+from . import engine as E
 from . import scanner as SC
 
 BASE = "https://chartink.com"
@@ -314,10 +315,102 @@ def run(days=0, csv_dir=None, only=None, log=print):
                 vr = compare(ck_set, va, lists[fid])
                 vr["recall"] = vr["both"] / judged if judged else None
                 report.setdefault("variants", {}).setdefault(fid, {"reading": VARIANTS[fid][0], "days": {}})["days"][dd.isoformat()] = vr
+    report["gaps"] = gap_causes(report, byid)
     report["shift"] = shift_check(by_day, ours_by_day)
     report["live_vs_backtest"] = {fid: _jaccard(live[fid], b[max(b)]) | {"day": max(b).isoformat()}
                                   for fid, b in back.items() if b and fid in live}
     return report
+
+
+NEAR = 0.01          # a condition within 1% of its threshold could flip on a small difference in the price data
+
+
+def _frames_on(sym, day, tfs):
+    orig = D._load
+    D._load = lambda s, tf: _cut(orig(s, tf), day, tf != "1d")
+    try:
+        return D.frames(sym, tfs, today=day)
+    finally:
+        D._load = orig
+
+
+def _margin(r):
+    v = r.get("values") or {}
+    if "lhs" in v and "rhs" in v and v["lhs"] is not None and v["rhs"] is not None:
+        return abs(v["lhs"] - v["rhs"]) / max(abs(v["rhs"]), 1e-9)
+    if "lhs" in v and "lo" in v:
+        return min(abs(v["lhs"] - v["lo"]), abs(v["lhs"] - v["hi"])) / max(abs(v["hi"]), 1e-9)
+    return None
+
+
+def _label(text):
+    """A condition's wording without its numbers: "RSI 14 57.9 > 58" -> "RSI 14 > 58"-ish, good enough to group by."""
+    return re.sub(r"\s+", " ", re.sub(r"(?<![A-Za-z(])-?\d+(\.\d+)?(?![\d)])", "", text)).strip()[:90]
+
+
+def gap_causes(rep, byid, per_filter_cap=60):
+    """Why the app and Chartink disagree, per filter, from the disagreeing stocks themselves.
+
+    For Chartink's stocks the app missed: which of the app's conditions failed, and how often it failed by less than
+    1% (a small price difference, not a different rule). For the app's extra stocks: how many passed every condition
+    with one of them within 1% of its threshold. Chartink's data (NSE's official close and volume) and the Yahoo
+    prices this check uses differ slightly, so near misses point at the data; far misses point at the rule."""
+    out = {}
+    for fid, f in rep["filters"].items():
+        flt = byid.get(fid)
+        if not flt or flt["scan"] != "eod":
+            continue
+        tfs = E.timeframes(flt)
+        miss, extra, n_miss, n_extra, near_miss, near_extra = {}, 0, 0, 0, 0, 0
+        for day, r in sorted(f["days"].items()):
+            if day >= rep["today"]:
+                continue
+            dd = dt.date.fromisoformat(day)
+            nop = set(r.get("no_prices", []))
+            for side in ("only_chartink", "only_ours"):
+                for sym in r[side]:
+                    if sym in nop or (n_miss if side == "only_chartink" else n_extra) >= per_filter_cap:
+                        continue
+                    try:
+                        ev = E.evaluate(_frames_on(sym, dd, tfs), flt)
+                    except Exception:
+                        continue
+                    if side == "only_chartink":
+                        n_miss += 1
+                        fails = [c for c in ev["conditions"] if c["ok"] is False]
+                        if not fails:
+                            continue
+                        for c in fails:
+                            miss[_label(c["text"])] = miss.get(_label(c["text"]), 0) + 1
+                        m = [_margin(c) for c in fails]
+                        if len(fails) == 1 and m[0] is not None and m[0] < NEAR:
+                            near_miss += 1
+                    else:
+                        n_extra += 1
+                        ms = [x for x in (_margin(c) for c in ev["conditions"]) if x is not None]
+                        if ms and min(ms) < NEAR:
+                            near_extra += 1
+        if not (n_miss or n_extra):
+            continue
+        top = sorted(miss.items(), key=lambda kv: -kv[1])[:2]
+        out[fid] = {"missed": n_miss, "missed_near": near_miss, "missed_fails": [{"condition": k, "stocks": v} for k, v in top],
+                    "extra": n_extra, "extra_near": near_extra}
+    return out
+
+
+def gap_text(g):
+    """One plain sentence from gap_causes for a filter."""
+    parts = []
+    if g.get("missed"):
+        if g["missed_fails"]:
+            c = g["missed_fails"][0]
+            parts.append(f"of {g['missed']} stocks Chartink listed and the app didn't, {c['stocks']} failed \"{c['condition']}\" "
+                         f"on the app's prices, {g['missed_near']} by less than 1%")
+        else:
+            parts.append(f"{g['missed']} stocks Chartink listed pass every condition on the app's prices today (a different day's data)")
+    if g.get("extra"):
+        parts.append(f"of {g['extra']} stocks only the app listed, {g['extra_near']} had a condition within 1% of its threshold")
+    return "; ".join(parts) + "." if parts else ""
 
 
 def last_session(now):
@@ -352,6 +445,9 @@ def per_filter(rep):
         tot["both"] += b
     overall = {"recall": round(tot["both"] / tot["chartink"], 3) if tot["chartink"] else None,
                "precision": round(tot["both"] / tot["ours"], 3) if tot["ours"] else None, **tot}
+    for fid, g in (rep.get("gaps") or {}).items():
+        if str(fid) in out:
+            out[str(fid)]["gap"] = gap_text(g)
     return {"date": rep.get("today"), "filters": out, "overall": overall, "segments": rep.get("segments"), "our_lists": rep.get("our_lists")}
 
 
@@ -472,6 +568,10 @@ def summarize(rep):
         pct = lambda a, b: f"{a / b:.0%}" if b else "-"
         lines.append(f"- #{fid} read with {v['reading']}: Chartink {c1}, ours {u1}, both {b1}, recall {pct(b1, c1)}, "
                      f"precision {pct(b1, u1)} (as written: recall {pct(b0, c0)}, precision {pct(b0, u0)})")
+    gaps = rep.get("gaps") or {}
+    if gaps:
+        lines += ["", "Why they disagree (from the disagreeing stocks, on the prices this check uses):"]
+        lines += [f"- #{fid}: {gap_text(g)}" for fid, g in sorted(gaps.items()) if gap_text(g)]
     sh = rep.get("shift") or {}
     if sh:
         lines += ["", "Day alignment check (all filters): " + ", ".join(

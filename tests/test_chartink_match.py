@@ -105,3 +105,27 @@ def test_day_alignment_check_spots_a_one_day_shift():
 def test_describes_an_answer_shape():
     lines = CM.describe({"metaData": [{"tradeTimes": [1, 2]}], "aggregatedStockList": [["A", "B"]]})
     assert lines[0] == "answer: dict with 2 keys" and any("tradeTimes" in x for x in lines)
+
+
+def test_gap_causes_name_the_failing_condition(monkeypatch):
+    flt = {"id": 1, "title": "Close up", "scan": "eod", "universe": "fno_stocks", "timeframe": "1d", "bias": "bull",
+           "all": [{"field": "d.close", "op": ">", "ref": "d.close[-1]"}]}
+    d = walk(300, start="2025-10-01", seed=77)
+    d.index = pd.DatetimeIndex(d.index)
+    day = d.index[-2].date()
+    d = d[d.index.date <= day]
+    down = d["close"].iloc[-1] <= d["close"].iloc[-2]
+    B.path("GAPX", "1d").unlink(missing_ok=True)
+    B.save("GAPX", "1d", d)
+    side = "only_chartink" if down else "only_ours"
+    rep = {"today": "2099-01-01", "filters": {1: {"title": "Close up", "scan": "eod", "days": {
+        day.isoformat(): {"only_chartink": ["GAPX"] if down else [], "only_ours": [] if down else ["GAPX"], "no_prices": []}}}}}
+    g = CM.gap_causes(rep, {1: flt})[1]
+    if side == "only_chartink":
+        assert g["missed"] == 1 and g["missed_fails"][0]["stocks"] == 1
+        assert "failed" in CM.gap_text(g)
+    else:
+        assert g["extra"] == 1 and "only the app listed" in CM.gap_text(g)
+    out = CM.per_filter({**rep, "gaps": {1: g}, "filters": {1: {"days": {day.isoformat(): {
+        "chartink": 1, "ours": 0, "both": 0, "no_prices": []}}}}})
+    assert out["filters"]["1"]["gap"]

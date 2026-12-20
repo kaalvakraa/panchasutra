@@ -1,0 +1,272 @@
+{
+ "date": "2026-12-18",
+ "source": "CI run of python -m ps.chartink_match --days 25 on Yahoo daily prices",
+ "target": {
+  "recall": 0.95,
+  "precision": 0.95
+ },
+ "overall": {
+  "recall": 0.919,
+  "precision": 0.894,
+  "chartink": 5687,
+  "ours": 5847,
+  "both": 5229
+ },
+ "filters": {
+  "1": {
+   "recall": 0.793,
+   "precision": 0.802,
+   "chartink": 174,
+   "ours": 172,
+   "both": 138,
+   "days": 26,
+   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+  },
+  "2": {
+   "recall": 0.775,
+   "precision": 0.692,
+   "chartink": 142,
+   "ours": 159,
+   "both": 110,
+   "days": 26,
+   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+  },
+  "3": {
+   "recall": 0.639,
+   "precision": 0.736,
+   "chartink": 61,
+   "ours": 53,
+   "both": 39,
+   "days": 26,
+   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+  },
+  "4": {
+   "recall": 0.0,
+   "precision": 0.0,
+   "chartink": 3,
+   "ours": 1,
+   "both": 0,
+   "days": 1,
+   "why": "Too few stocks or days to judge (intraday filters are compared on one day only)."
+  },
+  "5": {
+   "recall": 0.0,
+   "precision": 0.0,
+   "chartink": 1,
+   "ours": 1,
+   "both": 0,
+   "days": 1,
+   "why": "Too few stocks or days to judge (intraday filters are compared on one day only)."
+  },
+  "6": {
+   "recall": 0.999,
+   "precision": 0.96,
+   "chartink": 1436,
+   "ours": 1494,
+   "both": 1434,
+   "days": 26
+  },
+  "7": {
+   "recall": 0.725,
+   "precision": 0.905,
+   "chartink": 131,
+   "ours": 105,
+   "both": 95,
+   "days": 26,
+   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+  },
+  "8": {
+   "recall": 0.596,
+   "precision": 0.967,
+   "chartink": 198,
+   "ours": 122,
+   "both": 118,
+   "days": 26,
+   "why": "The app lists fewer stocks than Chartink (finds 60% of Chartink's), but nearly all it lists are on Chartink's list too. It isn't the '1 day ago max(10, high)' wording: reading it Chartink's way (yesterday's high) barely changes the result. The tightest conditions are close above the day's VWAP, close in the top quarter of the range, and volume above 1.5 times the 5-day average; NSE's official close and volume differ from Yahoo's, which can tip these. Not proven yet."
+  },
+  "9": {
+   "recall": null,
+   "precision": 0.0,
+   "chartink": 0,
+   "ours": 31,
+   "both": 0,
+   "days": 26,
+   "why": "Chartink lists no stocks on any of the 26 days: it reads '1 day ago min(10, daily low)' as the smaller of 10 and yesterday's low, so a stock must close below ₹10, and none in these lists do. The app reads it as the 10-day low, as the author clearly meant (the mirror of filter #8). The app keeps its reading, so this match can't be measured."
+  },
+  "10": {
+   "recall": 0.971,
+   "precision": 0.982,
+   "chartink": 275,
+   "ours": 272,
+   "both": 267,
+   "days": 26
+  },
+  "11": {
+   "recall": 0.995,
+   "precision": 0.864,
+   "chartink": 764,
+   "ours": 880,
+   "both": 760,
+   "days": 26
+  },
+  "12": {
+   "recall": 0.965,
+   "precision": 0.638,
+   "chartink": 230,
+   "ours": 348,
+   "both": 222,
+   "days": 26,
+   "why": "Chartink's NR21 clause is the same rule as the app's (today's range below each of the previous 20 days), and its F&O list is the same size (220 vs 218), so neither the rule nor the stock list explains it. The app finds 97% of Chartink's stocks but lists about 40% more. A narrowest-range test turns on tiny differences in the day's high and low, and Yahoo's highs and lows for NSE stocks can differ from NSE's official ones. Likely cause, not yet proven."
+  },
+  "13": {
+   "recall": 0.895,
+   "precision": 0.739,
+   "chartink": 19,
+   "ours": 23,
+   "both": 17,
+   "days": 26,
+   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+  },
+  "14": {
+   "recall": 1.0,
+   "precision": 0.5,
+   "chartink": 2,
+   "ours": 4,
+   "both": 2,
+   "days": 26,
+   "why": "Too few stocks or days to judge (intraday filters are compared on one day only)."
+  },
+  "15": {
+   "recall": null,
+   "precision": null,
+   "chartink": 0,
+   "ours": 0,
+   "both": 0,
+   "days": 1,
+   "why": "Too few stocks or days to judge (intraday filters are compared on one day only)."
+  },
+  "16": {
+   "recall": null,
+   "precision": null,
+   "chartink": 0,
+   "ours": 0,
+   "both": 0,
+   "days": 1,
+   "why": "Too few stocks or days to judge (intraday filters are compared on one day only)."
+  },
+  "17": {
+   "recall": 0.798,
+   "precision": 0.809,
+   "chartink": 228,
+   "ours": 225,
+   "both": 182,
+   "days": 26,
+   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+  },
+  "18": {
+   "recall": 0.785,
+   "precision": 0.848,
+   "chartink": 177,
+   "ours": 164,
+   "both": 139,
+   "days": 26,
+   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+  },
+  "19": {
+   "recall": 0.859,
+   "precision": 0.809,
+   "chartink": 64,
+   "ours": 68,
+   "both": 55,
+   "days": 26,
+   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+  },
+  "20": {
+   "recall": 0.912,
+   "precision": 0.981,
+   "chartink": 57,
+   "ours": 53,
+   "both": 52,
+   "days": 26
+  },
+  "21": {
+   "recall": 0.736,
+   "precision": 0.895,
+   "chartink": 220,
+   "ours": 181,
+   "both": 162,
+   "days": 26,
+   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+  },
+  "22": {
+   "recall": 0.999,
+   "precision": 1.0,
+   "chartink": 1250,
+   "ours": 1249,
+   "both": 1249,
+   "days": 26
+  },
+  "23": {
+   "recall": 0.0,
+   "precision": null,
+   "chartink": 1,
+   "ours": 0,
+   "both": 0,
+   "days": 26,
+   "why": "Too few stocks or days to judge (intraday filters are compared on one day only)."
+  },
+  "24": {
+   "recall": 0.0,
+   "precision": null,
+   "chartink": 1,
+   "ours": 0,
+   "both": 0,
+   "days": 26,
+   "why": "Too few stocks or days to judge (intraday filters are compared on one day only)."
+  },
+  "25": {
+   "recall": 0.0,
+   "precision": null,
+   "chartink": 1,
+   "ours": 0,
+   "both": 0,
+   "days": 1,
+   "why": "Too few stocks or days to judge (intraday filters are compared on one day only)."
+  },
+  "26": {
+   "recall": 0.333,
+   "precision": 1.0,
+   "chartink": 3,
+   "ours": 1,
+   "both": 1,
+   "days": 1,
+   "why": "Too few stocks or days to judge (intraday filters are compared on one day only)."
+  },
+  "27": {
+   "recall": null,
+   "precision": 0.0,
+   "chartink": 0,
+   "ours": 1,
+   "both": 0,
+   "days": 1,
+   "why": "Too few stocks or days to judge (intraday filters are compared on one day only)."
+  },
+  "28": {
+   "recall": 0.751,
+   "precision": 0.779,
+   "chartink": 249,
+   "ours": 240,
+   "both": 187,
+   "days": 26,
+   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+  }
+ },
+ "segments": {
+  "33489": 220,
+  "cash": 3000
+ },
+ "our_lists": {
+  "fno": 218,
+  "cash": 501
+ }
+}
