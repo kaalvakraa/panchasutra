@@ -54,9 +54,9 @@ def fy():
 def test_fyers_limits_and_names(monkeypatch):
     monkeypatch.setattr(LB, "nse_list", lambda: {"RELIANCE": ["2885", "INE002A01018"], "TCS": ["11536", ""]})
     b = fy()
-    assert b.stream_limit() == 100
+    assert b.stream_limit() == 95           # 95% of the free plan's 100: never at the cap
     b.prime = True
-    assert b.stream_limit() == 5000
+    assert b.stream_limit() == 4750
     n = b.stream_names(["RELIANCE", "TCS", "NOPE"])
     assert n["RELIANCE"] == "sf|nse_cm|2885" and n["TCS"] == "sf|nse_cm|11536" and "NOPE" not in n
     assert n["NIFTY"] == "if|nse_cm|Nifty 50" and n["SENSEX"] == "if|bse_cm|SENSEX"

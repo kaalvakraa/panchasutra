@@ -343,19 +343,38 @@ def quote(sym):
         from lab import prices as AN
         k = AN.HUB.get(sym) if AN.STATUS.get("state") == "live" else None
         if k and k.get("ltp"):
-            return {"ltp": k["ltp"], "time": int(time.time()), "prev": k.get("prev"), "live": True}
+            from ps.feed import freshness as FR
+            tg = FR.tag("stream" if k.get("src") == "stream" else "poll", k.get("t"), k.get("rt"))
+            return {"ltp": k["ltp"], "time": int(k.get("t") or time.time()), "prev": k.get("prev"), "live": True,
+                    "tag": tg["tag"], "label": tg["label"]}
     except Exception:
         pass
+    hit = _YQ.get(sym)
+    if hit and time.time() - hit[0] < 30:            # Yahoo is about 15 minutes late: asking it more often than every 30 s gains nothing
+        return hit[1]
     y = INDICES.get(sym, sym if sym.startswith("^") else sym + ".NS")
     m = M.get_json(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(y)}?interval=1m&range=1d", 8)["chart"]["result"][0]["meta"]
-    return {"ltp": m.get("regularMarketPrice"), "time": m.get("regularMarketTime"), "prev": m.get("chartPreviousClose")}
+    out = {"ltp": m.get("regularMarketPrice"), "time": m.get("regularMarketTime"), "prev": m.get("chartPreviousClose"),
+           "tag": "delayed", "label": "Delayed · Yahoo · ~15 min"}
+    _YQ[sym] = (time.time(), out)
+    return out
+
+
+_YQ = {}
 
 
 def chart(sym, tf="5m"):
     from lab import charttf as TF
     tf = TF.norm(tf)
     y = INDICES.get(sym, sym if sym.startswith("^") else sym + ".NS")
-    df, m = TF.yahoo(y, tf, M.get_json)
+    meta = {}
+
+    def yahoo(_y, t):
+        d, mm = TF.yahoo(y, t, M.get_json)
+        meta.update(mm)
+        return d, mm
+    from ps.feed import chartdata as CD
+    df, src = CD.candles(sym, tf, yahoo=yahoo)      # the broker's history and ticks when connected; Yahoo otherwise
     daily = None
     if tf in TF.INTRADAY:
         try:
@@ -363,8 +382,15 @@ def chart(sym, tf="5m"):
         except Exception:
             pass
     rd = smc.read(df, TF.smc_window(tf), daily) if len(df) >= 30 else None
-    return {"sym": sym, "tf": tf, "ltp": m.get("regularMarketPrice"), "prev": m.get("chartPreviousClose"),
-            "candles": TF.candles(df), "read": rd}
+    ltp, prev = meta.get("regularMarketPrice"), meta.get("chartPreviousClose")
+    if src.get("broker"):
+        try:
+            from lab import prices as AN
+            k = AN.HUB.get(sym) or {}
+            ltp, prev = k.get("ltp") or (float(df["close"].iloc[-1]) if len(df) else None), k.get("prev")
+        except Exception:
+            pass
+    return {"sym": sym, "tf": tf, "ltp": ltp, "prev": prev, "candles": TF.candles(df), "read": rd, "source": src}
 
 
 def run(log=print):

@@ -232,7 +232,7 @@ class _ShellState extends State<Shell> {
                   ],
                 ),
               ),
-              const StatusBar(),
+              StatusBar(onTap: () => _go(7)),
             ],
           ),
         ),
@@ -311,7 +311,10 @@ class BrokerBanner extends StatelessWidget {
 
 /// One line at the bottom: where prices come from, the next intraday scan, downloads and problems.
 class StatusBar extends StatelessWidget {
-  const StatusBar({super.key});
+  const StatusBar({super.key, this.onTap});
+
+  /// Opens Health.
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -319,12 +322,22 @@ class StatusBar extends StatelessWidget {
     final t = Theme.of(context);
     final s = app.status;
     final jobs = [for (final j in (s['jobs'] as List? ?? const [])) Map<String, dynamic>.from(j as Map)];
-    final parts = <String>[if ((s['source'] ?? '') != '') 'Prices: ${s['source']}', if (s['next_intraday'] != null) 'Next intraday scan ${s['next_intraday']}'];
+    final live = Map<String, dynamic>.from(s['live'] as Map? ?? const {});
+    final lt = '${live['text'] ?? ''}';
+    final p50 = live['p50'] is num ? ' · ${(live['p50'] as num).toStringAsFixed(1)} s' : '';
+    final parts = <String>[
+      if (lt.isNotEmpty) '$lt$p50' else if ((s['source'] ?? '') != '') 'Prices: ${s['source']}',
+      if (s['next_intraday'] != null) 'next scan ${s['next_intraday']}',
+    ];
     final err = app.error ?? (s['error'] as String?);
     return Material(
       color: t.colorScheme.surfaceContainer,
       shape: const Border(top: BorderSide(color: Palette.border)),
-      child: Padding(
+      child: InkWell(
+        onTap: onTap,
+        child: Tooltip(
+          message: 'Open Health: streams, request budgets and delays',
+          child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: Gap.lg, vertical: 6),
         child: Row(
           children: [
@@ -354,6 +367,8 @@ class StatusBar extends StatelessWidget {
                 child: Text('+${jobs.length - 2} more', style: t.textTheme.bodySmall),
               ),
           ],
+        ),
+      ),
         ),
       ),
     );

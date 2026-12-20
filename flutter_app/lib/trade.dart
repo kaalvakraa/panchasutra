@@ -2,6 +2,7 @@
 // Paper trades are pretend trades kept on this computer; nothing here ever places a real order.
 import 'dart:async';
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,35 +11,123 @@ import 'state.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Prices for a set of stocks, asked from the engine every second while the screen is on show. The engine answers
-/// from your broker's feed (or the last delayed quote) without going to any website, so this is cheap.
+/// Prices for a set of stocks while the screen is on show. The engine pushes them (Server-Sent Events, at most one
+/// update per stock per second); if that channel drops, the app asks every second instead and tries the push
+/// channel again every 30 seconds. Each price carries its freshness tag (live, polled, delayed, last close, stale).
 class LiveQuotes extends ChangeNotifier {
   LiveQuotes(this.engine);
   final Engine engine;
-  Timer? _timer;
+  Timer? _timer, _retry, _report, _debounce;
+  StreamSubscription<Map<String, dynamic>>? _sub;
   bool _busy = false, _on = false;
   List<String> _symbols = const [];
   Map<String, Map<String, dynamic>> quotes = {};
   Map<String, dynamic> feed = const {};
   String market = '';
+  String live = '';
+
+  /// 'push' while the engine pushes prices, 'polling' after the push channel dropped.
+  String mode = 'push';
+  final List<double> _lat = [];
 
   set symbols(Iterable<String> s) {
     final next = s.toSet().toList()..sort();
     if (next.join(',') == _symbols.join(',')) return;
     _symbols = next;
-    if (_on) _tick();
+    if (!_on) return;
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 300), () {
+      _focus();
+      if (mode == 'push') {
+        _openPush();
+      } else {
+        _tick();
+      }
+    });
   }
 
-  /// Ask every second while [on]; stop while the screen is hidden.
+  /// Receive prices while [on]; stop while the screen is hidden.
   set active(bool on) {
     if (on == _on) return;
     _on = on;
-    _timer?.cancel();
-    _timer = null;
+    _stop();
     if (on) {
-      _tick();
-      _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+      _focus();
+      _openPush();
+      _report = Timer.periodic(const Duration(seconds: 10), (_) => _sendLatency());
     }
+  }
+
+  void _stop() {
+    _timer?.cancel();
+    _retry?.cancel();
+    _report?.cancel();
+    _debounce?.cancel();
+    _sub?.cancel();
+    _timer = _retry = _report = _debounce = null;
+    _sub = null;
+  }
+
+  void _focus() {
+    if (_symbols.isEmpty) return;
+    engine.post('/api/ps/live/focus', {'visible': _symbols.take(200).toList()}).catchError((_) => <String, dynamic>{});
+  }
+
+  void _openPush() {
+    _sub?.cancel();
+    if (_symbols.isEmpty) return;
+    _sub = engine.events('/api/ps/live/stream', {'symbols': _symbols.take(600).join(',')}).listen((m) {
+      if (mode != 'push') {
+        mode = 'push';
+        _timer?.cancel();
+        _timer = null;
+      }
+      final q = {for (final e in ((m['quotes'] as Map?) ?? const {}).entries) '${e.key}': Map<String, dynamic>.from(e.value as Map)};
+      if (m['_event'] == 'snapshot') {
+        quotes = q;
+      } else {
+        quotes = {...quotes, ...q};
+      }
+      live = '${m['live'] ?? live}';
+      _measure(q.values);
+      notifyListeners();
+    }, onError: (_) => _fallback(), onDone: _fallback, cancelOnError: true);
+  }
+
+  /// The push channel dropped: ask every second, and try the push channel again every 30 seconds.
+  void _fallback() {
+    if (!_on) return;
+    _sub = null;
+    if (mode != 'polling') {
+      mode = 'polling';
+      notifyListeners();
+    }
+    _timer ??= Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    _tick();
+    _retry?.cancel();
+    _retry = Timer(const Duration(seconds: 30), () {
+      if (_on && mode == 'polling') _openPush();
+    });
+  }
+
+  /// Tick received by the engine -> value drawn on screen, measured after the next frame.
+  void _measure(Iterable<Map<String, dynamic>> qs) {
+    final recvs = [for (final q in qs) if (q['recv'] is num) (q['recv'] as num).toDouble()];
+    if (recvs.isEmpty) return;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      final now = DateTime.now().millisecondsSinceEpoch / 1000.0;
+      for (final r in recvs.take(50)) {
+        final d = now - r;
+        if (d >= 0 && d < 120) _lat.add(d);
+      }
+      if (_lat.length > 400) _lat.removeRange(0, _lat.length - 400);
+    });
+  }
+
+  void _sendLatency() {
+    final s = List<double>.from(_lat);
+    _lat.clear();
+    engine.post('/api/ps/live/latency', {'samples': s, 'mode': mode}).catchError((_) => <String, dynamic>{});
   }
 
   Future<void> _tick() async {
@@ -52,6 +141,8 @@ class LiveQuotes extends ChangeNotifier {
         quotes = q;
         feed = f;
         market = '${d['market'] ?? ''}';
+        live = '${d['live'] ?? live}';
+        _measure(q.values);
         notifyListeners();
       }
     } catch (_) {
@@ -65,40 +156,61 @@ class LiveQuotes extends ChangeNotifier {
     if (a.length != b.length) return false;
     for (final e in a.entries) {
       final o = b[e.key];
-      if (o == null || o['ltp'] != e.value['ltp'] || o['src'] != e.value['src']) return false;
+      if (o == null || o['ltp'] != e.value['ltp'] || o['src'] != e.value['src'] || o['tag'] != e.value['tag']) return false;
     }
     return true;
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _stop();
     super.dispose();
   }
 }
 
-/// Where a price came from, as a colour and words.
-(Color, String, String) priceSource(String? src) => switch (src) {
-      'live' => (Palette.bull, 'live', "Streamed tick by tick from your broker"),
-      'polled' => (Palette.live, 'polled', 'Asked from your broker every few seconds (your plan streams a limited number of stocks)'),
-      'delayed' => (Palette.warn, 'delayed', "Yahoo's quote, about 15 minutes late, refreshed every 15 seconds"),
-      _ => (Palette.muted, 'last close', 'The last stored price; no current price for this stock'),
+/// The freshness tags, the same everywhere: an icon and a colour (never colour alone) and a word.
+/// live: on a broker stream whose connection is healthy; polled: a REST snapshot, with its age; delayed: Yahoo,
+/// about 15 minutes late; last close: market closed or no data today; stale: the stream is unhealthy or silent.
+(Color, String, String, String) freshness(String? tag) => switch (tag) {
+      'live' => (Palette.bull, '●', 'live', 'On a live broker stream with a healthy connection. The age is when the stock last traded.'),
+      'polled' => (Palette.live, '◷', 'polled', 'A price asked from your broker (a snapshot), with its age. Your plan streams a limited number of stocks.'),
+      'delayed' => (Palette.warn, '◔', 'delayed', "Yahoo Finance's price, about 15 minutes late."),
+      'stale' => (Palette.bear, '▲', 'stale', 'Subscribed, but the stream is unhealthy or this stock has not ticked for a minute while most others did.'),
+      _ => (Palette.muted, '■', 'last close', 'Outside market hours, or no price for today yet.'),
     };
 
-/// A small dot with the source's colour; the words show on hover.
+/// Old source words (live, polled, delayed, last close) -> a tag.
+String tagOf(Map? q) {
+  if (q == null) return 'last_close';
+  final t = q['tag'];
+  if (t is String && t.isNotEmpty) return t == 'last_close' ? 'last close' : t;
+  return '${q['src'] ?? 'last close'}';
+}
+
+(Color, String, String) priceSource(String? src) {
+  final (c, _, w, why) = freshness(src);
+  return (c, w, why);
+}
+
+/// A price's freshness tag: icon, colour and (with [label]) the words, e.g. "polled · 42 s".
 class SourceDot extends StatelessWidget {
-  const SourceDot(this.src, {super.key, this.label = false});
+  const SourceDot(this.src, {super.key, this.label = false, this.text});
+
+  /// From a quote map from the engine (tag and label).
+  factory SourceDot.of(Map? q, {Key? key, bool label = false}) =>
+      SourceDot(tagOf(q), key: key, label: label, text: q?['label'] is String ? q!['label'] as String : null);
   final String? src;
   final bool label;
+  final String? text;
 
   @override
   Widget build(BuildContext context) {
-    final (c, word, why) = priceSource(src);
+    final (c, icon, word, why) = freshness(src);
     return Tooltip(
-      message: why,
+      message: text == null ? why : '$text. $why',
       child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Container(width: 7, height: 7, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
-        if (label) ...[const SizedBox(width: 5), Flexible(child: Text(word, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: c, fontWeight: FontWeight.w500)))],
+        SizedBox(width: 8, child: Text(icon, textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.clip, softWrap: false, style: TextStyle(fontSize: 9, color: c, height: 1))),
+        if (label) ...[const SizedBox(width: 4), Flexible(child: Text(text?.toLowerCase() ?? word, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: c, fontWeight: FontWeight.w500)))],
       ]),
     );
   }
@@ -319,7 +431,7 @@ class _PaperTicketState extends State<PaperTicket> {
       title: Row(children: [
         Expanded(child: Text('Paper trade ${widget.symbol}')),
         if (quote != null) ...[
-          SourceDot('${quote!['src']}', label: true),
+          SourceDot.of(quote, label: true),
           const SizedBox(width: Gap.sm),
           TickingPrice(ltp, prefix: '₹', style: t.textTheme.titleMedium),
         ],

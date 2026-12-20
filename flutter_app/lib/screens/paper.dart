@@ -321,7 +321,7 @@ class _PaperScreenState extends State<PaperScreen> {
   Widget _live(ThemeData t, Map<String, dynamic> tr) => Row(children: [
         Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: TickingPrice(tr['ltp'] as num?, style: t.textTheme.bodyLarge))),
         const SizedBox(width: Gap.sm),
-        Flexible(child: SourceDot('${tr['src']}', label: true)),
+        Flexible(child: SourceDot.of(tr, label: true)),
       ]);
 
   List<Widget> _openRow(ThemeData t, Map<String, dynamic> tr) => [
@@ -495,7 +495,7 @@ class _SearchBox extends StatelessWidget {
                 if (r['quote'] is Map) ...[
                   Text('₹${fmtNum((r['quote'] as Map)['ltp'])}', style: const TextStyle(fontFeatures: tabular)),
                   const SizedBox(width: Gap.sm),
-                  SourceDot('${(r['quote'] as Map)['src']}'),
+                  SourceDot.of(r['quote'] as Map?),
                   const SizedBox(width: Gap.md),
                 ],
                 FilledButton.tonal(onPressed: () => onPick(r), child: const Text('Trade')),

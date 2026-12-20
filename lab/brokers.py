@@ -60,8 +60,17 @@ def _message(body):
     return ""
 
 
+BEFORE_CALL = []      # fn(who, url) before every request: the feed layer's request budget
+ON_429 = []           # fn(who) after a "too many requests" answer
+
+
 def call(who, url, headers=None, body=None, form=None, text=None, timeout=20, method=None):
-    """One HTTPS request, JSON back. Raises Refused / ValueError with a sentence the user can act on."""
+    """One HTTPS request, JSON back. Raises Refused / ValueError with a sentence the user can act on.
+    Every address passes the paper-only guard first: no order, position or funds address is ever called."""
+    from ps.feed.guard import check_url
+    check_url(url)
+    for fn in BEFORE_CALL:
+        fn(who, url)
     h = {"Accept": "application/json", "User-Agent": "MarketLab/3", **(headers or {})}
     data = None
     if body is not None:
@@ -78,6 +87,11 @@ def call(who, url, headers=None, body=None, form=None, text=None, timeout=20, me
         if e.code in (400, 401, 403):
             raise Refused(f"{who} refused: {msg}")
         if e.code == 429:
+            for fn in ON_429:
+                try:
+                    fn(who)
+                except Exception:
+                    pass
             raise ValueError(f"{who} asked to slow down (too many requests). Trying again in a moment.")
         raise ValueError(f"{who} answered with an error: {msg}")
     except Exception as e:
@@ -939,9 +953,11 @@ class Fyers(Broker):
             # Free plan: 50 symbols a request, and FYERS allows 50 data requests a minute and 5,000 a day in all.
             # One round about every 66 seconds (10 requests a minute) keeps a full market day near 4,100 requests,
             # leaving room for the history downloads; while the market is closed, one round every 30 minutes.
-            memo["prime"], self.gap, self.every, self.prime = False, 6.0, 66.0, False
+            memo["prime"], self.gap, self.every, self.prime = False, 6.0, self.poll_every(len(w)), False
             self.closed_every = 1800
             time.sleep(6)
+        if memo.get("prime") is False:
+            self.every = self.poll_every(len(w))
         for part in chunks(w.values(), 50):
             r = call(self.name, "https://api-t1.fyers.in/data/quotes?symbols=" + qs(",".join(part)), h)
             if r.get("s") == "error":
@@ -962,7 +978,19 @@ class Fyers(Broker):
     stream_ping = (10, bytes([0, 1, 11]))
 
     def stream_limit(self):
-        return 5000 if self.prime else 100
+        from ps.feed.limits import stream_cap
+        return stream_cap("fyers", "prime" if self.prime else "standard")     # 95% of the plan's cap: 95 or 4,750
+
+    def poll_every(self, n):
+        """Free plan: seconds between polling rounds of `n` symbols, stretched to keep the whole day inside the budget."""
+        try:
+            from ps.feed import budget as BG
+            b = BG.for_broker("fyers")
+            if b is not None:
+                return float(b.poll_interval(n, (time.time() + 19800) % 86400))
+        except Exception:
+            pass
+        return 66.0
 
     def stream_names(self, symbols):
         d = nse_list()

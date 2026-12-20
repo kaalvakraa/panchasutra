@@ -26,7 +26,19 @@ def status():
     return {"data": {**D.STATE}, "source": src, "broker_history": {**BD.STATE},
             "broker_state": AN.STATUS.get("state"), "broker": _broker_line(), "running": dict(SC.RUNNING), "next_intraday": SCH.STATE["next_intraday"],
             "last": {k: S.latest_scan(k) for k in ("intraday", "eod")}, "settings": st, "explainer": XAI.status(),
-            "error": SC.ERRORS["eod"] or SC.ERRORS["intraday"] or SCH.STATE["last_error"], "nse": _nse_state(), "jobs": jobs(), "stream": AN.public_status().get("stream"), "sources": AN.sources()}
+            "error": SC.ERRORS["eod"] or SC.ERRORS["intraday"] or SCH.STATE["last_error"], "nse": _nse_state(), "jobs": jobs(), "stream": AN.public_status().get("stream"), "sources": AN.sources(), "live": _live_line()}
+
+
+def _live_line():
+    """The status bar's live line: what streams, what is polled, and the tick-to-screen delay."""
+    try:
+        from .feed import runtime as RT
+        from .feed.hub import HUB
+        lat = HUB.latency()
+        return {"text": RT.STATE["text"] if LIVE.active() else "", "p50": lat.get("p50"), "p95": lat.get("p95"),
+                "push": RT.STATE["push"]["mode"]}
+    except Exception:
+        return {}
 
 
 def _broker_line():
@@ -204,7 +216,13 @@ def get(path, q):
                 "plan": PLAN.for_symbol(sym, kind, "bear" if side == "sell" else "bull", PAPER.settings())}
     if path == "/api/ps/quotes":
         syms = [x for x in (q.get("symbols") or "").upper().split(",") if PAPER.SYMBOL.match(x)]
-        return {"quotes": PAPER.quotes(syms), "feed": PAPER.feed_info(), "market": PAPER.M.market_status()}
+        from .feed import runtime as RT
+        qs_ = PAPER.quotes(syms)
+        return {"quotes": {k: RT.tag_quote(k, v) for k, v in qs_.items()}, "feed": PAPER.feed_info(),
+                "market": PAPER.M.market_status(), "live": RT.STATE["text"]}
+    if path == "/api/ps/live":
+        from .feed import runtime as RT
+        return RT.public()
     if path == "/api/ps/health":
         from . import adjust as ADJ
         from . import heal as HEAL
@@ -248,6 +266,21 @@ def get(path, q):
 
 
 def post(path, body):
+    if path == "/api/ps/live/latency":                 # the app's tick-to-screen delays, for Health
+        from .feed.hub import HUB
+        HUB.report_latency(list(body.get("samples") or [])[:500])
+        if body.get("mode") in ("push", "polling"):
+            from .feed import runtime as RT
+            RT.STATE["push"]["mode"] = body["mode"]
+        return {"ok": True}
+    if path == "/api/ps/live/focus":                   # what is on screen: the open stock window and the visible rows
+        from .feed import runtime as RT
+        import time as _t
+        w = str(body.get("window") or "").upper()
+        RT.FOCUS.update(window=w if PAPER.SYMBOL.match(w or "-") else None,
+                        visible=[x for x in (str(v).upper() for v in (body.get("visible") or [])[:200]) if PAPER.SYMBOL.match(x)],
+                        t=_t.time())
+        return {"ok": True}
     if path.startswith("/api/ps/connectors"):
         return CONN.post(path, body)
     if path == "/api/ps/paper/order":
@@ -282,7 +315,7 @@ def post(path, body):
         return {"ok": True, "started": kind}
     if path == "/api/ps/settings":
         ch = {k: body[k] for k in ("apply_fixes", "disabled", "free_intraday_universe", "eod_time", "record_ticks", "heal", "heal_hold",
-                                   "early_forming", "seal_grace", "eod_fresh_pct") if k in body}
+                                   "early_forming", "seal_grace", "eod_fresh_pct", "stream_all_brokers") if k in body}
         if "seal_grace" in ch:
             try:
                 ch["seal_grace"] = int(ch["seal_grace"])

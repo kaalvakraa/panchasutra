@@ -18,6 +18,7 @@ class HealthScreen extends StatefulWidget {
 
 class _HealthScreenState extends State<HealthScreen> {
   Map<String, dynamic>? data;
+  Map<String, dynamic> live = const {};
   String? error;
   Timer? timer;
   late final AppState app = AppScope.read(context);
@@ -38,9 +39,14 @@ class _HealthScreenState extends State<HealthScreen> {
   Future<void> load() async {
     try {
       final d = await app.engine.get('/api/ps/health');
+      Map<String, dynamic> lv = const {};
+      try {
+        lv = await app.engine.get('/api/ps/live');
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
         data = d;
+        live = lv;
         error = null;
       });
     } catch (e) {
@@ -115,6 +121,8 @@ class _HealthScreenState extends State<HealthScreen> {
                         ],
                       ),
                     ),
+                    const SectionLabel('Live data'),
+                    LiveDataCard(live),
                     const SectionLabel('Price sources'),
                     Wrap(
                       children: [
@@ -268,5 +276,78 @@ class _DataChecks extends StatelessWidget {
         ),
       ]),
     );
+  }
+}
+
+
+/// Stream coverage, each broker's request budget, the tick-to-screen delay and the push channel.
+class LiveDataCard extends StatelessWidget {
+  const LiveDataCard(this.d, {super.key});
+  final Map<String, dynamic> d;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final lat = Map<String, dynamic>.from(((d['health'] as Map?)?['latency'] as Map?) ?? const {});
+    final push = Map<String, dynamic>.from(d['push'] as Map? ?? const {});
+    final budgets = [for (final b in (d['budgets'] as List? ?? const [])) Map<String, dynamic>.from(b as Map)];
+    final conns = [for (final c in (((d['health'] as Map?)?['connections'] as List?) ?? const [])) Map<String, dynamic>.from(c as Map)];
+    String sec(Object? v) => v is num ? '${v.toStringAsFixed(2)} s' : '–';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(Gap.md),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${d['text'] ?? 'No broker connected'}', style: t.textTheme.titleSmall),
+          if (d['short_line'] != null) ...[const SizedBox(height: 4), Text('${d['short_line']}', style: t.textTheme.bodySmall)],
+          const SizedBox(height: Gap.sm),
+          Wrap(spacing: Gap.md, runSpacing: 4, children: [
+            Text('Streamed ${d['streamed'] ?? 0} of ${d['universe'] ?? 0}', style: t.textTheme.bodySmall),
+            Text('Polled ${d['polled'] ?? 0}${d['poll_every'] != null ? ' (every ${d['poll_every']} s)' : ''}', style: t.textTheme.bodySmall),
+            Text('On two brokers ${d['doubled'] ?? 0}', style: t.textTheme.bodySmall),
+            Tooltip(
+              message: 'From a tick reaching the engine to its price drawn on screen. Target: p95 at most 1 s.',
+              child: Text('Delay p50 ${sec(lat['p50'])} · p95 ${sec(lat['p95'])}', style: t.textTheme.bodySmall),
+            ),
+            Tooltip(
+              message: 'push: the engine sends prices as they change. polling: the push channel dropped, so the app asks every second.',
+              child: Text('Updates: ${push['mode'] ?? 'none'}', style: t.textTheme.bodySmall),
+            ),
+          ]),
+          for (final c in conns)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '${c['id']}: ${c['healthy'] == true ? 'healthy' : (c['connected'] == true ? 'quiet' : 'not connected')} · '
+                '${c['subscribed'] ?? 0} subscribed · ${c['reconnects'] ?? 0} reconnects',
+                style: t.textTheme.bodySmall,
+              ),
+            ),
+          for (final b in budgets) ...[const SizedBox(height: Gap.sm), BudgetMeter(b)],
+        ]),
+      ),
+    );
+  }
+}
+
+/// One broker's REST budget: used of the limit per second, minute and day, and the projected day.
+class BudgetMeter extends StatelessWidget {
+  const BudgetMeter(this.b, {super.key});
+  final Map<String, dynamic> b;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    List<num> w(String k) => [for (final x in (b[k] as List? ?? const [0, 1])) x as num];
+    final day = w('day');
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(
+        '${b['broker']}${b['plan'] != null ? ' (${b['plan']})' : ''} requests: ${w('second')[0]}/${w('second')[1]} a second · '
+        '${w('minute')[0]}/${w('minute')[1]} a minute · ${day[0]}/${day[1]} today, about ${b['projected_day'] ?? day[0]} by the close'
+        '${b['slowed'] == true ? ' · slowed after a 429' : ''}${b['frozen'] == true ? ' · only the paper close runs today' : ''}',
+        style: t.textTheme.bodySmall,
+      ),
+      const SizedBox(height: 3),
+      PercentBar(dense: true, fraction: day[1] > 0 ? (day[0] / day[1]).clamp(0, 1).toDouble() : 0, label: 'today'),
+    ]);
   }
 }

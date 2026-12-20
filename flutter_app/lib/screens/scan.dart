@@ -529,7 +529,7 @@ class _HitRow extends StatelessWidget {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
-                        if (quote != null) ...[SourceDot('${quote!['src']}'), const SizedBox(width: 6)],
+                        if (quote != null) ...[SourceDot.of(quote), const SizedBox(width: 6)],
                         TickingPrice(ltp, style: const TextStyle(fontWeight: FontWeight.w600)),
                       ],
                     ),

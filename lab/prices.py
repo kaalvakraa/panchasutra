@@ -10,6 +10,7 @@ import datetime as dt
 import json
 import os
 import secrets
+import random
 import threading
 import time
 
@@ -39,6 +40,8 @@ _LOCK = threading.Lock()
 _SAVE = threading.RLock()
 _WAKE = threading.Event()
 _CUR = {"feed": None}
+TICK_HOOKS = []     # fn(symbol, tick dict, src, broker id): every stored tick (Panchasutra's feed layer listens here)
+MSG_HOOKS = []      # fn(broker id): any message on a broker connection (heartbeats too), for connection health
 
 
 # ----------------------------------------------------------------------------- settings (kept on this computer only)
@@ -308,7 +311,7 @@ def forget_keys(bid=None):
 
 
 # ----------------------------------------------------------------------------- ticks in
-def _store(sym, k, src=None):
+def _store(sym, k, src=None, via=None):
     """Take one tick (`src`: "stream" or "poll", where it came from). `t` is the exchange's time when the broker sends it; otherwise a price counts as new only
     when something changed, so a closed market never writes fake candles."""
     k = {a: v for a, v in k.items() if v or a == "ltp"}
@@ -331,6 +334,9 @@ def _store(sym, k, src=None):
         cur.setdefault("ltp", None)          # a previous close can arrive before the first price
         if src:
             cur["src"] = src
+        if via:
+            cur["via"] = via
+        cur["rt"] = now                      # when it reached this computer
         HUB[sym] = cur
         if moved and k.get("ltp") and abs(now - cur.get("t", 0)) < 300:
             ist = M.now_ist()
@@ -339,6 +345,25 @@ def _store(sym, k, src=None):
             if 555 <= ist.hour * 60 + ist.minute <= 930 and ist.weekday() < 5:
                 MIN.setdefault(sym, {})[int(cur["t"]) // 60 * 60] = k["ltp"]
         STATUS["ticks"] += 1
+    for fn in TICK_HOOKS:
+        try:
+            fn(sym, k, src, via)
+        except Exception:
+            pass
+
+
+def _guard_url(url):
+    """Paper only: never open a broker's order or trade-update socket."""
+    from ps.feed.guard import check_url
+    check_url(url)
+
+
+def _heard(via):
+    for fn in MSG_HOOKS:
+        try:
+            fn(via)
+        except Exception:
+            pass
 
 
 def _open_hours():
@@ -347,8 +372,9 @@ def _open_hours():
 
 
 class Feed:
-    def __init__(self, bid, symbols, log=print):
+    def __init__(self, bid, symbols, log=print, status=None):
         self.b, self.keys, self.log = B.ALL[bid], _keys(bid), log
+        self.status = STATUS if status is None else status      # a second broker's stream keeps its own status
         self.names = self.b.wire(symbols)
         self.ws, self.off, self.fail, self.got = None, threading.Event(), None, 0
         self.sws, self.live_stream, self.stream_thread = None, set(), None
@@ -371,7 +397,7 @@ class Feed:
             pass
 
     def _live(self):
-        STATUS.update(state="live", since=int(time.time()), error=None, subscribed=len(self.names))
+        self.status.update(state="live", since=int(time.time()), error=None, subscribed=len(self.names))
         self.log(f"live prices: {self.b.name}, {len(self.names)} symbols")
 
     def run(self, s):
@@ -381,6 +407,7 @@ class Feed:
     def _run_ws(self, s):
         b, back = self.b, {self.b.key(x, v): x for x, v in self.names.items()}
         url, headers = b.ws(self.keys, s)
+        _guard_url(url)
         hello = getattr(b, "hello", None)
         state = {"in": False}
 
@@ -401,6 +428,7 @@ class Feed:
         def on_message(ws, msg):
             if self.off.is_set():
                 return
+            _heard(self.b.id)
             try:
                 if not state["in"] and hello:
                     if hello(msg):
@@ -419,7 +447,7 @@ class Feed:
                 sym = back.get(name)
                 if sym:
                     self.got += 1
-                    _store(sym, k, "stream")
+                    _store(sym, k, "stream", self.b.id)
 
         def on_error(ws, e):
             code = getattr(e, "status_code", None)
@@ -428,32 +456,32 @@ class Feed:
             elif not self.fail:
                 self.fail = ValueError(f"Connection to {b.name} lost: {str(e)[:120]}")
 
-        STATUS.update(stream_state="all", streamed=len(self.names), stream_limit=len(self.names), polled=0, stream_error=None)
+        self.status.update(stream_state="all", streamed=len(self.names), stream_limit=len(self.names), polled=0, stream_error=None)
         self.ws = websocket.WebSocketApp(url, header=headers, on_open=on_open, on_message=on_message, on_error=on_error)
         self.ws.run_forever(ping_interval=0)
         if self.off.is_set():
             return
         if isinstance(self.fail, B.Refused) or not self.got:
             raise self.fail or B.Refused(f"{b.name} closed the connection without sending a price.")
-        STATUS["state"] = "reconnecting"
+        self.status["state"] = "reconnecting"
 
     # asked again and again, inside the broker's limits
     def _run_rest(self, s):
         b, memo, misses = self.b, {}, 0
-        STATUS.update(stream_state="none" if not b.stream else "waiting", streamed=0, stream_limit=0, polled=len(self.names), stream_error=None)
+        self.status.update(stream_state="none" if not b.stream else "waiting", streamed=0, stream_limit=0, polled=len(self.names), stream_error=None)
         while not self.off.is_set():
             t0 = time.time()
             live = set(self.live_stream) if not b.stream_also_poll else set()
             w = {x: v for x, v in self.names.items() if x not in live}
-            STATUS["polled"] = len(w)
+            self.status["polled"] = len(w)
             try:
                 for batch in (b.sweep(self.keys, s, w, memo) if w else ()):
                     if self.off.is_set():
                         return
                     for sym, k in batch:
                         self.got += 1
-                        _store(sym, k, "stream" if sym in self.live_stream else "poll")
-                    if batch and STATUS["state"] != "live":
+                        _store(sym, k, "stream" if sym in self.live_stream else "poll", self.b.id)
+                    if batch and self.status.get("state") != "live":
                         self._live()
                     if self.off.wait(b.gap):
                         return
@@ -478,15 +506,15 @@ class Feed:
         while not self.off.is_set():
             if not _open_hours():
                 self.live_stream.clear()
-                STATUS.update(stream_state="market closed", streamed=0)
+                self.status.update(stream_state="market closed", streamed=0)
                 self.off.wait(60)
                 continue
             limit = b.stream_limit()
             pick = choose_stream(list(self.names), limit)
             names = {x: v for x, v in b.stream_names(pick).items() if x in pick}
-            STATUS.update(stream_limit=limit)
+            self.status.update(stream_limit=limit)
             if not names:
-                STATUS.update(stream_state="none", streamed=0)
+                self.status.update(stream_state="none", streamed=0)
                 self.off.wait(300)
                 continue
             back = {v: x for x, v in names.items()}
@@ -513,12 +541,13 @@ class Feed:
             def on_message(ws, msg):
                 if self.off.is_set():
                     return
+                _heard(self.b.id)
                 try:
                     if not state["in"]:
                         if b.stream_hello(msg, ws):
                             state["in"] = True
                             b.stream_subscribe(ws, names)
-                            STATUS.update(stream_state="subscribing", stream_error=None)
+                            self.status.update(stream_state="subscribing", stream_error=None)
                         return
                     ticks = b.stream_parse(msg, ws)
                 except B.Refused as e:
@@ -536,9 +565,9 @@ class Feed:
                     if sym and k:
                         state["got"] += 1
                         self.live_stream.add(sym)
-                        _store(sym, k, "stream")
+                        _store(sym, k, "stream", self.b.id)
                 if state["got"]:
-                    STATUS.update(stream_state="live", streamed=len(self.live_stream), stream_error=None)
+                    self.status.update(stream_state="live", streamed=len(self.live_stream), stream_error=None)
 
             def on_error(ws, e):
                 if not err["e"]:
@@ -548,6 +577,7 @@ class Feed:
 
             try:
                 url, headers = b.stream_ws(self.keys, s)
+                _guard_url(url)
                 self.sws = websocket.WebSocketApp(url, header=headers or [], on_open=on_open, on_message=on_message, on_error=on_error)
                 self.sws.run_forever(ping_interval=0)
             except B.Refused as e:
@@ -560,13 +590,13 @@ class Feed:
                 return
             e = err["e"]
             if isinstance(e, B.Refused):         # do not keep knocking: polling carries on for every symbol
-                STATUS.update(stream_state="off", streamed=0, stream_error=_clean(e, b.id))
+                self.status.update(stream_state="off", streamed=0, stream_error=_clean(e, b.id))
                 self.log(f"live stream: {_clean(e, b.id)}")
                 self.off.wait(1800)
                 continue
-            STATUS.update(stream_state="reconnecting", streamed=0, stream_error=_clean(e, b.id) if e else None)
+            self.status.update(stream_state="reconnecting", streamed=0, stream_error=_clean(e, b.id) if e else None)
             wait = 2 if state["got"] else min(wait * 2, 300)
-            self.off.wait(wait)
+            self.off.wait(wait * (0.75 + random.random() * 0.5))     # back off, with jitter, so many apps do not retry in step
 
 
 # ----------------------------------------------------------------------------- which symbols get the stream

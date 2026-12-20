@@ -1,8 +1,10 @@
 """Today's 1-minute bars (open, high, low, close, volume) built from the live prices of your own broker API.
 
-market-lab's lab/prices.py keeps the latest tick of every symbol in memory (HUB: last price and the day's
-cumulative volume). This samples it every few seconds during market hours, turns it into 1-minute bars (volume
-is the change in the day's cumulative volume) and saves the day to disk every minute, so a restart keeps it."""
+Every tick from every connected broker reaches ps/feed's hub as a normalised Tick. This takes each one (not a
+sample every few seconds) by the exchange's own time, turns it into 1-minute bars (volume is the change in the
+day's cumulative volume; pre-open ticks before 09:15 never form a bar) and saves the day to disk every minute, so
+a restart keeps it. Scans read only bars that have closed (their end plus a 2-second grace)."""
+import collections
 import pickle
 import threading
 import time
@@ -51,7 +53,17 @@ def _save():
     tmp.replace(_file(_DAY["d"]))
 
 
-def take(sym, ltp, cumvol, t):
+OPEN_S, CLOSE_S = 9 * 3600 + 15 * 60, 15 * 3600 + 30 * 60
+GRACE = 2.0
+_Q = collections.deque(maxlen=200000)      # ticks from the hub, waiting to be taken
+
+
+def in_session(t):
+    s = int(t + 19800) % 86400
+    return OPEN_S <= s < CLOSE_S
+
+
+def take(sym, ltp, cumvol, t, session_only=False):
     """One price sample -> today's 1-minute bar for `sym`.
 
     A price that arrives late (older than one already taken) only widens its own minute's high and low: it does
@@ -59,6 +71,8 @@ def take(sym, ltp, cumvol, t):
     price never adds volume twice. A day volume that drops (the broker restarted its count) starts counting again."""
     if not ltp or ltp != ltp:
         return
+    if session_only and not in_session(t):
+        return                                # pre-open (09:00-09:15) and after-close ticks never form a bar
     m = int(t) // 60 * 60
     with _LOCK:
         late = t < _LAST_T.get(sym, 0)
@@ -85,9 +99,13 @@ def take(sym, ltp, cumvol, t):
             row[4] += dv
 
 
-def bars_1m(sym):
+def bars_1m(sym, final_only=False, now=None):
+    """Today's bars. With `final_only`, only bars whose minute plus the grace has passed (what the scans read)."""
     with _LOCK:
         d = dict(BARS.get(sym) or {})
+    if final_only:
+        cut = (now if now is not None else time.time()) - 60 - GRACE
+        d = {k: v for k, v in d.items() if k <= cut}
     if not d:
         return None
     ks = sorted(d)
@@ -127,11 +145,19 @@ def symbols():
         return list(BARS)
 
 
-def run(log=print, every=3.0):
+def _on_tick(tick):
+    """ps/feed hub listener: every tick, as it arrives."""
+    _Q.append(tick)
+
+
+def run(log=print, every=0.5):
     from . import heal as HEAL
     from . import replay as RP
+    from .feed.hub import HUB
+    HUB.listeners.append(_on_tick)
     last_save = 0
     last_sweep = 0
+    last_watch = 0
     unsaved = False
     while True:
         try:
@@ -142,19 +168,23 @@ def run(log=print, every=3.0):
                 _save()                       # the last minute before the close
                 RP.RECORDER.close()
                 unsaved = False
-            if M.market_status(now) == "open" and AN.enabled():
+            n = len(_Q)
+            for _ in range(n):
+                k = _Q.popleft()
+                t = k.ts
+                if abs(time.time() - t) >= 120:
+                    continue
+                RP.RECORDER.add(now.date(), k.symbol, t, k.ltp, k.cum_volume)     # as received
+                if t <= _SEEN.get(k.symbol, 0) and k.ltp == _SEEN_P.get(k.symbol):
+                    continue                  # the same price again
+                _SEEN[k.symbol], _SEEN_P[k.symbol] = t, k.ltp
+                for tt, p, v in HEAL.guard(k.symbol, k.ltp, k.cum_volume, t):
+                    take(k.symbol, p, v, tt, session_only=True)
                 unsaved = True
-                snap = AN.snapshot()
-                for sym, k in snap.items():
-                    t = k.get("t") or time.time()
-                    if abs(time.time() - t) < 120:
-                        RP.RECORDER.add(now.date(), sym, t, k.get("ltp"), k.get("vol"))     # as received
-                        if t <= _SEEN.get(sym, 0) and k.get("ltp") == _SEEN_P.get(sym):
-                            continue                  # the same price as last time we looked
-                        _SEEN[sym], _SEEN_P[sym] = t, k.get("ltp")
-                        for tt, p, v in HEAL.guard(sym, k.get("ltp"), k.get("vol"), t):
-                            take(sym, p, v, tt)
-                HEAL.watch(snapshot=snap, market_open=True)
+            if M.market_status(now) == "open" and AN.enabled():
+                if time.time() - last_watch > 3:
+                    last_watch = time.time()
+                    HEAL.watch(snapshot=AN.snapshot(), market_open=True)
                 if time.time() - last_sweep > 60:
                     last_sweep = time.time()
                     HEAL.sweep(symbols(), bars_1m)

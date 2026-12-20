@@ -1,0 +1,23 @@
+{
+ "symbols": 520,
+ "minutes": 375,
+ "ticks": 22329615,
+ "ticks_per_s": 992.4,
+ "push_messages": 67500,
+ "engine_delay_p50_s": 0.154,
+ "engine_delay_p95_s": 0.713,
+ "cpu_s": 155.5,
+ "cpu_share_of_real_time": 0.0069,
+ "wall_s": 156.3,
+ "process_rss_peak_mb": 234.1,
+ "candles_final": 194480,
+ "candle_stats": {
+  "ticks": 22329615,
+  "dupes": 0,
+  "late_folded": 366,
+  "late_dropped": 0,
+  "preopen": 0,
+  "resets": 0,
+  "out_of_order": 158054
+ }
+}

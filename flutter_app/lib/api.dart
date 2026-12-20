@@ -185,6 +185,36 @@ class Engine {
     }
   }
 
+  /// A Server-Sent Events stream from the engine (the push channel): each `data:` message decoded, with its
+  /// `event:` name under '_event'. Ends (or throws) when the connection drops; the caller falls back to polling.
+  Stream<Map<String, dynamic>> events(String path, [Map<String, String>? query]) async* {
+    final req = http.Request('GET', Uri.parse('$base$path').replace(queryParameters: query))
+      ..headers.addAll(_getHeaders)
+      ..headers['Accept'] = 'text/event-stream';
+    final r = await _client.send(req).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) {
+      throw ApiError('push channel answered ${r.statusCode}');
+    }
+    final buf = StringBuffer();
+    String? event;
+    await for (final line in r.stream.transform(utf8.decoder).transform(const LineSplitter()).timeout(const Duration(seconds: 25))) {
+      if (line.isEmpty) {
+        if (buf.isNotEmpty) {
+          final j = jsonDecode(buf.toString());
+          buf.clear();
+          if (j is Map) yield {...Map<String, dynamic>.from(j), '_event': event};
+        }
+        event = null;
+      } else if (line.startsWith(':')) {
+        continue; // a heartbeat
+      } else if (line.startsWith('event:')) {
+        event = line.substring(6).trim();
+      } else if (line.startsWith('data:')) {
+        buf.write(line.substring(5).trim());
+      }
+    }
+  }
+
   Future<Map<String, dynamic>> post(String path, Map<String, dynamic> body) async {
     try {
       final r = await _client

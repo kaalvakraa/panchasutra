@@ -252,7 +252,7 @@ class _RankRow extends StatelessWidget {
                   Row(children: [
                     Flexible(child: Text('${e['symbol']}', overflow: TextOverflow.ellipsis, style: t.textTheme.titleSmall)),
                     const SizedBox(width: Gap.sm),
-                    if (quote != null) ...[SourceDot('${quote!['src']}'), const SizedBox(width: 5)],
+                    if (quote != null) ...[SourceDot.of(quote), const SizedBox(width: 5)],
                     TickingPrice((quote?['ltp'] as num?) ?? (e['close'] as num?), prefix: '₹', style: t.textTheme.bodySmall),
                   ]),
                   const SizedBox(height: 5),
@@ -340,7 +340,7 @@ class _Detail extends StatelessWidget {
                   sub: 'Top 10 #${e['rank']} · ${directionWord(e['direction'] as String?)}', style: compact ? t.textTheme.titleMedium : t.textTheme.headlineSmall),
               TickingPrice(ltp, prefix: '₹', style: (compact ? t.textTheme.titleSmall : t.textTheme.titleLarge)?.copyWith(fontWeight: FontWeight.w600)),
               if (chg != null) Text('${chg >= 0 ? '+' : ''}${chg.toStringAsFixed(2)}% today', style: TextStyle(color: chg >= 0 ? Palette.bull : Palette.bear, fontFeatures: tabular)),
-              if (quote != null) SourceDot('${quote!['src']}', label: true) else SourcePill('${e['symbol']}'),
+              if (quote != null) SourceDot.of(quote, label: true) else SourcePill('${e['symbol']}'),
               OutlinedButton.icon(
                 onPressed: () => openStockWindow(context, '${e['symbol']}', sub: 'Top 10 #${e['rank']} · ${directionWord(e['direction'] as String?)}'),
                 style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),

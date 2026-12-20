@@ -37,7 +37,7 @@ def _next_slot(now):
 
 def _grace():
     try:
-        return max(5, min(55, int(float(SC.settings().get("seal_grace", 20)))))
+        return max(3, min(55, int(SC.seal_grace())))
     except Exception:
         return 20
 
@@ -83,6 +83,32 @@ def stream_priority():
     return [x for x in out if not (x in seen or seen.add(x))]
 
 
+def _start_feed(log):
+    """ps/feed: the stream pool across every connected broker, REST budgets and the push channel."""
+    from . import paper as PAPER
+    from . import score as SCORE
+    from .feed import runtime as RT
+
+    def top10():
+        out = []
+        for kind in ("intraday", "eod"):
+            try:
+                out += [e["symbol"] for e in SCORE.top(kind, 10)["top"]]
+            except Exception:
+                pass
+        return out
+
+    def hits():
+        try:
+            s = S.latest_scan("intraday", M.now_ist().date().isoformat())
+            return [h["symbol"] for h in S.hits(s["id"])] if s else []
+        except Exception:
+            return []
+    RT.PRIO.update(paper=PAPER.open_symbols, top10=top10, hits=hits, universe=lambda: stream_priority())
+    RT.install(log)
+    _bg(RT.run, log=log)
+
+
 def _broker_fill(u, log):
     BD.fill_today(priority(u), log=log)
     if BD.deep_history_due():
@@ -99,6 +125,7 @@ def run(log=print):
     LIVE.AN.STREAM_PRIORITY["fn"] = stream_priority
     from . import paper as PAPER
     LIVE.AN.STREAM_FIRST["fn"] = PAPER.open_symbols
+    _start_feed(log)
     PAPER.start()                                # paper trades fill and close while the app is open
     _bg(LIVE.run, log=log)
     u = D.universe()

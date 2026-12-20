@@ -27,11 +27,25 @@ BUILTIN = Path(__file__).resolve().parent / "filters" / "panchasutra_filters.jso
 USER_FILTERS = D.DIR / "filters.json"          # optional: your own edited copy, used instead of the built-in one
 SETTINGS = D.DIR / "settings.json"
 DEFAULTS = {"apply_fixes": False, "disabled": [], "free_intraday_universe": "fno_stocks", "eod_time": "16:15", "record_ticks": False,
-            "heal": True, "heal_hold": False, "early_forming": False, "seal_grace": 20, "eod_fresh_pct": 98.0}
+            "heal": True, "heal_hold": False, "early_forming": False, "seal_grace": 20, "eod_fresh_pct": 98.0,
+            "stream_all_brokers": True}
 RUNNING = {"intraday": False, "eod": False}
 PROGRESS = {"intraday": {"done": 0, "total": 0}, "eod": {"done": 0, "total": 0}}
 ERRORS = {"intraday": None, "eod": None}     # why the last run of each kind failed (None after a good run)
 _RUN_LOCK = threading.Lock()
+
+
+def seal_grace(cfg=None):
+    """Seconds after a 5-minute mark before the intraday scan reads the candle that closed on it: 3 s on a broker's
+    ticks (candles finalise at their end plus 2 s), the setting (20 s) on Yahoo's candles."""
+    cfg = cfg or settings()
+    try:
+        from . import live as LIVE
+        if LIVE.active():
+            return 3.0
+    except Exception:
+        pass
+    return float(cfg.get("seal_grace", 20))
 
 
 def settings():
@@ -99,10 +113,10 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
     if frames_fn is None:
         from . import live as LIVE
         if kind == "intraday" and not early:
-            closed_by = _ist(now) - pd.Timedelta(seconds=float(cfg.get("seal_grace", 20)))
+            closed_by = _ist(now) - pd.Timedelta(seconds=seal_grace(cfg))
 
         def frames_fn(sym, tfs):
-            return D.frames(sym, tfs, live_1m=LIVE.bars_1m(sym), today=today, closed_by=closed_by)
+            return D.frames(sym, tfs, live_1m=LIVE.bars_1m(sym, final_only=True), today=today, closed_by=closed_by)
     by_sym = {}
     for f in fl:
         for s in D.members(u, f["universe"]):

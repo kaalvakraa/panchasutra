@@ -34,6 +34,13 @@ loadChart = async function () {
   const ch = MD.prev ? MD.ltp / MD.prev - 1 : 0;
   $("mbox").style.borderLeftColor = ch >= 0 ? "var(--up)" : "var(--down)";
   document.title = `${MSYM} · Panchasutra`;
+  // where the candles come from and how fresh they are; the last candle moves every second on a broker's ticks,
+  // every 30 seconds on Yahoo (whose prices are about 15 minutes late anyway)
+  const src = MD.source || {tag: "delayed", label: "Delayed · Yahoo · ~15 min", every: 30};
+  let tagEl = $("psrc");
+  if (!tagEl) { tagEl = document.createElement("div"); tagEl.id = "psrc"; tagEl.style.cssText = "font-size:12px;margin-top:2px"; $("mprice").after(tagEl); }
+  srcTag(src);
+  clearInterval(MQ); MQ = setInterval(liveCandle, Math.max(1, src.every || 30) * 1000);
   planLoad();
   planLines();
   pineRefresh();
@@ -149,9 +156,22 @@ tmarks = function () {
   MS.setMarkers(m);
 };
 
+const TAGS = {live: ["●", "var(--up)", "Live"], polled: ["◷", "#3b82f6", "Polled"], delayed: ["◔", "#d97706", "Delayed"],
+              stale: ["▲", "var(--down)", "Stale"], last_close: ["■", "var(--muted)", "Last close"]};
+function srcTag(src) {
+  const el = $("psrc"); if (!el || !src) return;
+  const [ic, col, word] = TAGS[src.tag] || TAGS.last_close;
+  el.innerHTML = `<span style="color:${col}">${ic} ${esc(src.label || word)}</span>`;
+  el.title = {live: "On a live broker stream with a healthy connection", polled: "A price asked from your broker, with its age",
+              delayed: "Yahoo Finance, about 15 minutes late", stale: "The broker stream is unhealthy or this stock went quiet",
+              last_close: "Market closed or no price today"}[src.tag] || "";
+}
 const _liveCandle = liveCandle;
 liveCandle = async function (given) {
   await _liveCandle(given);
+  if (MD && MD.source && MD.source.broker) {
+    try { const q = await (await fetch(`/api/sm/quote?sym=${encodeURIComponent(MSYM)}`)).json(); if (q.tag) srcTag({tag: q.tag, label: `${q.label} · ${MD.source.history}`}); } catch (e) {}
+  }
   if (MD && PINE.on.size && MD.candles.length !== PINE.lastN) pineRefresh();      // a new candle: run the scripts again
 };
 
@@ -168,7 +188,7 @@ over = function () {
     const step = MD.candles.length > 1 ? Math.max(1, ts.timeToCoordinate(MD.candles.at(-1).time) - ts.timeToCoordinate(MD.candles.at(-2).time)) : 6;
     r.bgcolors.forEach((col, i) => { if (!col) return; const cx = ts.timeToCoordinate(r.times[i]); if (cx == null) return; x.fillStyle = col; x.fillRect(cx - step / 2, 0, step, H); });
   }
-  if (LAY.trades && TR && TR.ai && TR.sym === MSYM && TR.state && TR.state.state === "SIGNAL") {
+  if (LAY.trades && TR && TR.ai && TR.sym === MSYM && TR.state && TR.state.state === "SIGNAL" && !TR.state.delayed) {
     const st = TR.state, now = performance.now();
     [[st.p_in, "#2563eb", `AI ${st.side > 0 ? "BUY" : "SELL"} ~${st.p_in} · ${st.chance}%`], [st.stop, "#dc2626", `STOP ${st.stop}`], [st.target, "#16a34a", `TARGET ${st.target}`]].forEach(([p, col, lab]) => {
       const y = MS.priceToCoordinate(p); if (y == null) return;
@@ -274,7 +294,10 @@ tpanel = function () {
   const s = TR.summary || {}, st = TR.state || {}, mdl = TR.model || {}, tst = mdl.test || {};
   const side = st.side > 0 ? "long" : "short", t1 = tst[side] || tst.long || {};
   const why = (st.why || []).map(w => `<div class="aiw"><span>${esc(w.feature)}${w.value != null ? ` <span class="muted">${w.value}</span>` : ""}</span><b class="${w.push >= 0 ? "up" : "down"}">${w.push >= 0 ? "▲" : "▼"}</b></div>`).join("");
-  const stHtml = st.state === "SIGNAL"
+  const feed = TR.feed && TR.feed.tag !== "live" && TR.feed.tag !== "polled" ? `<div class="muted" style="font-size:11px">On ${esc(TR.feed.label || "delayed prices")}</div>` : "";
+  const stHtml = st.state === "SIGNAL" && st.delayed
+    ? `<div class="st none"><b>Delayed: leaning ${st.side > 0 ? "long" : "short"} · chance ${st.chance}%</b><div>${esc(st.reason || "")}</div>${feed}</div>`
+    : st.state === "SIGNAL"
     ? `<div class="st sig"><b>${st.side > 0 ? "BUY" : "SELL SHORT"} at the next candle's open · chance ${st.chance}%</b><div>~${money(st.p_in)} · Stop ${money(st.stop)} · Target ${money(st.target)}</div>${rrbar(st.p_in, st.stop, st.target)}<div class="muted" style="margin-top:3px">Square off by 15:15. ${st.side < 0 ? "Shorts are intraday (MIS) only." : ""}</div></div>`
     : `<div class="st none"><b>No AI trade on this candle</b><div>${esc(st.reason || "")}</div><div class="muted">Long ${st.chance_long ?? "–"}% (needs ${st.need_long ?? "–"}%) · Short ${st.chance_short ?? "–"}% (needs ${st.need_short ?? "–"}%)</div></div>`;
   const tm = t => new Date(t * 1000).toLocaleString("en-IN", {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"});
@@ -341,7 +364,7 @@ $("pfill").onclick = () => {
   const st = TR && TR.sym === MSYM ? TR.state : null;
   let v = null;
   if (st && st.state === "FORMING") v = {side: "long", buy: st.trigger, stop: st.stop, target: st.target};
-  else if (st && (st.state === "SIGNAL" || st.state === "OPEN")) v = {side: st.side < 0 ? "short" : "long", buy: st.p_in, stop: st.stop, target: st.target};
+  else if (st && !st.delayed && (st.state === "SIGNAL" || st.state === "OPEN")) v = {side: st.side < 0 ? "short" : "long", buy: st.p_in, stop: st.stop, target: st.target};
   if (!v) { $("psaved").textContent = "The trade system shown has no levels right now: switch on Trades or pick another system above."; $("psaved").className = "down"; return; }
   $("pside").value = v.side; $("pbuy").value = v.buy; $("pstop").value = v.stop; $("ptgt").value = v.target;
   planLines(); planRR(); planSave();

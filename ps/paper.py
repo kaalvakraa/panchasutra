@@ -305,7 +305,7 @@ def broker_quote(sym):
     if not v or not v.get("ltp"):
         return None
     return {"ltp": float(v["ltp"]), "prev": v.get("prev"), "t": v.get("t") or _now(), "src": "live" if v.get("src") == "stream" else "polled",
-            "high": v.get("high"), "low": v.get("low"), "open": v.get("open")}
+            "high": v.get("high"), "low": v.get("low"), "open": v.get("open"), "recv": v.get("rt"), "via": v.get("via")}
 
 
 def _yahoo(sym):
@@ -378,7 +378,12 @@ def quotes(symbols):
 def _public_quote(q):
     prev = q.get("prev")
     chg = (100.0 * (q["ltp"] - prev) / prev) if prev else None
-    return {"ltp": round(q["ltp"], 2), "src": q["src"], "t": q["t"], "chg_pct": round(chg, 2) if chg is not None else None}
+    out = {"ltp": round(q["ltp"], 2), "src": q["src"], "t": q["t"], "chg_pct": round(chg, 2) if chg is not None else None}
+    if q.get("recv"):
+        out["recv"] = q["recv"]
+    if q.get("via"):
+        out["via"] = q["via"]
+    return out
 
 
 def feed_info():

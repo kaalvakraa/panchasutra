@@ -371,6 +371,39 @@ def chart(sym, tf):
             "candles": TF.candles(df), "read": rd}
 
 
+def ai_on_chart_feed(sym):
+    """The AI intraday suggestion on the same feed as the chart: stored 5-minute candles for past days, today's from
+    the chart's feed. On a delayed feed (Yahoo) the suggestion is labelled delayed and its entry level is hidden."""
+    import pandas as pd
+    from ps import ai_intraday as AI
+    from ps import data as PD
+    from ps.feed import chartdata as CD
+    try:
+        today, src = CD.candles(sym, "5m")
+        past = PD.intraday_5m(sym)
+        if today is not None and len(today):
+            t = today.copy()
+            t.index = t.index.tz_convert(M.IST)
+            day0 = t.index[-1].normalize()
+            t = t[t.index >= day0][["open", "high", "low", "close", "volume"]]
+            past = past[past.index < day0] if past is not None and len(past) else past
+            df = pd.concat([past, t]) if past is not None and len(past) else t
+        else:
+            df = past
+    except Exception:
+        df, src = None, {"tag": "last_close", "label": "Last close"}
+    out = AI.trades_for(sym, df=df)
+    out["feed"] = src
+    st = out.get("state")
+    if isinstance(st, dict) and src.get("tag") in ("delayed", "last_close", "stale"):
+        st["delayed"] = True
+        for k in ("p_in", "stop", "target"):
+            st.pop(k, None)
+        if st.get("state") == "SIGNAL":
+            st["reason"] = "delayed: this reading is from candles about 15 minutes old, so no entry level is shown"
+    return out
+
+
 def tick(syms):
     """Live prices for the symbols on screen (the page polls this every 3 seconds)."""
     out = {s: {"ltp": r2(L.price(s).get("ltp")), "pct": r2(L.price(s).get("pct"))} for s in syms}
@@ -487,6 +520,55 @@ class Handler(SimpleHTTPRequestHandler):
                 time.sleep(0.25)
         except (BrokenPipeError, ConnectionResetError, OSError):
             return
+
+    def ps_stream(self, q):
+        """Panchasutra's push channel (Server-Sent Events): at most one update per symbol per second, only for the
+        symbols the app asks for (what is on screen plus open paper trades). The app falls back to polling
+        /api/ps/quotes every second when this drops."""
+        from ps import paper as PAPER
+        from ps.feed import runtime as RT
+        from ps.feed.coalesce import Subscriber
+        syms = [x for x in (q.get("symbols") or "").upper().split(",") if PAPER.SYMBOL.match(x)][:600]
+        syms = list(dict.fromkeys(syms + PAPER.open_symbols()))
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        sub = Subscriber(syms)
+        RT.STATE["push"]["clients"] += 1
+        last_ping, sent = time.time(), {}
+        try:
+            first = {s: RT.tag_quote(s, v) for s, v in PAPER.quotes(syms).items()}
+            self.wfile.write(b"event: snapshot\ndata: " + json.dumps({"quotes": first, "live": RT.STATE["text"], "server_t": time.time()},
+                                                                      default=str).encode() + b"\n\n")
+            self.wfile.flush()
+            sent.update({s: (v["ltp"], v.get("tag")) for s, v in first.items()})
+            while True:
+                time.sleep(0.25)
+                cur = PAPER.quotes(syms)
+                latest = {}
+                for s, v in cur.items():
+                    tv = RT.tag_quote(s, v)
+                    key = (tv["ltp"], tv.get("tag"))
+                    if sent.get(s) != key:
+                        latest[s] = tv
+                out = sub.pick({s: v for s, v in latest.items()})
+                if out:
+                    for s, v in out.items():
+                        sent[s] = (v["ltp"], v.get("tag"))
+                    self.wfile.write(b"data: " + json.dumps({"quotes": out, "live": RT.STATE["text"], "server_t": time.time()},
+                                                            default=str).encode() + b"\n\n")
+                    self.wfile.flush()
+                elif time.time() - last_ping > 10:
+                    last_ping = time.time()
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
+        finally:
+            RT.STATE["push"]["clients"] -= 1
 
     def broker_callback(self, bid, q):
         if (self.headers.get("Host") or "").split(":")[0] not in ("localhost", "127.0.0.1"):
@@ -627,6 +709,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(AN.public_status())
             if u.path == "/api/rt/stream":
                 return self.stream()
+            if u.path == "/api/ps/live/stream":
+                return self.ps_stream(q)
             # Research note under the stock chart
             if u.path == "/api/research":
                 sym = q.get("sym", "").upper()
@@ -640,7 +724,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if not sym or sym in LV.B.INDICES:
                     return self.send_json({"sym": sym, "ai": True, "strat": "AI intraday", "trades": [],
                                            "note": "The AI intraday model reads stocks; indices have the Nifty intraday system."})
-                return self.send_json(AI.trades_for(sym))
+                return self.send_json(ai_on_chart_feed(sym))
             if u.path == "/api/lab/trades":
                 sym = q.get("sym", "NIFTY").upper()
                 if sym not in LV.B.INDICES:          # stocks: swing system only
