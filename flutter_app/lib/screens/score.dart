@@ -279,7 +279,7 @@ class _RankRow extends StatelessWidget {
                         ' · stop ₹${fmtNum((e['plan'] as Map)['stop'])}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: t.textTheme.bodySmall?.copyWith(fontSize: 11.5, color: (e['plan'] as Map)['side'] == 'sell' ? Palette.bear : Palette.bull)),
+                        style: t.textTheme.bodySmall?.copyWith(fontSize: 12, color: (e['plan'] as Map)['side'] == 'sell' ? Palette.bear : Palette.bull)),
                   ],
                 ]),
               ),

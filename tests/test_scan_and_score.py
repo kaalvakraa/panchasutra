@@ -136,3 +136,19 @@ def test_the_tie_break_is_families_then_rank_value_then_liquidity():
     assert [r["symbol"] for r in sorted(rows, key=SCORE._order)] == ["D", "A", "C", "B"]
     pct = SCORE._percentiles([{"filter_id": 1, "symbol": "X", "rank_value": 10}, {"filter_id": 1, "symbol": "Y", "rank_value": 30}])
     assert pct[(1, "Y")] == 1.0 and pct[(1, "X")] == 0.5
+
+
+def test_filter_list_carries_the_last_hit_time(monkeypatch):
+    from ps import api, store as S
+    monkeypatch.setattr(S, "last_hit_times", lambda: {1: "2026-12-18T15:25:00+05:30"})
+    rows = {r["id"]: r for r in api.filter_list()}
+    assert rows[1]["last_hit"] == "2026-12-18T15:25:00+05:30"
+    assert rows[2]["last_hit"] is None
+
+
+def test_last_hit_times_reads_the_newest_scan_with_hits():
+    import time
+    from ps import store as S
+    S.save_scan("eod", time.time(), "2026-12-17", "test", [{"filter_id": 9001, "symbol": "AAA", "bias": "bull", "details": {}}], [])
+    S.save_scan("eod", time.time(), "2026-12-18", "test", [{"filter_id": 9001, "symbol": "BBB", "bias": "bull", "details": {}}], [])
+    assert S.last_hit_times()[9001] == "2026-12-18"

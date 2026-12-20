@@ -76,7 +76,7 @@ ThemeData buildTheme() {
     titleMedium: tt.titleMedium?.copyWith(fontWeight: FontWeight.w600),
     titleSmall: tt.titleSmall?.copyWith(fontWeight: FontWeight.w600),
     bodySmall: tt.bodySmall?.copyWith(color: Palette.text2, height: 1.35),
-    labelSmall: tt.labelSmall?.copyWith(color: Palette.muted, letterSpacing: 0.6, fontWeight: FontWeight.w600),
+    labelSmall: tt.labelSmall?.copyWith(fontSize: 12, color: Palette.muted, letterSpacing: 0.6, fontWeight: FontWeight.w600),
   );
   final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: const BorderSide(color: Palette.border));
   return base.copyWith(

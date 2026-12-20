@@ -1,0 +1,134 @@
+// The first-run setup: four short steps the first time the app opens (and again from Settings > Appearance).
+// 1 connect a broker (optional), 2 set capital and risk, 3 the stock list and price history download, 4 what the
+// freshness tags mean.
+import 'package:material_ui/material_ui.dart';
+
+import 'api.dart';
+import 'screens/paper.dart';
+import 'state.dart';
+import 'theme.dart';
+import 'trade.dart';
+import 'ui_state.dart';
+import 'widgets.dart';
+
+/// Shows the setup. [openBroker] goes to the broker settings (the dialog closes first).
+Future<void> showFirstRun(BuildContext context, {VoidCallback? openBroker}) async {
+  final app = AppScope.read(context);
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => AppScope(state: app, child: FirstRun(openBroker: openBroker)),
+  );
+  UiState.set('setup_done', true);
+}
+
+class FirstRun extends StatefulWidget {
+  const FirstRun({super.key, this.openBroker});
+  final VoidCallback? openBroker;
+  @override
+  State<FirstRun> createState() => _FirstRunState();
+}
+
+class _FirstRunState extends State<FirstRun> {
+  int step = 0;
+  String? moneyNote;
+
+  Future<void> _money() async {
+    final app = AppScope.read(context);
+    Map<String, dynamic> paper = const {};
+    try {
+      paper = await app.engine.get('/api/ps/paper');
+    } catch (_) {}
+    if (!mounted) return;
+    final body = await paperMoneyDialog(context, (paper['settings'] as Map?) ?? const {}, '${paper['costs_as_of'] ?? ''}');
+    if (body == null) return;
+    try {
+      await app.engine.post('/api/ps/paper/settings', body);
+      if (mounted) setState(() => moneyNote = 'Saved: ${fmtInr(num.tryParse('${body['capital']}'), compact: true)} capital, ${body['risk_pct']}% risk per trade.');
+    } on ApiError catch (e) {
+      if (mounted) setState(() => moneyNote = e.message);
+    }
+  }
+
+  Widget _body(ThemeData t) {
+    final app = AppScope.of(context);
+    switch (step) {
+      case 0:
+        final b = (app.status['broker'] as Map?) ?? const {};
+        final connected = b['mode'] != null && b['mode'] != 'free';
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text('Your broker gives live prices every second. Without one, prices come from Yahoo, about 15 minutes late, '
+              'and paper trades wait for a live price. This step is optional and nothing here places real orders.', style: t.textTheme.bodyMedium),
+          const SizedBox(height: Gap.md),
+          if (connected) Pill('${b['name'] ?? 'Broker'} is set up', color: Palette.bull)
+          else if (widget.openBroker != null)
+            OutlinedButton(
+              onPressed: () {
+                Navigator.pop(context);
+                widget.openBroker!();
+              },
+              child: const Text('Connect a broker now'),
+            ),
+        ]);
+      case 1:
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text('Suggested quantities use your pretend capital and how much of it one trade may lose if its stop loss is hit. '
+              'Until you set them, plans show prices but no quantity.', style: t.textTheme.bodyMedium),
+          const SizedBox(height: Gap.md),
+          OutlinedButton(onPressed: _money, child: const Text('Set capital and risk')),
+          if (moneyNote != null) Padding(padding: const EdgeInsets.only(top: Gap.sm), child: Text(moneyNote!, style: t.textTheme.bodySmall)),
+        ]);
+      case 2:
+        final jobs = [for (final j in (app.status['jobs'] as List? ?? const [])) Map<String, dynamic>.from(j as Map)];
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text('The app downloads the list of about 520 stocks (Nifty 500 and F&O) and their price history: 5 years of daily '
+              'candles, 6 months of hourly and a month of 5-minute ones. It runs by itself and takes a few minutes the first time; '
+              'you can keep using the app meanwhile.', style: t.textTheme.bodyMedium),
+          const SizedBox(height: Gap.md),
+          if (jobs.isEmpty) Text('Nothing is downloading right now.', style: t.textTheme.bodySmall),
+          for (final j in jobs.take(3))
+            Padding(
+              padding: const EdgeInsets.only(bottom: Gap.sm),
+              child: PercentBar(fraction: (j['percent'] as num? ?? 0) / 100, label: '${j['label']} (${j['done']} of ${j['total']})'),
+            ),
+        ]);
+      default:
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text('Every price shows where it came from and how fresh it is:', style: t.textTheme.bodyMedium),
+          const SizedBox(height: Gap.sm),
+          for (final tag in const ['live', 'polled', 'delayed', 'last close', 'stale'])
+            Builder(builder: (_) {
+              final (c, icon, word, what) = freshness(tag == 'last close' ? null : tag);
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  SizedBox(width: 24, child: Text(icon, style: TextStyle(color: c, fontSize: 14))),
+                  SizedBox(width: 84, child: Text(word, style: TextStyle(color: c, fontWeight: FontWeight.w600))),
+                  Expanded(child: Text(what, style: t.textTheme.bodySmall)),
+                ]),
+              );
+            }),
+          const SizedBox(height: Gap.sm),
+          Text('Press ? at any time for the keyboard shortcuts.', style: t.textTheme.bodySmall),
+        ]);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    const titles = ['Connect a broker (optional)', 'Set capital and risk', 'Download the stocks', 'What the tags mean'];
+    return AlertDialog(
+      title: Text('Step ${step + 1} of 4 · ${titles[step]}'),
+      content: SizedBox(width: 520, child: SingleChildScrollView(child: _body(t))),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Skip setup')),
+        if (step > 0) TextButton(onPressed: () => setState(() => step--), child: const Text('Back')),
+        FilledButton(
+          onPressed: () => step < 3 ? setState(() => step++) : Navigator.pop(context),
+          child: Text(step < 3 ? 'Next' : 'Finish'),
+        ),
+      ],
+    );
+  }
+}

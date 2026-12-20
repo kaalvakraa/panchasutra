@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'first_run.dart';
 import 'screens/connectors.dart';
 import 'screens/filters.dart';
 import 'screens/market_lab.dart';
@@ -158,6 +159,17 @@ class _ShellState extends State<Shell> {
     NavigationRailDestination(icon: Icon(Icons.health_and_safety_outlined), selectedIcon: Icon(Icons.health_and_safety), label: Text('Health')),
     NavigationRailDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: Text('Settings')),
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    // the first time the app opens: four short setup steps (tests keep no ui_state file, so they skip it)
+    if (UiState.file != null && UiState.get<bool>('setup_done') != true) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) showFirstRun(context, openBroker: () => _go(8));
+      });
+    }
+  }
 
   void _go(int i) {
     if (i != tab && i >= 0 && i < _dests.length) {

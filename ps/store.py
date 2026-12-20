@@ -129,6 +129,13 @@ def previous_hits(kind, before_id, day):
         return {(x[0], x[1]) for x in c.execute("SELECT filter_id, symbol FROM hits WHERE scan_id=?", (r[0],))}
 
 
+def last_hit_times():
+    """{filter id: the scan time (as_of) of the newest scan that listed at least one stock for it}."""
+    with conn() as c:
+        return {r[0]: r[1] for r in c.execute(
+            "SELECT h.filter_id, MAX(s.as_of) FROM hits h JOIN scans s ON s.id = h.scan_id GROUP BY h.filter_id")}
+
+
 def last_hits_today(kind, day):
     s = latest_scan(kind, day)
     if not s:

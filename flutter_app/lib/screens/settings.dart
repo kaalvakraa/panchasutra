@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../first_run.dart';
 import '../scroll.dart';
 import '../state.dart';
 import '../theme.dart';
@@ -661,6 +662,8 @@ class _AppearanceCard extends StatelessWidget {
               'and times are IST. The layout follows Windows display scaling from 100% to 200%.', style: t.textTheme.bodySmall),
           const SizedBox(height: 8),
           Text('Press ? for the keyboard shortcuts, or Ctrl+K to search a stock from anywhere.', style: t.textTheme.bodySmall),
+          const SizedBox(height: 8),
+          OutlinedButton(onPressed: () => showFirstRun(context), child: const Text('Show the setup steps again')),
         ]),
       ),
     );

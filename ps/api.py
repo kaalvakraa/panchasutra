@@ -105,13 +105,17 @@ def chartink_match():
 def filter_list():
     out = []
     m = chartink_match().get("filters") or {}
+    try:
+        last = S.last_hit_times()
+    except Exception:
+        last = {}
     for f in SC.filters(all_=True):
         out.append({"id": f["id"], "title": f["title"], "name": f["name"], "bias": f["bias"], "scan": f["scan"], "timeframe": TFL.get(f["timeframe"], f["timeframe"]),
                     "universe": "F&O stocks" if f["universe"] == "fno_stocks" else "NSE cash (Nifty 500 + F&O)", "enabled": f["enabled"],
                     "in_score": f.get("in_score", True), "note": f.get("note"), "fixed": f.get("fixed", False), "source": f.get("source"),
                     "conditions": [_cond_text(c) for c in f["all"]] + [f"one of: {_cond_text(c)}" for c in f.get("any") or []],
                     "problems": E.validate(f, SC.FIELDS), "custom": bool(f.get("custom")), "match": m.get(str(f["id"])),
-                    "family": f.get("family")})
+                    "family": f.get("family"), "last_hit": last.get(f["id"])})
     return out
 
 

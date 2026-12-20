@@ -834,4 +834,25 @@ void main() {
     expect(find.text('1 of 2'), findsOneWidget);
     expect(find.text('Export CSV'), findsOneWidget);
   });
+
+  testWidgets('the setup walks through four steps and explains the tags', (t) async {
+    await pumpApp(t);
+    await t.tap(find.text('Settings').first);
+    await t.pumpAndSettle();
+    final list = find.descendant(of: find.byType(SettingsScreen), matching: find.byType(Scrollable)).first;
+    await t.scrollUntilVisible(find.text('Show the setup steps again'), 300, scrollable: list);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Show the setup steps again'));
+    await t.pumpAndSettle();
+    expect(find.text('Step 1 of 4 · Connect a broker (optional)'), findsOneWidget);
+    for (var i = 0; i < 3; i++) {
+      await t.tap(find.text('Next'));
+      await t.pumpAndSettle();
+    }
+    expect(find.text('Step 4 of 4 · What the tags mean'), findsOneWidget);
+    expect(find.text('delayed'), findsWidgets);
+    await t.tap(find.text('Finish'));
+    await t.pumpAndSettle();
+    expect(UiState.get<bool>('setup_done'), isTrue);
+  });
 }

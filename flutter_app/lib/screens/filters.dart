@@ -199,6 +199,7 @@ class _FilterCard extends StatelessWidget {
             Text(facts, style: t.textTheme.bodySmall),
             _RecordLine(record),
             if (f['match'] is Map) MatchLine(Map<String, dynamic>.from(f['match'] as Map)),
+            Text(f['last_hit'] != null ? 'Last hit: ${fmtWhen(f['last_hit'])}' : 'No hits yet', style: t.textTheme.bodySmall),
           ],
         ),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
