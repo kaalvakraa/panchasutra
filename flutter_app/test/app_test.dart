@@ -10,6 +10,8 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:panchasutra/api.dart';
 import 'package:panchasutra/main.dart';
+import 'package:panchasutra/screens/health.dart';
+import 'package:panchasutra/screens/settings.dart';
 import 'package:panchasutra/scroll.dart';
 import 'package:panchasutra/state.dart';
 import 'package:panchasutra/ui_state.dart';
@@ -736,7 +738,7 @@ void main() {
     await pumpApp(t);
     await t.tap(find.text('Settings'));
     await t.pumpAndSettle();
-    final list = find.ancestor(of: find.text('Your broker (live prices)'), matching: find.byType(Scrollable)).first;
+    final list = find.descendant(of: find.byType(SettingsScreen), matching: find.byType(Scrollable)).first;
     await t.scrollUntilVisible(find.byKey(const Key('about-version')), 300, scrollable: list);
     await t.pumpAndSettle();
     expect(find.text('Panchasutra 0.2.0.41 (abc1234)'), findsOneWidget);
@@ -803,5 +805,33 @@ void main() {
     await t.tap(find.text('▲ Long'));
     await t.pumpAndSettle();
     expect(find.text('TCS'), findsWidgets);
+  });
+
+  testWidgets('settings are grouped, with capital and risk first', (t) async {
+    await pumpApp(t);
+    await t.tap(find.text('Settings').first);
+    await t.pumpAndSettle();
+    expect(find.text('CAPITAL & RISK'), findsOneWidget);
+    expect(find.text('Capital, risk and paper trading'), findsOneWidget);
+    expect(find.text('PRETEND CAPITAL'), findsOneWidget);
+    expect(find.text('DATA & BROKERS', skipOffstage: false), findsOneWidget);
+  });
+
+  testWidgets('the self-healing log can be searched and filtered', (t) async {
+    await pumpApp(t);
+    await t.tap(find.text('Health'));
+    await t.pumpAndSettle();
+    final list = find.descendant(of: find.byType(HealthScreen), matching: find.byType(Scrollable)).first;
+    await t.scrollUntilVisible(find.text('Search the log'), 200, scrollable: list);
+    await t.pumpAndSettle();
+    expect(find.text('2 of 2'), findsOneWidget);
+    await t.enterText(find.ancestor(of: find.text('Search the log'), matching: find.byType(TextField)), 'tcs');
+    await t.pumpAndSettle();
+    expect(find.text('1 of 2'), findsOneWidget);
+    await t.enterText(find.ancestor(of: find.text('Search the log'), matching: find.byType(TextField)), '');
+    await t.tap(find.text('Info'));
+    await t.pumpAndSettle();
+    expect(find.text('1 of 2'), findsOneWidget);
+    expect(find.text('Export CSV'), findsOneWidget);
   });
 }

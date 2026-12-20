@@ -6,10 +6,12 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
-import 'about.dart';
 import '../scroll.dart';
 import '../state.dart';
+import '../theme.dart';
 import '../widgets.dart';
+import 'about.dart';
+import 'paper.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -202,10 +204,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
       const ScreenHeader(icon: Icons.settings, title: 'Settings'),
       Expanded(
         child: ScrollArea(builder: (_, sc) => ListView(controller: sc, padding: const EdgeInsets.fromLTRB(24, 4, 24, 32), children: [
+          const _Group('Capital & risk'),
+          const _MoneyCard(),
+          const _Group('Data & brokers'),
           _brokerCard(context),
           _streamCard(context),
+          const _Group('Scans'),
           _scanCard(context),
           const _ExplainerCard(),
+          const _Group('Appearance'),
+          const _AppearanceCard(),
+          const _Group('About'),
           AboutCard(engine: app.engine, dataDir: Engine.dataDir().path),
         ])),
       ),
@@ -541,6 +550,117 @@ class _ExplainerCard extends StatelessWidget {
               child: const Text('Retrain now'),
             ),
           if ((x['error'] ?? '') != '') Padding(padding: const EdgeInsets.only(top: 6), child: Text('${x['error']}', style: TextStyle(color: t.colorScheme.error))),
+        ]),
+      ),
+    );
+  }
+}
+
+/// A heading over a group of settings cards.
+class _Group extends StatelessWidget {
+  const _Group(this.title);
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: Gap.md, bottom: Gap.sm),
+        child: Text(title.toUpperCase(),
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(color: Palette.text2, letterSpacing: 0.8, fontWeight: FontWeight.w600)),
+      );
+}
+
+/// Capital & risk and paper trading: what the suggested quantities and the paper trades use.
+class _MoneyCard extends StatefulWidget {
+  const _MoneyCard();
+  @override
+  State<_MoneyCard> createState() => _MoneyCardState();
+}
+
+class _MoneyCardState extends State<_MoneyCard> {
+  Map<String, dynamic>? paper;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final d = await AppScope.read(context).engine.get('/api/ps/paper');
+      if (mounted) setState(() => (paper = d, error = null));
+    } catch (e) {
+      if (mounted) setState(() => error = 'Could not read the paper trading settings: $e');
+    }
+  }
+
+  Future<void> _edit() async {
+    final app = AppScope.read(context);
+    final body = await paperMoneyDialog(context, (paper?['settings'] as Map?) ?? const {}, '${paper?['costs_as_of'] ?? ''}');
+    if (body == null) return;
+    try {
+      await app.engine.post('/api/ps/paper/settings', body);
+      await _load();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Saved. Suggested quantities now use these numbers.')));
+    } on ApiError catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final s = Map<String, dynamic>.from((paper?['settings'] as Map?) ?? const {});
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Capital, risk and paper trading', style: t.textTheme.titleMedium),
+          const SizedBox(height: 8),
+          if (error != null) Message(error!, error: true, onRetry: _load)
+          else if (paper == null) const LinearProgressIndicator(minHeight: 2)
+          else ...[
+            Wrap(spacing: Gap.sm, runSpacing: Gap.sm, children: [
+              Stat('Pretend capital', s['capital_set'] == false ? 'not set yet' : fmtInr(s['capital'], compact: true)),
+              Stat('Risk per trade', '${s['risk_pct'] ?? 1}%'),
+              Stat('Largest position', '${s['max_position_pct'] ?? 20}% of capital'),
+              Stat('Last intraday paper trade', '${s['intraday_cutoff'] ?? '15:15'}'),
+              Stat('Charges', s['costs'] == false ? 'off' : 'on'),
+              Stat('Slippage', '${s['slippage'] ?? 'auto'}' == 'off' ? 'off' : 'on'),
+            ]),
+            const SizedBox(height: Gap.sm),
+            Text('Suggested quantities risk this share of the capital if the stop loss is hit. Paper trades only: no order goes to a broker.',
+                style: t.textTheme.bodySmall),
+            const SizedBox(height: Gap.sm),
+            OutlinedButton(onPressed: _edit, child: const Text('Change')),
+          ],
+        ]),
+      ),
+    );
+  }
+}
+
+/// The look: one dark theme, checked for contrast, and the formats numbers and times use.
+class _AppearanceCard extends StatelessWidget {
+  const _AppearanceCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Appearance', style: t.textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Text('Dark theme, with text contrast that meets WCAG AA. Long is teal with ▲ and short is orange with ▼, so the two '
+              'stay apart with red-green colour blindness. Prices use Indian grouping (₹1,23,456.50), large sums lakh and crore, '
+              'and times are IST. The layout follows Windows display scaling from 100% to 200%.', style: t.textTheme.bodySmall),
+          const SizedBox(height: 8),
+          Text('Press ? for the keyboard shortcuts, or Ctrl+K to search a stock from anywhere.', style: t.textTheme.bodySmall),
         ]),
       ),
     );

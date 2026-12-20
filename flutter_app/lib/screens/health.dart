@@ -1,6 +1,7 @@
 // Health: what self-healing has noticed and done today, the state of each price source and the stocks whose
 // prices are in doubt. Refreshes every 15 seconds.
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -21,6 +22,8 @@ class _HealthScreenState extends State<HealthScreen> {
   Map<String, dynamic> live = const {};
   String? error;
   Timer? timer;
+  String logQuery = '';
+  String logLevel = 'all';
   late final AppState app = AppScope.read(context);
 
   @override
@@ -54,6 +57,26 @@ class _HealthScreenState extends State<HealthScreen> {
     }
   }
 
+  /// The day's self-healing log as a CSV file in the data folder's exports.
+  Future<void> _export(List<Map<String, dynamic>> events) async {
+    String cell(Object? v) {
+      final x = '${v ?? ''}';
+      return x.contains(RegExp(r'[",\n]')) || x.startsWith(RegExp(r'[=+\-@]')) ? '"${x.replaceAll('"', '""')}"' : x;
+    }
+    try {
+      final sep = Platform.pathSeparator;
+      final dir = Directory('${Engine.dataDir().path}${sep}ps${sep}exports');
+      await dir.create(recursive: true);
+      final now = DateTime.now();
+      final f = File('${dir.path}${sep}self_healing_${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}.csv');
+      final lines = ['time,level,symbol,what,done', for (final e in events) [e['time'], e['level'], e['symbol'], e['what'], e['done']].map(cell).join(',')];
+      await f.writeAsString('${lines.join('\n')}\n');
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved the log to ${f.path}'), duration: const Duration(seconds: 8)));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not save the log: $e')));
+    }
+  }
+
   Future<void> setOpt(String key, bool v) async {
     setState(() => data?[key == 'heal' ? 'on' : 'hold'] = v);
     try {
@@ -73,7 +96,14 @@ class _HealthScreenState extends State<HealthScreen> {
           ? Message(error!, error: true, onRetry: load)
           : const Center(child: CircularProgressIndicator());
     }
-    final events = [for (final e in (d['events'] as List? ?? const [])) Map<String, dynamic>.from(e as Map)];
+    final allEvents = [for (final e in (d['events'] as List? ?? const [])) Map<String, dynamic>.from(e as Map)];
+    final lq = logQuery.trim().toLowerCase();
+    final events = [
+      for (final e in allEvents)
+        if ((logLevel == 'all' || '${e['level']}' == logLevel) &&
+            (lq.isEmpty || '${e['symbol'] ?? ''} ${e['what']} ${e['done']}'.toLowerCase().contains(lq)))
+          e,
+    ];
     final suspect = [for (final e in (d['suspect'] as List? ?? const [])) Map<String, dynamic>.from(e as Map)];
     final sources = Map<String, dynamic>.from(d['sources'] as Map? ?? const {});
     final on = d['on'] == true;
@@ -85,7 +115,7 @@ class _HealthScreenState extends State<HealthScreen> {
           icon: Icons.health_and_safety,
           info: on
               ? 'Self-healing is on: bad prices are dropped, gaps filled from Yahoo, a silent broker stream restarted, and '
-                    'signals on doubtful prices ${d['hold'] == true ? 'held back' : 'marked'}. ${events.length} events today.'
+                    'signals on doubtful prices ${d['hold'] == true ? 'held back' : 'marked'}. ${allEvents.length} events today.'
               : 'Self-healing is off: prices are used as they arrive.',
           actions: [IconButton(tooltip: 'Refresh', onPressed: load, icon: const Icon(Icons.refresh))],
         ),
@@ -146,10 +176,41 @@ class _HealthScreenState extends State<HealthScreen> {
                     const SectionLabel('Data checks'),
                     _DataChecks(d),
                     const SectionLabel('What self-healing did today'),
+                    if (allEvents.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: Gap.sm),
+                        child: Wrap(spacing: Gap.sm, runSpacing: Gap.sm, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                          SizedBox(
+                            width: 240,
+                            child: TextField(
+                              decoration: const InputDecoration(prefixIcon: Icon(Icons.search, size: 18), hintText: 'Search the log'),
+                              onChanged: (v) => setState(() => logQuery = v),
+                            ),
+                          ),
+                          SegmentedButton<String>(
+                            showSelectedIcon: false,
+                            segments: const [
+                              ButtonSegment(value: 'all', label: Text('All')),
+                              ButtonSegment(value: 'repair', label: Text('Repairs')),
+                              ButtonSegment(value: 'guard', label: Text('Held back')),
+                              ButtonSegment(value: 'info', label: Text('Info')),
+                            ],
+                            selected: {logLevel},
+                            onSelectionChanged: (v) => setState(() => logLevel = v.first),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () => _export(allEvents),
+                            icon: const Icon(Icons.download, size: 16),
+                            label: const Text('Export CSV'),
+                          ),
+                          Text('${events.length} of ${allEvents.length}', style: t.textTheme.bodySmall),
+                        ]),
+                      ),
                     if (events.isEmpty)
                       Padding(
                         padding: const EdgeInsets.all(Gap.md),
-                        child: Text('Nothing yet: every price so far looked right.', style: t.textTheme.bodySmall),
+                        child: Text(allEvents.isEmpty ? 'Nothing yet: every price so far looked right.' : 'No event matches this search.',
+                            style: t.textTheme.bodySmall),
                       ),
                   ],
                 ),

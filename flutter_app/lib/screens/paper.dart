@@ -137,78 +137,8 @@ class _PaperScreenState extends State<PaperScreen> {
   }
 
   Future<void> editSettings() async {
-    final s = (data?['settings'] as Map?) ?? const {};
-    final cap = TextEditingController(text: '${(s['capital'] as num? ?? 100000).round()}');
-    final risk = TextEditingController(text: '${s['risk_pct'] ?? 1}');
-    final maxPos = TextEditingController(text: '${s['max_position_pct'] ?? 20}');
-    final cutoff = TextEditingController(text: '${s['intraday_cutoff'] ?? '15:15'}');
-    var costs = s['costs'] != false;
-    var slip = '${s['slippage'] ?? 'auto'}' != 'off';
-    final asOf = '${data?['costs_as_of'] ?? ''}';
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Paper trading money'),
-        content: SizedBox(
-          width: 440,
-          child: StatefulBuilder(
-            builder: (ctx, setDialog) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              TextField(controller: cap, decoration: const InputDecoration(labelText: 'Pretend capital', prefixText: '₹ ')),
-              const SizedBox(height: Gap.md),
-              TextField(
-                  controller: risk,
-                  decoration: const InputDecoration(
-                      labelText: 'Risk per trade', suffixText: '%', helperText: "The suggested quantity loses this share of the capital if the stop is hit")),
-              const SizedBox(height: Gap.md),
-              TextField(
-                  controller: maxPos,
-                  decoration: const InputDecoration(
-                      labelText: 'Largest position', suffixText: '% of capital', helperText: 'No suggested quantity costs more than this')),
-              const SizedBox(height: Gap.md),
-              TextField(
-                  controller: cutoff,
-                  decoration: const InputDecoration(
-                      labelText: 'Last intraday paper trade', helperText: 'No new intraday paper trades after this time (they close at 15:20)')),
-              const SizedBox(height: Gap.md),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: costs,
-                onChanged: (v) => setDialog(() => costs = v),
-                title: const Text('Take off charges'),
-                subtitle: Text('Brokerage, STT, exchange, SEBI, stamp duty and GST from a discount broker\'s schedule${asOf.isNotEmpty ? ' (as of $asOf)' : ''}'),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: slip,
-                onChanged: (v) => setDialog(() => slip = v),
-                title: const Text('Allow for slippage'),
-                subtitle: const Text('Market orders and stops fill a little worse, more on thinly traded stocks'),
-              ),
-            ]),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
-        ],
-      ),
-    );
-    if (ok == true) {
-      await act('/api/ps/paper/settings',
-          {
-            'capital': cap.text.replaceAll(',', '').trim(),
-            'risk_pct': risk.text.trim(),
-            'max_position_pct': maxPos.text.trim(),
-            'intraday_cutoff': cutoff.text.trim(),
-            'costs': costs,
-            'slippage': slip ? 'auto' : 'off',
-          },
-          'Saved. Suggested quantities now use these numbers.');
-    }
-    cap.dispose();
-    risk.dispose();
-    maxPos.dispose();
-    cutoff.dispose();
+    final body = await paperMoneyDialog(context, (data?['settings'] as Map?) ?? const {}, '${data?['costs_as_of'] ?? ''}');
+    if (body != null) await act('/api/ps/paper/settings', body, 'Saved. Suggested quantities now use these numbers.');
   }
 
   Future<void> exportCsv() async {
@@ -532,3 +462,78 @@ class _SearchBox extends StatelessWidget {
     );
   }
 }
+
+/// The capital, risk, position size, intraday cutoff, charges and slippage dialog (Paper trading and Settings).
+/// Returns what to save, or null when cancelled.
+Future<Map<String, dynamic>?> paperMoneyDialog(BuildContext context, Map s, String asOf) async {
+  final cap = TextEditingController(text: '${(s['capital'] as num? ?? 100000).round()}');
+  final risk = TextEditingController(text: '${s['risk_pct'] ?? 1}');
+  final maxPos = TextEditingController(text: '${s['max_position_pct'] ?? 20}');
+  final cutoff = TextEditingController(text: '${s['intraday_cutoff'] ?? '15:15'}');
+  var costs = s['costs'] != false;
+  var slip = '${s['slippage'] ?? 'auto'}' != 'off';
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Paper trading money'),
+      content: SizedBox(
+        width: 440,
+        child: StatefulBuilder(
+          builder: (ctx, setDialog) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            TextField(controller: cap, decoration: const InputDecoration(labelText: 'Pretend capital', prefixText: '₹ ')),
+            const SizedBox(height: Gap.md),
+            TextField(
+                controller: risk,
+                decoration: const InputDecoration(
+                    labelText: 'Risk per trade', suffixText: '%', helperText: "The suggested quantity loses this share of the capital if the stop is hit")),
+            const SizedBox(height: Gap.md),
+            TextField(
+                controller: maxPos,
+                decoration: const InputDecoration(
+                    labelText: 'Largest position', suffixText: '% of capital', helperText: 'No suggested quantity costs more than this')),
+            const SizedBox(height: Gap.md),
+            TextField(
+                controller: cutoff,
+                decoration: const InputDecoration(
+                    labelText: 'Last intraday paper trade', helperText: 'No new intraday paper trades after this time (they close at 15:20)')),
+            const SizedBox(height: Gap.md),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: costs,
+              onChanged: (v) => setDialog(() => costs = v),
+              title: const Text('Take off charges'),
+              subtitle: Text('Brokerage, STT, exchange, SEBI, stamp duty and GST from a discount broker\'s schedule${asOf.isNotEmpty ? ' (as of $asOf)' : ''}'),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: slip,
+              onChanged: (v) => setDialog(() => slip = v),
+              title: const Text('Allow for slippage'),
+              subtitle: const Text('Market orders and stops fill a little worse, more on thinly traded stocks'),
+            ),
+          ]),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+      ],
+    ),
+  );
+  final out = ok == true
+      ? <String, dynamic>{
+          'capital': cap.text.replaceAll(',', '').trim(),
+          'risk_pct': risk.text.trim(),
+          'max_position_pct': maxPos.text.trim(),
+          'intraday_cutoff': cutoff.text.trim(),
+          'costs': costs,
+          'slippage': slip ? 'auto' : 'off',
+        }
+      : null;
+  cap.dispose();
+  risk.dispose();
+  maxPos.dispose();
+  cutoff.dispose();
+  return out;
+}
+
