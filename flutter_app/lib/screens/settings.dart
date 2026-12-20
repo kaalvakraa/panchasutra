@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import 'about.dart';
 import '../scroll.dart';
 import '../state.dart';
 import '../widgets.dart';
@@ -205,7 +206,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _streamCard(context),
           _scanCard(context),
           const _ExplainerCard(),
-          _aboutCard(context),
+          AboutCard(engine: app.engine, dataDir: Engine.dataDir().path),
         ])),
       ),
     ]);
@@ -486,14 +487,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ]);
   }
 
-  Widget _aboutCard(BuildContext context) {
-    final t = Theme.of(context);
-    return _section(context, 'About', [
-      Text('Your data (price history, scans, broker settings) is kept in ${Engine.dataDir().path}.', style: t.textTheme.bodySmall),
-      Text('The scanner runs as a separate background program at ${app.engine.base} and closes with this app.', style: t.textTheme.bodySmall),
-      Text('Scan and alert only: nothing in this app places, changes or cancels orders.', style: t.textTheme.bodySmall),
-    ]);
-  }
 }
 
 class _ExplainerCard extends StatelessWidget {

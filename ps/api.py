@@ -224,6 +224,12 @@ def score_view(kind, n, why=True):
 def get(path, q):
     if path.startswith("/api/ps/connectors"):
         return CONN.get(path, q)
+    if path == "/api/ps/about":
+        from . import about as ABOUT
+        return ABOUT.about()
+    if path == "/api/ps/notices":
+        from . import about as ABOUT
+        return {"text": ABOUT.notices()}
     if path == "/api/ps/status":
         return status()
     if path == "/api/ps/progress":

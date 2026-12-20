@@ -11,3 +11,4 @@ secrets.json
 
 # local screenshots from test/shots (SHOTS=1)
 flutter_app/test/shots/out/
+build_info.json

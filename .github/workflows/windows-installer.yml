@@ -32,11 +32,8 @@ jobs:
         id: ver
         shell: bash
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF#refs/tags/v}"; else v="0.1.0.${GITHUB_RUN_NUMBER}"; fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF#refs/tags/v}"; else v="0.2.0.${GITHUB_RUN_NUMBER}"; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
-
-      - name: Build the scanner engine with PyInstaller
-        run: pyinstaller packaging/panchasutra.spec --noconfirm --distpath dist --workpath build
 
       - uses: subosito/flutter-action@v2
         with:
@@ -51,6 +48,15 @@ jobs:
           flutter analyze
           flutter test
           flutter build windows --release --build-name 0.2.0 --build-number ${{ github.run_number }}
+
+      - name: Write the build info and the third-party notices
+        shell: bash
+        run: |
+          printf '{"version": "%s", "commit": "%s", "built": "%s"}\n' "${{ steps.ver.outputs.version }}" "${GITHUB_SHA::7}" "$(date -u +%Y-%m-%dT%H:%MZ)" > build_info.json
+          python packaging/third_party_notices.py
+
+      - name: Build the scanner engine with PyInstaller
+        run: pyinstaller packaging/panchasutra.spec --noconfirm --distpath dist --workpath build
 
       - name: Put the app and the engine together
         shell: pwsh

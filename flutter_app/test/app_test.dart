@@ -228,6 +228,14 @@ class Fake {
         '/api/ps/scan' => scan(r.url.queryParameters['kind'] ?? 'eod'),
         '/api/ps/connectors' => conn(),
         '/api/ps/paper' => fixture('ps_paper'),
+        '/api/ps/about' => {
+            'version': '0.2.0.41',
+            'commit': 'abc1234',
+            'fingerprints': [
+              {'name': 'Panchasutra.exe', 'sha256': 'ab' * 32}
+            ],
+          },
+        '/api/ps/notices' => {'text': 'Market Lab\n  Licence: MIT'},
         '/api/ps/paper/search' => {
             'results': [
               if ('TATA MOTORS TATAMOTORS'.contains(r.url.queryParameters['q'] ?? '-'))
@@ -718,5 +726,22 @@ void main() {
     await t.tap(find.byTooltip('Paper trade TCS with the suggested prices or your own').first);
     await t.pumpAndSettle();
     expect(find.text('Paper trade TCS'), findsOneWidget);
+  });
+
+  testWidgets('About shows the version, the build fingerprint and the third-party notices', (t) async {
+    await pumpApp(t);
+    await t.tap(find.text('Settings'));
+    await t.pumpAndSettle();
+    final list = find.ancestor(of: find.text('Your broker (live prices)'), matching: find.byType(Scrollable)).first;
+    await t.scrollUntilVisible(find.byKey(const Key('about-version')), 300, scrollable: list);
+    await t.pumpAndSettle();
+    expect(find.text('Panchasutra 0.2.0.41 (abc1234)'), findsOneWidget);
+    expect(find.textContaining('Panchasutra.exe SHA-256: abab'), findsOneWidget);
+    await t.ensureVisible(find.text('Third-party notices'));
+    await t.tap(find.text('Third-party notices'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Market Lab'), findsWidgets);
+    await t.tap(find.text('Close'));
+    await t.pumpAndSettle();
   });
 }

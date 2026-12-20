@@ -12,7 +12,7 @@ hidden += ["app", "desktop"]
 a = Analysis(
     [str(ROOT / "engine.py")],
     pathex=[str(ROOT)],
-    datas=[(str(ROOT / "web"), "web"), (str(ROOT / "ps" / "filters"), "ps/filters"), (str(ROOT / "ps" / "costs.json"), "ps"), (str(ROOT / "LICENSE"), ".")],
+    datas=[(str(ROOT / "web"), "web"), (str(ROOT / "ps" / "filters"), "ps/filters"), (str(ROOT / "ps" / "costs.json"), "ps"), (str(ROOT / "LICENSE"), "."), (str(ROOT / "THIRD_PARTY_NOTICES.txt"), ".")] + ([(str(ROOT / "build_info.json"), ".")] if (ROOT / "build_info.json").exists() else []),
     hiddenimports=hidden,
     excludes=["tkinter", "matplotlib", "IPython", "pytest", "webview", "keyring", "anthropic"],
     noarchive=False,
