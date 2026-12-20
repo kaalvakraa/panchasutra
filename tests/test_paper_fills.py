@@ -254,3 +254,14 @@ def test_late_intraday_signals_are_info_only(monkeypatch):
     assert API.intraday_info_only(now=DAY.replace(hour=15, minute=10)) is None
     msg = API.intraday_info_only(now=DAY.replace(hour=15, minute=16))
     assert msg.startswith("Info only") and "15:15" in msg and "15:20" in msg
+
+
+def test_charges_preview_before_the_fill():
+    from ps import api
+    r = api.get("/api/ps/paper/charges", {"side": "buy", "product": "intraday", "qty": "10", "entry": "1000", "stop": "990", "target": "1030"})
+    assert r["target"]["gross"] == 300.0 and r["stop"]["gross"] == -100.0
+    if r["costs_on"]:
+        assert 0 < r["target"]["charges"]["total"] < 50
+        assert r["target"]["net"] == round(300.0 - r["target"]["charges"]["total"], 2)
+    s = api.get("/api/ps/paper/charges", {"side": "sell", "product": "intraday", "qty": "5", "entry": "200", "target": "190"})
+    assert s["target"]["gross"] == 50.0 and "stop" not in s

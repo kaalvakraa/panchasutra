@@ -106,13 +106,31 @@ class _ScanScreenState extends State<ScanScreen> {
   bool hideEmpty = false;
   String query = '';
 
+  /// Quick filters: all, long only, short only; and how stocks are ordered inside each filter.
+  String side = 'all';
+  String sortBy = UiState.get<String>('scan_sort') ?? 'rank';
+
+  static bool _isShort(Map h, Map g) {
+    final p = h['plan'];
+    if (p is Map && p['side'] != null) return p['side'] == 'sell';
+    return g['bias'] == 'bear';
+  }
+
+  num? _toEntry(Map h) {
+    final p = h['plan'], q = live.quotes['${h['symbol']}'];
+    if (p is! Map || q == null || p['entry'] is! num || q['ltp'] is! num) return null;
+    return ((q['ltp'] as num) - (p['entry'] as num)).abs() / (p['entry'] as num);
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final s = data?['scan'] as Map?;
     final groups = [for (final g in (data?['filters'] as List?) ?? const []) Map<String, dynamic>.from(g as Map)];
     final history = (data?['history'] as List?) ?? const [];
-    final info = s == null ? about : '$about · as of ${fmtWhen(s['as_of'])}${(s['source'] ?? '') != '' ? ' · ${s['source']}' : ''}';
+    final took = s?['took'] is num ? ' · took ${(s!['took'] as num).toStringAsFixed(1)} s' : '';
+    final candle = (s?['candle'] ?? '') != '' ? ' · newest candle ${fmtWhen(s!['candle'])}' : '';
+    final info = s == null ? about : '$about · as of ${fmtWhen(s['as_of'])}$took$candle${(s['source'] ?? '') != '' ? ' · ${s['source']}' : ''}';
     final q = query.trim().toUpperCase();
     // One flat list of rows (filter headings and stocks), built only as they scroll into view.
     final rows = <_Row>[];
@@ -120,11 +138,14 @@ class _ScanScreenState extends State<ScanScreen> {
     for (final g in groups) {
       final hits = [
         for (final h in (g['hits'] as List?) ?? const [])
-          if (q.isEmpty || '${(h as Map)['symbol']}'.contains(q)) Map<String, dynamic>.from(h as Map),
+          if ((q.isEmpty || '${(h as Map)['symbol']}'.contains(q)) && (side == 'all' || (side == 'short') == _isShort(h, g)))
+            Map<String, dynamic>.from(h),
       ];
+      if (sortBy == 'symbol') hits.sort((a, b) => '${a['symbol']}'.compareTo('${b['symbol']}'));
+      if (sortBy == 'entry') hits.sort((a, b) => (_toEntry(a) ?? 1e9).compareTo(_toEntry(b) ?? 1e9));
       if (((g['hits'] as List?) ?? const []).isNotEmpty) withHits++;
       fresh += hits.where((h) => h['is_new'] == true).length;
-      if ((hideEmpty || q.isNotEmpty) && hits.isEmpty) continue;
+      if ((hideEmpty || q.isNotEmpty || side != 'all') && hits.isEmpty) continue;
       final id = g['id'] as int? ?? 0;
       rows.add(_Row(group: g, count: hits.length));
       if (!folded.contains(id)) {
@@ -219,6 +240,33 @@ class _ScanScreenState extends State<ScanScreen> {
                   selected: hideEmpty,
                   onSelected: (v) => setState(() => hideEmpty = v),
                 ),
+                SegmentedButton<String>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: 'all', label: Text('All')),
+                    ButtonSegment(value: 'long', label: Text('▲ Long')),
+                    ButtonSegment(value: 'short', label: Text('▼ Short')),
+                  ],
+                  selected: {side},
+                  onSelectionChanged: (v) => setState(() => side = v.first),
+                ),
+                DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    value: sortBy,
+                    isDense: true,
+                    style: t.textTheme.bodyMedium,
+                    items: const [
+                      DropdownMenuItem(value: 'rank', child: Text('Order: filter\'s rank')),
+                      DropdownMenuItem(value: 'symbol', child: Text('Order: A to Z')),
+                      DropdownMenuItem(value: 'entry', child: Text('Order: nearest the entry')),
+                    ],
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setState(() => sortBy = v);
+                      UiState.set('scan_sort', v);
+                    },
+                  ),
+                ),
                 if ('${s['note'] ?? ''}'.isNotEmpty)
                   SizedBox(
                     width: double.infinity,
@@ -257,7 +305,11 @@ class _ScanScreenState extends State<ScanScreen> {
                           const _ColumnLabels(),
                           Expanded(
                             child: rows.isEmpty
-                                ? Message(q.isEmpty ? 'No stock matched.' : 'No stock called "$query" in this scan.')
+                                ? Message(q.isNotEmpty
+                                    ? 'No stock called "$query" in this scan.'
+                                    : side != 'all'
+                                    ? 'No ${side == 'long' ? 'long' : 'short'} signals in this scan.'
+                                    : 'No stock matched${_next(context)}.')
                                 : ScrollArea(
                                     builder: (_, sc) => ListenableBuilder(
                                       listenable: live,
@@ -280,6 +332,12 @@ class _ScanScreenState extends State<ScanScreen> {
     );
   }
 
+  /// " · next scan 10:25" for intraday while the market is open.
+  String _next(BuildContext context) {
+    final n = AppScope.of(context).status['next_intraday'];
+    return widget.kind == 'intraday' && n != null ? ' · next scan $n' : '';
+  }
+
   Widget _buildRow(ThemeData t, _Row r) {
     final g = r.group;
     final id = g['id'] as int? ?? 0;
@@ -297,7 +355,7 @@ class _ScanScreenState extends State<ScanScreen> {
     if (r.empty) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(Gap.xl + Gap.sm, Gap.sm, Gap.lg, Gap.md),
-        child: Text(g['waiting'] != null ? '${g['waiting']}' : 'No stock matched.', style: t.textTheme.bodySmall),
+        child: Text(g['waiting'] != null ? '${g['waiting']}' : 'No stock matched${_next(context)}.', style: t.textTheme.bodySmall),
       );
     }
     final key = '$id/${r.hit!['symbol']}';

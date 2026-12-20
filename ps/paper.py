@@ -592,6 +592,20 @@ def _fill(t, px, q, kind):
     _event(t, "filled", price=t["fill_price"], how=kind, src=q.get("src"), slippage_pct=t.get("slippage_pct") if slipped else 0)
 
 
+def preview_charges(side, product, qty, entry, stop=None, target=None):
+    """What the trade would cost in charges before it fills: the round trip if it ends at the target and if it ends
+    at the stop, with the P&L after charges for each (slippage is added at the fill and is not in these figures)."""
+    out = {"costs_on": bool(settings().get("costs", True))}
+    for name, px in (("target", target), ("stop", stop)):
+        if px is None or not qty or not entry:
+            continue
+        t = {"side": side, "qty": int(qty), "fill_price": float(entry), "product": product}
+        ch = _charges(t, float(px))
+        gross = (float(px) - float(entry)) * int(qty) * (1 if side == "buy" else -1)
+        out[name] = {"charges": ch, "gross": round(gross, 2), "net": round(gross - ch.get("total", 0.0), 2)}
+    return out
+
+
 def _legs(t, exit_px):
     """Buy and sell values of a round trip."""
     if t["side"] == "buy":

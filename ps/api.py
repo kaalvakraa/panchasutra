@@ -160,6 +160,11 @@ def scan_view(kind, scan_id=None):
                                                              "trade": TR.tag(h["symbol"], TR.side_of_bias(f["bias"]), kind, fno, extra.get(h["symbol"]),
                                                                              ADJ.recent(h["symbol"])),
                                                              "plan": PLAN.for_symbol(h["symbol"], kind, f["bias"], ps)} for h in hs]})
+    s = dict(s)
+    if s.get("finished") and s.get("started"):
+        s["took"] = round(s["finished"] - s["started"], 1)          # how long the scan ran, in seconds
+    bars = [h["details"].get("bar_time") for h in hits if isinstance(h.get("details"), dict) and h["details"].get("bar_time")]
+    s["candle"] = max(bars) if bars else None                        # the newest candle the hits were found on
     out = {"scan": s, "filters": groups, "history": S.scans(kind, 30), "paper": ps}
     if kind == "intraday":
         out["info_only"] = intraday_info_only(ps)
@@ -260,6 +265,17 @@ def get(path, q):
         return {"journal": PAPER.journal(int(n))}
     if path == "/api/ps/paper/search":
         return PAPER.search(q.get("q", ""))
+    if path == "/api/ps/paper/charges":
+        def f(k):
+            try:
+                return float(q[k]) if q.get(k) not in (None, "") else None
+            except ValueError:
+                raise ValueError(f"{k} must be a number")
+        side, product = q.get("side", "buy"), q.get("product", "intraday")
+        if side not in ("buy", "sell") or product not in ("intraday", "delivery"):
+            raise ValueError("side must be buy or sell, product intraday or delivery")
+        n = f("qty")
+        return PAPER.preview_charges(side, product, int(n) if n and n > 0 else 0, f("entry"), f("stop"), f("target"))
     if path == "/api/ps/paper/quote":
         sym = PAPER.clean_symbol(q.get("symbol"))
         PAPER.watch(sym)

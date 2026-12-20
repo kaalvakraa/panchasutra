@@ -725,6 +725,8 @@ void main() {
     expect(find.text('TCS chart'), findsOneWidget);                  // the chart window fits the small window too
     await t.tap(find.byTooltip('Close the chart'));
     await t.pumpAndSettle();
+    await t.ensureVisible(find.byTooltip('Paper trade TCS with the suggested prices or your own').first);   // the list scrolls
+    await t.pumpAndSettle();
     await t.tap(find.byTooltip('Paper trade TCS with the suggested prices or your own').first);
     await t.pumpAndSettle();
     expect(find.text('Paper trade TCS'), findsOneWidget);
@@ -773,5 +775,33 @@ void main() {
     await t.tap(find.text('Health'));
     await t.pumpAndSettle();
     expect(UiState.get<int>('tab'), 7);
+  });
+
+  testWidgets('the paper ticket refuses a stop loss on the wrong side and says why', (t) async {
+    await pumpApp(t);
+    await t.tap(find.text('Intraday'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Paper trade TCS with the suggested prices or your own').first);
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('ticket-problem')), findsNothing);
+    final stopBox = find.ancestor(of: find.text('Stop loss (exit if wrong)'), matching: find.byType(TextField));
+    await t.enterText(stopBox, '4200');
+    await t.pumpAndSettle();
+    expect(find.text('The stop loss must be below the entry for a buy.'), findsOneWidget);
+    final place = t.widget<FilledButton>(find.ancestor(of: find.text('Place paper buy'), matching: find.byWidgetPredicate((w) => w is FilledButton)));
+    expect(place.onPressed, isNull);
+  });
+
+  testWidgets('the scan list filters to long or short signals', (t) async {
+    await pumpApp(t);
+    await t.tap(find.text('Intraday'));
+    await t.pumpAndSettle();
+    expect(find.text('TCS'), findsWidgets);
+    await t.tap(find.text('▼ Short'));
+    await t.pumpAndSettle();
+    expect(find.text('TCS'), findsNothing);       // TCS is a buy
+    await t.tap(find.text('▲ Long'));
+    await t.pumpAndSettle();
+    expect(find.text('TCS'), findsWidgets);
   });
 }

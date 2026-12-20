@@ -316,8 +316,9 @@ class _PaperTicketState extends State<PaperTicket> {
   late String product = widget.kind == 'intraday' ? 'intraday' : 'delivery';
   bool atMarket = false;
   final price = TextEditingController(), qty = TextEditingController(), stop = TextEditingController(), target = TextEditingController();
-  Map<String, dynamic>? quote;
+  Map<String, dynamic>? quote, preview;
   String? feedText, error;
+  String _previewKey = '';
   bool busy = false;
   Timer? _timer;
   late final AppState app = AppScope.read(context);
@@ -370,12 +371,40 @@ class _PaperTicketState extends State<PaperTicket> {
         }
         if (first && qty.text.isEmpty) qty.text = '1';
       });
+      _charges();
     } on ApiError catch (e) {
       if (mounted && first) setState(() => error = e.message);
     } catch (_) {}
   }
 
   double? _n(TextEditingController c) => double.tryParse(c.text.replaceAll(',', '').trim());
+
+  /// Charges at the target and at the stop, asked again only when the ticket's numbers change.
+  Future<void> _charges() async {
+    final ltp = quote?['ltp'] as num?;
+    final entry = atMarket ? ltp?.toDouble() : _n(price);
+    final q = int.tryParse(qty.text.trim()) ?? 0;
+    if (entry == null || q <= 0) return;
+    final args = {'side': side, 'product': product, 'qty': '$q', 'entry': entry.toStringAsFixed(2),
+                  if (_n(stop) != null) 'stop': '${_n(stop)}', if (_n(target) != null) 'target': '${_n(target)}'};
+    final key = args.toString();
+    if (key == _previewKey) return;
+    _previewKey = key;
+    try {
+      final d = await app.engine.get('/api/ps/paper/charges', args);
+      if (mounted) setState(() => preview = d);
+    } catch (_) {}
+  }
+
+  /// What is wrong with the ticket as typed, in plain words; null when it can be placed.
+  String? _problem(double? entry, double? s, double? tg, int q) {
+    if (q <= 0) return 'Enter a quantity of at least 1 share.';
+    if (entry == null) return atMarket ? 'Waiting for a price.' : 'Enter an entry price.';
+    final buy = side == 'buy';
+    if (s != null && (buy ? s >= entry : s <= entry)) return 'The stop loss must be ${buy ? 'below' : 'above'} the entry for a ${buy ? 'buy' : 'sell'}.';
+    if (tg != null && (buy ? tg <= entry : tg >= entry)) return 'The target must be ${buy ? 'above' : 'below'} the entry for a ${buy ? 'buy' : 'sell'}.';
+    return null;
+  }
 
   Future<void> _place() async {
     setState(() {
@@ -417,6 +446,15 @@ class _PaperTicketState extends State<PaperTicket> {
     final reward = (entry != null && tg != null) ? (tg - entry).abs() * q : null;
     final cost = entry != null ? entry * q : null;
     final num pct = (ltp != null && p != null && !atMarket && ltp != 0) ? (p - ltp) / ltp * 100 : 0;
+    final problem = _problem(entry, s, tg, q);
+    final pv = preview;
+    Widget after(String label, Map? leg) => leg == null
+        ? const SizedBox.shrink()
+        : Tooltip(
+            message: [for (final e in (Map<String, dynamic>.from(leg['charges'] as Map)).entries) if (e.key != 'total' && (e.value as num) > 0) '${e.key}: ${fmtInr(e.value)}'].join('\n'),
+            child: Stat(label, '${fmtInr(leg['net'], digits: 0)} after ${fmtInr((leg['charges'] as Map)['total'])} charges',
+                color: (leg['net'] as num) >= 0 ? Palette.bull : Palette.bear),
+          );
     Widget field(TextEditingController c, String label, {bool enabled = true, String? helper}) => Expanded(
           child: TextField(
             controller: c,
@@ -424,7 +462,10 @@ class _PaperTicketState extends State<PaperTicket> {
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
             decoration: InputDecoration(labelText: label, helperText: helper, prefixText: c == qty ? null : '₹ '),
-            onChanged: (_) => setState(() => suggested = false),
+            onChanged: (_) {
+              setState(() => suggested = false);
+              _charges();
+            },
           ),
         );
     return AlertDialog(
@@ -507,9 +548,9 @@ class _PaperTicketState extends State<PaperTicket> {
             ]),
             const SizedBox(height: Gap.sm),
             Row(children: [
-              field(stop, 'Stop (exit if wrong)'),
+              field(stop, 'Stop loss (exit if wrong)'),
               const SizedBox(width: Gap.md),
-              field(target, 'Target (exit with profit)'),
+              field(target, 'Target T1 (exit with profit)'),
             ]),
             const SizedBox(height: Gap.md),
             Wrap(spacing: Gap.sm, runSpacing: Gap.sm, children: [
@@ -518,6 +559,19 @@ class _PaperTicketState extends State<PaperTicket> {
               if (reward != null) Stat('Target gain', '₹${fmtNum(reward, 0)}', color: Palette.bull),
               if (risk != null && reward != null && risk > 0) Stat('Reward to risk', '${(reward / risk).toStringAsFixed(1)} : 1'),
             ]),
+            if (pv != null && problem == null && (pv['target'] != null || pv['stop'] != null)) ...[
+              const SizedBox(height: Gap.sm),
+              Wrap(spacing: Gap.sm, runSpacing: Gap.sm, children: [
+                after('At the target', pv['target'] as Map?),
+                after('At the stop loss', pv['stop'] as Map?),
+              ]),
+              Padding(
+                padding: const EdgeInsets.only(top: Gap.xs),
+                child: Text(pv['costs_on'] == false ? 'Charges are turned off in paper settings.' : 'Charges: brokerage, STT, exchange, SEBI, stamp duty and GST (hover for the parts). Slippage is added at the fill.',
+                    style: t.textTheme.bodySmall),
+              ),
+            ],
+            if (problem != null) Padding(padding: const EdgeInsets.only(top: Gap.md), child: Text(problem, key: const Key('ticket-problem'), style: const TextStyle(color: Palette.warn))),
             if (feedText != null) Padding(padding: const EdgeInsets.only(top: Gap.md), child: Text(feedText!, style: t.textTheme.bodySmall)),
             if (error != null) Padding(padding: const EdgeInsets.only(top: Gap.md), child: Text(error!, style: TextStyle(color: t.colorScheme.error))),
           ]),
@@ -526,7 +580,7 @@ class _PaperTicketState extends State<PaperTicket> {
       actions: [
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
         FilledButton.icon(
-          onPressed: busy ? null : _place,
+          onPressed: busy || problem != null ? null : _place,
           style: FilledButton.styleFrom(backgroundColor: side == 'sell' ? Palette.bear : Palette.bull, foregroundColor: const Color(0xFF07110C)),
           icon: busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.check, size: 18),
           label: Text('Place paper ${side == 'sell' ? 'sell' : 'buy'}'),
