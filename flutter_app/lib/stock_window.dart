@@ -11,6 +11,7 @@ import 'api.dart';
 import 'screens/market_lab.dart';
 import 'state.dart';
 import 'theme.dart';
+import 'ui_state.dart';
 import 'widgets.dart';
 
 /// Opens the chart window for [symbol]. [sub] is the line under the name (which screener found it, for instance).
@@ -50,6 +51,9 @@ class _StockWindowState extends State<StockWindow> {
   final subs = <StreamSubscription<Object?>>[];
   bool loading = true;
   String? error;
+
+  /// The window fills the app, or sits in a frame; remembered for next time.
+  bool full = UiState.get<bool>('stockwin_full') ?? false;
 
   String get path => stockWindowPath(widget.symbol, sub: widget.sub, strat: widget.strat, tf: widget.tf);
   Future<String> signed() => widget.engine.signedUrl(path);
@@ -130,7 +134,7 @@ class _StockWindowState extends State<StockWindow> {
       body = Webview(c);
     }
     return Dialog(
-      insetPadding: const EdgeInsets.all(Gap.xl),
+      insetPadding: EdgeInsets.all(full ? 0 : Gap.xl),
       clipBehavior: Clip.antiAlias,
       backgroundColor: Palette.card,
       child: SizedBox.expand(
@@ -153,6 +157,14 @@ class _StockWindowState extends State<StockWindow> {
                       ),
                     ],
                     const Spacer(),
+                    IconButton(
+                      tooltip: full ? 'Show in a frame' : 'Fill the window',
+                      onPressed: () {
+                        setState(() => full = !full);
+                        UiState.set('stockwin_full', full);
+                      },
+                      icon: Icon(full ? Icons.fullscreen_exit : Icons.fullscreen, size: 18),
+                    ),
                     IconButton(tooltip: 'Reload', onPressed: c?.reload, icon: const Icon(Icons.refresh, size: 18)),
                     TextButton.icon(onPressed: () async => openLink(await signed()), icon: const Icon(Icons.open_in_new, size: 16), label: const Text('Open in browser')),
                     IconButton(tooltip: 'Close the chart', onPressed: () => Navigator.of(context).maybePop(), icon: const Icon(Icons.close)),

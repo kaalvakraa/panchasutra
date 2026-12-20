@@ -44,7 +44,34 @@ loadChart = async function () {
   planLoad();
   planLines();
   pineRefresh();
+  crosshairReadout();
 };
+
+// The crosshair readout: open, high, low, close and volume of the candle under the mouse (the latest when off it).
+let XH = false;
+function crosshairReadout() {
+  if (XH || typeof MC === "undefined" || !MC || !MS) return;
+  XH = true;
+  const box = document.createElement("div");
+  box.id = "xhair";
+  box.style.cssText = "position:absolute;left:8px;top:6px;z-index:3;font:12px 'JetBrains Mono',Consolas,monospace;color:var(--muted);" +
+    "background:color-mix(in srgb, var(--panel, #fff) 85%, transparent);padding:2px 6px;border-radius:4px;pointer-events:none";
+  const host = $("mcw"); if (getComputedStyle(host).position === "static") host.style.position = "relative";
+  host.appendChild(box);
+  const vol = v => v == null ? "–" : Number(v).toLocaleString("en-IN");
+  const show = c => {
+    if (!c) { box.textContent = ""; return; }
+    const up = c.close >= c.open;
+    box.innerHTML = `O <b>${money(c.open)}</b> H <b>${money(c.high)}</b> L <b>${money(c.low)}</b> C <b class="${up ? "up" : "down"}">${up ? "▲" : "▼"} ${money(c.close)}</b> V <b>${vol(c.volume)}</b>`;
+  };
+  const last = () => (MD && MD.candles && MD.candles.length ? MD.candles[MD.candles.length - 1] : null);
+  MC.subscribeCrosshairMove(p => {
+    if (!p || !p.time || !MD || !MD.candles) { show(last()); return; }
+    const c = MD.candles.find(k => k.time === p.time);
+    show(c || last());
+  });
+  show(last());
+}
 
 // ---------------------------------------------------------------------------------------------- Pine Script boxes
 const PINE = {list: [], on: new Set(), res: {}, series: [], lines: [], pane: null, paneSeries: [], seq: 0, lastN: 0, busy: false};
@@ -101,7 +128,7 @@ function paneChart() {
   if (PINE.pane) return PINE.pane;
   const host = $("pane");
   host.style.display = "block";
-  PINE.pane = LightweightCharts.createChart(host, {layout: {background: {color: C.chartBg}, textColor: C.muted, fontFamily: "JetBrains Mono", fontSize: 10},
+  PINE.pane = LightweightCharts.createChart(host, {layout: {background: {color: C.chartBg}, textColor: C.muted, fontFamily: "JetBrains Mono", fontSize: 12},
     grid: {vertLines: {color: C.chartGrid}, horzLines: {color: C.chartGrid}}, timeScale: {visible: false, rightOffset: 6}, rightPriceScale: {borderColor: C.chartLine},
     crosshair: {mode: 0}, handleScroll: false, handleScale: false});
   new ResizeObserver(() => PINE.pane.applyOptions({width: host.clientWidth, height: host.clientHeight})).observe(host);
@@ -290,11 +317,11 @@ tpanel = function () {
   if (!(LAY.trades && TR && TR.ai)) return _tpanel();
   const el = $("tpanel");
   const head = `<div class="tt"><span>AI INTRADAY · 5-MINUTE</span><span>${TR.cost_pct ? "after " + TR.cost_pct + "% charges" : ""}</span></div>`;
-  if (TR.note || TR.error) { el.innerHTML = head + `<div class="muted" style="font-size:11px;margin-top:4px">${esc(TR.note || TR.error)}</div>`; return; }
+  if (TR.note || TR.error) { el.innerHTML = head + `<div class="muted" style="font-size:12px;margin-top:4px">${esc(TR.note || TR.error)}</div>`; return; }
   const s = TR.summary || {}, st = TR.state || {}, mdl = TR.model || {}, tst = mdl.test || {};
   const side = st.side > 0 ? "long" : "short", t1 = tst[side] || tst.long || {};
   const why = (st.why || []).map(w => `<div class="aiw"><span>${esc(w.feature)}${w.value != null ? ` <span class="muted">${w.value}</span>` : ""}</span><b class="${w.push >= 0 ? "up" : "down"}">${w.push >= 0 ? "▲" : "▼"}</b></div>`).join("");
-  const feed = TR.feed && TR.feed.tag !== "live" && TR.feed.tag !== "polled" ? `<div class="muted" style="font-size:11px">On ${esc(TR.feed.label || "delayed prices")}</div>` : "";
+  const feed = TR.feed && TR.feed.tag !== "live" && TR.feed.tag !== "polled" ? `<div class="muted" style="font-size:12px">On ${esc(TR.feed.label || "delayed prices")}</div>` : "";
   const stHtml = st.state === "SIGNAL" && st.delayed
     ? `<div class="st none"><b>Delayed: leaning ${st.side > 0 ? "long" : "short"} · chance ${st.chance}%</b><div>${esc(st.reason || "")}</div>${feed}</div>`
     : st.state === "SIGNAL"
@@ -305,9 +332,9 @@ tpanel = function () {
   el.innerHTML = head + `<div class="tn">◆ AI intraday <span class="muted">· ${esc(TR.exit_name || "")}</span></div>${stHtml}
     ${why ? `<div class="aiwhy"><div class="muted">What moved this reading</div>${why}</div>` : ""}
     <div class="ts"><div>Trades<b>${s.n || 0}</b></div><div>Win rate<b>${s.win != null ? s.win + "%" : "–"}</b></div><div>Net<b class="${(s.totR || 0) >= 0 ? "up" : "down"}">${(s.totR || 0) > 0 ? "+" : ""}${s.totR || 0}R</b></div>
-      <div>Avg / trade<b class="${(s.avgR || 0) >= 0 ? "up" : "down"}">${s.avgR != null ? (s.avgR > 0 ? "+" : "") + s.avgR + "R" : "–"}</b></div><div>Model AUC<b>${t1.auc ?? "–"}</b></div><div>Checked from<b style="font-size:11px">${esc(mdl.test_from || "–")}</b></div></div>
-    ${mdl.train_days ? `<div class="muted" style="font-size:11px;margin-top:3px">Trained on ${mdl.train_days} days · tested on ${mdl.test_days} days it never saw${mdl.source ? " · " + esc(mdl.source) : ""}${mdl.version ? " · " + esc(mdl.version) : ""}</div>` : ""}
-    <div class="tl">${list.map(([t, i]) => `<div class="tr" data-i="${i}"><span>${tm(t.t_in)} <b class="${t.side > 0 ? "up" : "down"}">${t.side > 0 ? "LONG" : "SHORT"}</b></span><span>${t.p_in} → ${t.p_out} <b class="${t.R > 0 ? "up" : "down"}">${t.R > 0 ? "+" : ""}${t.R}R</b></span></div>`).join("") || '<div class="muted" style="font-size:11px;margin:4px 0">No AI picks for this stock on the days the model never saw.</div>'}</div>
+      <div>Avg / trade<b class="${(s.avgR || 0) >= 0 ? "up" : "down"}">${s.avgR != null ? (s.avgR > 0 ? "+" : "") + s.avgR + "R" : "–"}</b></div><div>Model AUC<b>${t1.auc ?? "–"}</b></div><div>Checked from<b style="font-size:12px">${esc(mdl.test_from || "–")}</b></div></div>
+    ${mdl.train_days ? `<div class="muted" style="font-size:12px;margin-top:3px">Trained on ${mdl.train_days} days · tested on ${mdl.test_days} days it never saw${mdl.source ? " · " + esc(mdl.source) : ""}${mdl.version ? " · " + esc(mdl.version) : ""}</div>` : ""}
+    <div class="tl">${list.map(([t, i]) => `<div class="tr" data-i="${i}"><span>${tm(t.t_in)} <b class="${t.side > 0 ? "up" : "down"}">${t.side > 0 ? "LONG" : "SHORT"}</b></span><span>${t.p_in} → ${t.p_out} <b class="${t.R > 0 ? "up" : "down"}">${t.R > 0 ? "+" : ""}${t.R}R</b></span></div>`).join("") || '<div class="muted" style="font-size:12px;margin:4px 0">No AI picks for this stock on the days the model never saw.</div>'}</div>
     <div class="warn">These trades are on the days from ${esc(mdl.test_from || "–")}, which the model never trained on. Across all stocks on those days its ${side} picks won ${t1.win ?? "–"}% at ${t1.avg_r ?? "–"}R on average after charges (AUC ${t1.auc ?? "–"}; 0.5 is a coin toss). Paper trading only: past results do not predict future ones.</div>`;
   el.querySelectorAll(".tr").forEach(rw => {
     const t = TR.trades[+rw.dataset.i];
@@ -440,10 +467,16 @@ function reportPages() {
   const lines = wrapLines(g, $("pnote").value.trim() || "(no commentary written)", pw);
   const lh = 34;
   lines.forEach(line => {
-    if (y + lh > H - M) { g = page(); y = M; g.font = "400 23px Inter, Segoe UI, Nirmala UI, sans-serif"; g.fillStyle = ink; }
+    if (y + lh > H - M - 40) { g = page(); y = M; g.font = "400 23px Inter, Segoe UI, Nirmala UI, sans-serif"; g.fillStyle = ink; }
     g.fillText(line, M, y + 24); y += lh;
   });
-  pages.forEach((c, i) => { const gg = c.getContext("2d"); gg.fillStyle = mute; gg.font = "400 18px Inter, Segoe UI, sans-serif"; gg.fillText(`${MSYM} · page ${i + 1} of ${pages.length}`, M, H - 36); });
+  // every page: where the prices came from and how fresh, and that this is not advice
+  const src = (MD && MD.source && MD.source.label) || "Delayed · Yahoo · ~15 min";
+  pages.forEach((c, i) => {
+    const gg = c.getContext("2d"); gg.fillStyle = mute; gg.font = "400 18px Inter, Segoe UI, sans-serif";
+    gg.fillText(`Prices: ${src} · made ${when} IST · my own notes, not investment advice`, M, H - 62);
+    gg.fillText(`${MSYM} · page ${i + 1} of ${pages.length}`, M, H - 36);
+  });
   return pages;
 }
 $("ppdf").onclick = async () => {
