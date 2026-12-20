@@ -356,6 +356,11 @@ class _Detail extends StatelessWidget {
               if ((e['bear'] ?? 0) > 0) Pill('${e['bear']} bearish', color: bearColor),
               if (e['rvol'] != null) Pill('volume ${fmtNum(e['rvol'], 1)}x normal', color: ((e['rvol'] as num) >= 1.5) ? Palette.live : null),
               if (filters.any((f) => f['is_new'] == true)) const Pill('new signal today', color: liveColor),
+              if (((e['tags'] as List?) ?? const []).contains('range squeeze'))
+                const Tooltip(
+                  message: 'A narrow-range day (NR4, NR7 or NR21): the range is tightening. It has no direction, so it adds to neither score.',
+                  child: Pill('range squeeze'),
+                ),
             ]),
           ]),
         ),
@@ -365,10 +370,18 @@ class _Detail extends StatelessWidget {
               style: t.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w600, fontFeatures: tabular, color: directionColor(e['direction'] as String?))),
           Text('of ${e['families_of'] ?? 0} families', style: t.textTheme.bodySmall),
           Text('long ${fmtScore(e['long_score'])} · short ${fmtScore(e['short_score'])}', style: t.textTheme.bodySmall?.copyWith(fontFeatures: tabular)),
-          Text('${e['matched']} of ${e['of']} filters', style: t.textTheme.bodySmall),
+          Tooltip(
+            message: 'Filters of one family (for example the DMI crossovers) count once per direction, so the score is the number of families.',
+            child: Text(e['counts'] != null ? '${e['counts']}' : '${e['matched']} of ${e['of']} filters', style: t.textTheme.bodySmall),
+          ),
         ]),
       ]),
       if (e['family_names'] is Map) _Families(e['family_names'] as Map, conflict: e['direction'] == 'conflict'),
+      if (e['tie_break'] != null)
+        Padding(
+          padding: const EdgeInsets.only(top: Gap.xs),
+          child: Text('Tie-break: ${e['tie_break']}', style: t.textTheme.bodySmall),
+        ),
       if (e['trade'] is Map && ((e['trade'] as Map)['warnings'] as List? ?? const []).isNotEmpty)
         Padding(padding: const EdgeInsets.only(top: Gap.sm), child: TradeTag(e['trade'] as Map)),
       if (e['trade'] is Map && (e['trade'] as Map)['tradable'] != true)
@@ -394,11 +407,26 @@ class _Detail extends StatelessWidget {
       Theme(
         data: t.copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
+          // folded while the model's test AUC is below 0.55 (a setting); it never picks or ranks the Top 10
+          initiallyExpanded: why?['expand'] == true,
           tilePadding: EdgeInsets.zero,
           childrenPadding: const EdgeInsets.only(bottom: Gap.sm),
           expandedCrossAxisAlignment: CrossAxisAlignment.start,
-          title: Text("The model's view (SHAP): explains, does not predict", style: t.textTheme.titleSmall),
-          subtitle: Text(why == null ? (e['why_error'] != null ? 'Not available: ${e['why_error']}' : 'Not available: the model is not trained yet') : '${why['text'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: t.textTheme.bodySmall),
+          title: Wrap(spacing: Gap.sm, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text('What the 5-day model sees', style: t.textTheme.titleSmall),
+            if ((why?['model'] as Map?)?['auc'] is num)
+              Tooltip(
+                message: 'AUC on days the model never trained on: 0.5 is a coin toss, 1.0 is perfect.',
+                child: Pill('test AUC ${((why!['model'] as Map)['auc'] as num).toStringAsFixed(2)}', color: Palette.muted),
+              ),
+          ]),
+          subtitle: Text(
+              why == null
+                  ? (e['why_error'] != null ? 'Not available: ${e['why_error']}' : 'Not available: the model is not trained yet')
+                  : '${why['note'] ?? 'This model is only slightly better than chance; it does not decide the Top 10.'}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: t.textTheme.bodySmall),
           children: [WhyPanel(why, error: e['why_error'] as String?)],
         ),
       ),
@@ -496,8 +524,8 @@ class WhyPanel extends StatelessWidget {
     if (why == null) {
       return Text(
           error != null
-              ? 'SHAP explanation not available: $error'
-              : 'SHAP explanation: the model is not trained yet. It trains on your price history after the first download (see Settings).',
+              ? 'The 5-day model is not available: $error'
+              : 'The 5-day model is not trained yet. It trains on your price history after the first download (see Settings).',
           style: t.textTheme.bodySmall);
     }
     final items = (why!['items'] as List?) ?? const [];
@@ -512,8 +540,7 @@ class WhyPanel extends StatelessWidget {
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Wrap(spacing: Gap.sm, runSpacing: Gap.xs, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Text('Why, by SHAP', style: t.textTheme.titleSmall),
-          Pill('${why!['role'] ?? 'Explains, does not predict'}', color: Palette.muted),
+          Text('What the 5-day model sees', style: t.textTheme.titleSmall),
           if (why!['edge'] is Map) EdgeBadge(why!['edge'] as Map),
         ]),
         const SizedBox(height: 4),

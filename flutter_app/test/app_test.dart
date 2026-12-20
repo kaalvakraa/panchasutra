@@ -312,14 +312,16 @@ void main() {
       expect(find.text(s), findsWidgets);
     }
     expect(find.text('live stream'), findsOneWidget);
-    expect(find.text("The model's view (SHAP): explains, does not predict"), findsOneWidget);
+    expect(find.text('What the 5-day model sees'), findsOneWidget);
+    expect(find.text('test AUC 0.54'), findsOneWidget);
+    expect(find.textContaining('does not decide the Top 10'), findsOneWidget);
     // the family score, how it can be traded and its warning
     expect(find.text('Cash long'), findsWidgets);
     expect(find.text('Results on 18 Dec'), findsOneWidget);
     expect(find.textContaining('Breakouts, Momentum'), findsOneWidget);
     expect(find.text('of 9 families'), findsOneWidget);
     expect(find.text('conflict'), findsOneWidget);
-    await t.tap(find.text("The model's view (SHAP): explains, does not predict"));
+    await t.tap(find.text('What the 5-day model sees'));
     await t.pumpAndSettle();
     expect(find.textContaining('61% chance'), findsWidgets);
     expect(find.text('+5.1 pts'), findsOneWidget);
@@ -332,7 +334,7 @@ void main() {
     // the arrow keys move through the list
     await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await t.pumpAndSettle();
-    expect(find.textContaining('61% chance'), findsWidgets);
+    expect(find.textContaining('does not decide the Top 10'), findsWidgets);
     expect(find.text('STOCK3'), findsNWidgets(2));
     await t.tap(find.text('Both'));
     await t.pumpAndSettle();
@@ -345,8 +347,8 @@ void main() {
     await t.tap(find.text('Top 10'));
     await t.pumpAndSettle();
     expect(find.text('RELIANCE'), findsOneWidget);
-    expect(find.text("The model's view (SHAP): explains, does not predict"), findsWidgets);
-    await t.tap(find.text("The model's view (SHAP): explains, does not predict").first);
+    expect(find.text('What the 5-day model sees'), findsWidgets);
+    await t.tap(find.text('What the 5-day model sees').first);
     await t.pumpAndSettle();
     expect(find.textContaining('61% chance'), findsWidgets);
   });
@@ -435,7 +437,7 @@ void main() {
     await t.scrollUntilVisible(find.text('Retrain now'), 200, scrollable: list2);
     await t.ensureVisible(find.text('Retrain now'));
     await t.pumpAndSettle();
-    expect(find.text('Explanations (SHAP)'), findsOneWidget);
+    expect(find.text('What the 5-day model sees'), findsOneWidget);
     await t.tap(find.text('Retrain now'));
     await t.pumpAndSettle();
     expect(fake.posts.containsKey('/api/ps/train-explainer'), isTrue);

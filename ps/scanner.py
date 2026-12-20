@@ -28,7 +28,7 @@ USER_FILTERS = D.DIR / "filters.json"          # optional: your own edited copy,
 SETTINGS = D.DIR / "settings.json"
 DEFAULTS = {"apply_fixes": False, "disabled": [], "free_intraday_universe": "fno_stocks", "eod_time": "16:15", "record_ticks": False,
             "heal": True, "heal_hold": False, "early_forming": False, "seal_grace": 20, "eod_fresh_pct": 98.0,
-            "stream_all_brokers": True}
+            "stream_all_brokers": True, "shap_expand_auc": 0.55}
 RUNNING = {"intraday": False, "eod": False}
 PROGRESS = {"intraday": {"done": 0, "total": 0}, "eod": {"done": 0, "total": 0}}
 ERRORS = {"intraday": None, "eod": None}     # why the last run of each kind failed (None after a good run)

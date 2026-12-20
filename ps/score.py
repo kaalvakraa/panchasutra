@@ -5,11 +5,12 @@ Why families: DMI, RSI, EMA and Ichimoku filters often describe the same trend, 
 counts one idea several times. Each filter belongs to one family (the "family" field in the filter file):
 
   dmi       DMI trend (+DI and -DI crossovers)                 #1, #10, #27, #28
-  rsi       RSI momentum and range shifts                      #2, #3, #23 to #26
+  rsi       RSI range shifts                                   #2, #3
+  gfs       GFS: RSI on several timeframes at once             #23 to #26
   ichimoku  Ichimoku cloud breakouts                           #13 to #16
   ema_rsi   EMA 89 with RSI                                    #17, #18
   breakout  multi-indicator breakout and strength              #4, #5, #7, #8, #9, #21
-  candles   reversal candles                                   #19, #20
+  candles   AK-style reversal candles                          #19, #20
   range     narrow-range setups, no direction (NR4, NR7, NR21) #6, #11, #12
 
   long score  = the sum over families of w_f x (1 if any bullish filter of the family hit)
@@ -18,8 +19,10 @@ with every weight w_f = 1 until the signal ledger has enough outcomes to weight 
 A stock with both scores above zero is a conflict: both are shown, never netted. The range family is a setup flag
 and adds to neither score. Filters marked in_score: false (#22, a price list) count toward neither.
 
-Ranking, in order: the stronger side's score; a stock without a conflict before one with; the share of all filter
-conditions passed; relative volume."""
+Ranking, in order (the tie-break): more families on the stronger side; a stock without a conflict before one with;
+the rank value (each filter ranks its own stocks, for example by ADX or relative volume; a stock's rank value is its
+best position in those lists, as a percentile); liquidity (the 20-day average traded value). Each stock shows both
+counts, for example "7 filters · 4 families"."""
 from sm import market as M
 
 from . import data as D
@@ -29,10 +32,11 @@ from . import tradable as TR
 from . import xai as XAI
 
 
-FAMILIES = {"dmi": "DMI trend", "rsi": "RSI momentum", "ichimoku": "Ichimoku cloud", "ema_rsi": "EMA 89 with RSI",
-            "breakout": "multi-indicator breakout", "candles": "reversal candles", "range": "narrow range (setup)"}
+FAMILIES = {"dmi": "DMI trend", "rsi": "RSI range shift", "gfs": "GFS multi-timeframe RSI", "ichimoku": "Ichimoku cloud",
+            "ema_rsi": "EMA 89 with RSI", "breakout": "multi-indicator breakout", "candles": "AK-style reversal",
+            "range": "range squeeze (no direction)"}
 SETUP = {"range"}
-FAMILY_BY_ID = {1: "dmi", 10: "dmi", 27: "dmi", 28: "dmi", 2: "rsi", 3: "rsi", 23: "rsi", 24: "rsi", 25: "rsi", 26: "rsi",
+FAMILY_BY_ID = {1: "dmi", 10: "dmi", 27: "dmi", 28: "dmi", 2: "rsi", 3: "rsi", 23: "gfs", 24: "gfs", 25: "gfs", 26: "gfs",
                 13: "ichimoku", 14: "ichimoku", 15: "ichimoku", 16: "ichimoku", 17: "ema_rsi", 18: "ema_rsi", 4: "breakout",
                 5: "breakout", 7: "breakout", 8: "breakout", 9: "breakout", 21: "breakout", 19: "candles", 20: "candles",
                 6: "range", 11: "range", 12: "range"}
@@ -61,6 +65,38 @@ def side_scores(filters):
     lng = sum(WEIGHTS.get(k, 1.0) for k in fam["long"])
     sht = sum(WEIGHTS.get(k, 1.0) for k in fam["short"])
     return lng, sht, {k: sorted(v, key=lambda x: list(FAMILIES).index(x) if x in FAMILIES else 99) for k, v in fam.items()}
+
+
+def _order(a):
+    """The tie-break: more families, no conflict, rank value, liquidity, then the name (so the order never wobbles)."""
+    return (-a["score"], a["direction"] == "conflict", -a.get("rank_pct", 0.0), -(a.get("liquidity") or 0.0), a["symbol"])
+
+
+def _percentiles(hits):
+    """{(filter id, symbol): where the stock stands in that filter's own ranking, 0 (last) to 1 (first)}."""
+    by = {}
+    for h in hits:
+        if h.get("rank_value") is not None:
+            by.setdefault(h["filter_id"], []).append((h["rank_value"], h["symbol"]))
+    out = {}
+    for fid, xs in by.items():
+        xs.sort()
+        n = len(xs)
+        for i, (_v, sym) in enumerate(xs):
+            out[(fid, sym)] = (i + 1) / n if n > 1 else 1.0
+    return out
+
+
+def liquidity(sym, days=20):
+    """The average traded value (close x volume) of the last `days` daily bars, in rupees; 0 when not known."""
+    try:
+        d = D._load(sym, "1d")
+        if d is None or not len(d):
+            return 0.0
+        t = d.iloc[-days:]
+        return float((t["close"] * t["volume"]).mean())
+    except Exception:
+        return 0.0
 
 
 def direction(lng, sht, setup):
@@ -169,8 +205,11 @@ def top(kind="eod", n=10, scan_id=None, why=False):
                 f = fl.get(nm["filter_id"])
                 if f:
                     a["near"].append({"filter_id": f["id"], "title": f["title"], "missing": nm["missing"]})
+        pct = _percentiles(hits)
         for h in hits:
             f = fl.get(h["filter_id"])
+            if h["symbol"] in agg and (h["filter_id"], h["symbol"]) in pct:
+                agg[h["symbol"]]["rank_pct"] = max(agg[h["symbol"]].get("rank_pct", 0.0), pct[(h["filter_id"], h["symbol"])])
             if f and f.get("in_score", True) and h["symbol"] in agg:
                 agg[h["symbol"]]["filters"].append({"id": f["id"], "title": f["title"], "bias": f["bias"], "timeframe": f["timeframe"],
                                                     "family": family(f), "conditions": h["details"]["conditions"], "is_new": bool(h["is_new"]),
@@ -182,8 +221,19 @@ def top(kind="eod", n=10, scan_id=None, why=False):
         a["direction"] = direction(a["long_score"], a["short_score"], a["families"]["setup"])
         a["families_of"] = len(a.pop("fams_of"))
         a["family_names"] = {k: [family_label(x) for x in v] for k, v in a["families"].items()}
-    rows.sort(key=lambda a: (-a["score"], a["direction"] == "conflict", -(a["cond_passed"] / a["cond_total"] if a["cond_total"] else 0),
-                             -(a["rvol"] or 0), a["symbol"]))
+        a["n_filters"] = len(a["filters"])
+        a["n_families"] = len(set(a["families"]["long"]) | set(a["families"]["short"]))
+        a["counts"] = f"{a['n_filters']} filter{'s' if a['n_filters'] != 1 else ''} · {a['n_families']} famil{'ies' if a['n_families'] != 1 else 'y'}"
+        a["tags"] = ["range squeeze"] if "range" in a["families"]["setup"] else []
+        a["rank_pct"] = round(a.get("rank_pct", 0.0), 3)
+        a["liquidity"] = liquidity(a["symbol"])
+    rows.sort(key=_order)
+    for prev, a in zip(rows, rows[1:]):
+        if prev["score"] == a["score"] and (prev["direction"] == "conflict") == (a["direction"] == "conflict"):
+            if prev["rank_pct"] != a["rank_pct"]:
+                prev.setdefault("tie_break", f"same families as {a['symbol']}; ahead on rank value")
+            elif prev["liquidity"] != a["liquidity"]:
+                prev.setdefault("tie_break", f"same families and rank value as {a['symbol']}; ahead on liquidity")
     fno = set(u.get("fno") or [])
     from . import adjust as ADJ
     label = {"eod": "EOD", "intraday": "intraday", "combined": "EOD and intraday"}[kind]

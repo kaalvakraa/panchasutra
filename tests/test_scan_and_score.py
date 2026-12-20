@@ -60,8 +60,11 @@ def test_score_ranks_and_explains_top_stocks():
     res = SCORE.top("eod", n=10)
     order = [e["symbol"] for e in res["top"]]
     assert order[0] == "AAA" and set(order) == {"AAA", "BBB", "CCC"}                    # DDD matched nothing
-    # BBB and CCC tie on one match; BBB passes a larger share of conditions (2 of 4 vs 1 of 4)
-    assert order.index("BBB") < order.index("CCC")
+    # BBB and CCC tie on one family: the tie-break is the rank value, then liquidity, and the leader says which decided
+    bb, cc = (next(e for e in res["top"] if e["symbol"] == s) for s in ("BBB", "CCC"))
+    first, second = (bb, cc) if order.index("BBB") < order.index("CCC") else (cc, bb)
+    assert (first["rank_pct"], first["liquidity"]) >= (second["rank_pct"], second["liquidity"])
+    assert first.get("tie_break") and second["symbol"] in first["tie_break"]
     a = res["top"][0]
     assert a["rank"] == 1 and a["lean"] == "bullish" and a["of"] == 3
     assert "AAA: long score 2 of 2 EOD filter families" in a["explanation"] and "In filters: 2 of 3 that apply" in a["explanation"]
@@ -105,3 +108,31 @@ def test_all_28_definitions_run_on_synthetic_bars():
         for flt in (f, E.apply_fix(f)):
             r = E.evaluate(fr, flt)
             assert r["total"] == len(flt["all"]) and not r["missing"], f["name"]
+
+
+# ---------------------------------------------------------------- F9: families, range squeeze, the tie-break
+def test_one_narrow_range_day_adds_no_points_and_is_a_range_squeeze():
+    from ps import score as SCORE
+    hits = [{"bias": "neutral", "family": SCORE.family({"id": i})} for i in (6, 11, 12)]
+    lng, sht, fam = SCORE.side_scores(hits)
+    assert (lng, sht) == (0, 0) and fam["setup"] == ["range"]
+    assert SCORE.direction(lng, sht, fam["setup"]) == "setup"
+
+
+def test_each_family_counts_once_per_direction_and_gfs_is_its_own_family():
+    from ps import score as SCORE
+    f = lambda i, b: {"bias": b, "family": SCORE.family({"id": i})}
+    lng, sht, fam = SCORE.side_scores([f(1, "bull"), f(10, "bull"), f(3, "bull"), f(23, "bull"), f(25, "bull"), f(28, "bear")])
+    assert lng == 3 and sht == 1                       # DMI once (#1, #10), RSI range shift (#3), GFS once (#23, #25)
+    assert fam["long"] == ["dmi", "rsi", "gfs"]
+
+
+def test_the_tie_break_is_families_then_rank_value_then_liquidity():
+    from ps import score as SCORE
+    rows = [{"symbol": "C", "score": 2, "direction": "long", "rank_pct": 0.5, "liquidity": 9e9},
+            {"symbol": "A", "score": 2, "direction": "long", "rank_pct": 0.9, "liquidity": 1e6},
+            {"symbol": "B", "score": 2, "direction": "long", "rank_pct": 0.5, "liquidity": 5e9},
+            {"symbol": "D", "score": 3, "direction": "long", "rank_pct": 0.1, "liquidity": 1.0}]
+    assert [r["symbol"] for r in sorted(rows, key=SCORE._order)] == ["D", "A", "C", "B"]
+    pct = SCORE._percentiles([{"filter_id": 1, "symbol": "X", "rank_value": 10}, {"filter_id": 1, "symbol": "Y", "rank_value": 30}])
+    assert pct[(1, "Y")] == 1.0 and pct[(1, "X")] == 0.5

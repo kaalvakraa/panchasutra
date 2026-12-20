@@ -148,7 +148,7 @@ def test_the_model_edge_badge_reads_the_test_auc():
     assert XAI.edge(0.54)["level"] == "none" and "0.54" in XAI.edge(0.54)["label"]
     assert XAI.edge(0.57)["level"] == "weak" and XAI.edge(0.65)["level"] == "some"
     assert XAI.edge(None)["level"] == "unknown"
-    assert XAI.ROLE == "Explains, does not predict"
+    assert XAI.ROLE == "What the 5-day model sees" and "does not decide the Top 10" in XAI.NOTE
 
 
 # ----------------------------------------------------------------------------- D1: splits and bonuses

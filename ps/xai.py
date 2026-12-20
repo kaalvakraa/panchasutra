@@ -379,7 +379,9 @@ def edge(auc_):
     return {"level": lv, "label": f"{lb}: test AUC {auc_:.2f}", "auc": auc_}
 
 
-ROLE = "Explains, does not predict"
+ROLE = "What the 5-day model sees"
+NOTE = "This model is only slightly better than chance; it does not decide the Top 10."
+EXPAND_AUC = 0.55            # below this test AUC the panel starts folded (a setting: shap_expand_auc)
 
 
 def summary(kind):
@@ -389,7 +391,16 @@ def summary(kind):
     out = {k: m.get(k) for k in ("trained", "rows", "test_rows", "auc", "rate", "what", "stocks")}
     out["edge"] = edge(m.get("auc"))
     out["role"] = ROLE
+    out["note"] = NOTE
     return out
+
+
+def _expand_at():
+    try:
+        from . import scanner as SC
+        return float(SC.settings().get("shap_expand_auc", EXPAND_AUC))
+    except Exception:
+        return EXPAND_AUC
 
 
 def due(kind, days=7):
@@ -464,6 +475,7 @@ def explain(sym, kind, top=6):
     if down:
         words.append("Pulling it down: " + "; ".join(f"{i['label']} at {i['shown']} ({i['points']:+.1f} points)" for i in down) + ".")
     out = {"method": "SHAP", "chance": round(p, 3), "average": round(p0, 3), "what": m["what"], "items": items, "text": " ".join(words),
-           "model": {k: m.get(k) for k in ("trained", "rows", "auc", "stocks")}, "edge": edge(m.get("auc")), "role": ROLE}
+           "model": {k: m.get(k) for k in ("trained", "rows", "auc", "stocks")}, "edge": edge(m.get("auc")), "role": ROLE,
+           "note": NOTE, "expand": bool(m.get("auc") is not None and m.get("auc") >= _expand_at())}
     _CACHE[key] = (time.time(), out)
     return out

@@ -504,13 +504,13 @@ class _ExplainerCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Explanations (SHAP)', style: t.textTheme.titleMedium),
+          Text('What the 5-day model sees', style: t.textTheme.titleMedium),
           const SizedBox(height: 8),
           Text(
-              'Each top 10 stock is explained with SHAP values from a model trained on your own price history, on this computer. '
-              'The model estimates the chance a stock closes higher 5 trading days later (end of day) or one hour later (intraday); '
-              'SHAP shows which indicators push that chance up or down. It retrains every week after the end-of-day scan. '
-              'No AI service or key is used.',
+              'A small model trained on your own price history, on this computer, estimates the chance a stock closes higher '
+              '5 trading days later (end of day) or one hour later (intraday), and shows which indicators push that chance up or '
+              'down (SHAP values). It is only slightly better than chance and does not pick or rank the Top 10: the filters do. '
+              'It retrains every week after the end-of-day scan. No AI service or key is used.',
               style: t.textTheme.bodySmall),
           const SizedBox(height: 8),
           Text(line('eod', 'End of day'), style: t.textTheme.bodyMedium),
