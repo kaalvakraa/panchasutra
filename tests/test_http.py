@@ -205,23 +205,79 @@ def test_api_routes_need_this_launchs_key(base):
     assert code == 403
 
 
-def test_market_lab_pages_get_the_key_as_a_strict_cookie(base):
+def test_pages_no_longer_hand_out_the_key_and_a_one_time_code_does(base):
+    """F15: a page alone sets no cookie; the app asks for a one-time code, /auth swaps it for an HttpOnly,
+    SameSite=Strict cookie and sends the browser on to the page. A used or expired code is refused."""
     import http.client
     port = int(base.rsplit(":", 1)[1])
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     c.request("GET", "/smart.html")
     r = c.getresponse()
     r.read()
+    assert r.getheader("Set-Cookie") is None
+    code, out = call(base, "/api/auth/code", {})
+    assert code == 200 and out["code"] and app.TOKEN not in out["code"]
+    c.request("GET", f"/auth?code={out['code']}&next=/stock.html%3Fsym%3DTCS")
+    r = c.getresponse()
+    r.read()
     cookie = r.getheader("Set-Cookie")
+    assert r.status == 303 and r.getheader("Location") == "/stock.html?sym=TCS"
     assert cookie and "HttpOnly" in cookie and "SameSite=Strict" in cookie and app.TOKEN in cookie
     c.request("GET", "/api/ps/filters", headers={"Cookie": cookie.split(";")[0]})
     r = c.getresponse()
     assert r.status == 200 and json.loads(r.read())["filters"]
-    c.request("GET", "/api/ps/filters", headers={"Cookie": cookie.split(";")[0], "Host": "evil.example"})
+    c.request("GET", f"/auth?code={out['code']}&next=/")           # used once already
     r = c.getresponse()
-    assert r.status == 403
     r.read()
+    assert r.status == 403 and r.getheader("Set-Cookie") is None
     c.close()
+
+
+def test_auth_codes_expire_and_next_stays_on_this_server(base, monkeypatch):
+    code, out = call(base, "/api/auth/code", {})
+    monkeypatch.setitem(app.CODES, out["code"], 0.0)                  # expired
+    import http.client
+    c = http.client.HTTPConnection("127.0.0.1", int(base.rsplit(":", 1)[1]), timeout=30)
+    c.request("GET", f"/auth?code={out['code']}")
+    r = c.getresponse()
+    r.read()
+    assert r.status == 403
+    assert app.safe_next("//evil.example/x") == "/" and app.safe_next("https://evil.example") == "/" and app.safe_next("/a?b=1") == "/a?b=1"
+    c.close()
+
+
+def test_other_hosts_and_origins_are_refused(base):
+    """DNS rebinding: a website whose name points at this computer still sends its own Host (or Origin)."""
+    import http.client
+    c = http.client.HTTPConnection("127.0.0.1", int(base.rsplit(":", 1)[1]), timeout=30)
+    for h in ({"Host": "evil.example"}, {"Host": "evil.example:8810"}, {"Origin": "http://evil.example"}):
+        for path in ("/api/ps/filters", "/smart.html", "/auth?code=x"):
+            c.request("GET", path, headers={**h, app.TOKEN_HEADER: app.TOKEN})
+            r = c.getresponse()
+            r.read()
+            assert r.status == 403, (h, path)
+    c.request("GET", "/api/ps/filters", headers={"Host": "localhost:1", app.TOKEN_HEADER: app.TOKEN})
+    r = c.getresponse()
+    r.read()
+    assert r.status == 200
+    c.close()
+
+
+def test_the_server_listens_on_this_computer_only():
+    srv = app.make_server(0) if hasattr(app, "make_server") else None
+    if srv is None:
+        import inspect
+        assert '("127.0.0.1", port)' in inspect.getsource(app)
+    else:
+        assert srv.server_address[0] == "127.0.0.1"
+        srv.server_close()
+
+
+def test_the_app_never_puts_the_key_in_an_address():
+    from pathlib import Path
+    for f in (Path(__file__).resolve().parents[1] / "flutter_app" / "lib").rglob("*.dart"):
+        src = f.read_text(encoding="utf-8")
+        assert "token=" not in src and "'token':" not in src.replace("['token']", ""), f.name
 
 
 def test_stock_window_routes(base, tmp_path, monkeypatch):

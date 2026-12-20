@@ -1,7 +1,11 @@
 """Opens every Market Lab page from a running engine in Microsoft Edge (the same browser engine as the app's
 WebView2), waits for it to load, and fails on a script error in the page or a server error. Saves a screenshot of
 each page. Used by the Windows workflow:  python packaging/check_pages.py http://127.0.0.1:8810 shots/"""
+import json
+import os
 import sys
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -48,6 +52,20 @@ def _stock_window(page, out):
     return " stock window checked"
 
 
+def signed(base, path):
+    """The page's address through a one-time sign-in code, as the app opens it (the engine's key never goes in an
+    address). The key comes from the engine's own engine.json in PANCHASUTRA_DATA."""
+    data = os.environ.get("PANCHASUTRA_DATA")
+    try:
+        token = json.loads((Path(data) / "engine.json").read_text(encoding="utf-8"))["token"]
+    except Exception:
+        return base + path
+    req = urllib.request.Request(base + "/api/auth/code", data=b"{}", headers={"X-Panchasutra-Token": token, "X-Requested-With": "marketlab",
+                                                                               "Content-Type": "application/json"})
+    code = json.loads(urllib.request.urlopen(req, timeout=10).read())["code"]
+    return f"{base}/auth?" + urllib.parse.urlencode({"code": code, "next": path})
+
+
 def main(base, out):
     Path(out).mkdir(parents=True, exist_ok=True)
     bad = []
@@ -61,7 +79,7 @@ def main(base, out):
             missing = []
             page.on("response", lambda r: server.append(f"{r.status} {r.url}") if r.status >= 500 else
                     (missing.append(f"{r.status} {r.url}") if r.status >= 400 else None))
-            resp = page.goto(base + path, wait_until="load", timeout=60000)
+            resp = page.goto(signed(base, path), wait_until="load", timeout=60000)
             page.wait_for_timeout(6000)                       # let the page's own requests and charts finish
             title = page.title()
             body = page.inner_text("body")[:2000]

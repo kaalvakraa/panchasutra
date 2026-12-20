@@ -42,6 +42,32 @@ PORT = int(os.environ.get("MARKETLAB_PORT", "8810"))
 TOKEN = secrets.token_urlsafe(32)
 TOKEN_HEADER = "X-Panchasutra-Token"
 OPEN_ROUTES = ("/api/ps/status",)     # answers "is an engine here?" with nothing private
+CODES = {}                            # one-time sign-in codes for pages: code -> expiry time
+CODE_TTL = 30.0
+
+
+def new_code():
+    """A one-time, short-lived code that a page address may carry instead of the access token (which never goes
+    in an address). /auth swaps it for the HttpOnly, SameSite=Strict cookie and forgets it."""
+    now = time.time()
+    for k in [k for k, t in CODES.items() if t < now]:
+        CODES.pop(k, None)
+    c = secrets.token_urlsafe(24)
+    CODES[c] = now + CODE_TTL
+    return c
+
+
+def take_code(c):
+    t = CODES.pop(c or "", None)
+    return t is not None and t >= time.time()
+
+
+def safe_next(n):
+    """Only a page on this server: a path that starts with one slash."""
+    n = n or "/"
+    return n if n.startswith("/") and not n.startswith("//") and "\\" not in n and "\n" not in n and "\r" not in n else "/"
+
+
 _C = {}
 
 
@@ -444,10 +470,26 @@ class Handler(SimpleHTTPRequestHandler):
     def end_headers(self):
         if not self.path.startswith("/api/"):          # pages always fresh: a change shows on the next reload
             self.send_header("Cache-Control", "no-cache")
-            path = urlparse(self.path).path
-            if (path == "/" or path.endswith(".html")) and not path.startswith("/broker/"):
-                self.send_header("Set-Cookie", f"{self._cookie_name()}={TOKEN}; Path=/; HttpOnly; SameSite=Strict")
         super().end_headers()
+
+    def _local_host(self):
+        """The request is addressed to this computer by name (blocks DNS rebinding: a website whose name points at
+        127.0.0.1 still sends its own name as Host) and, when it says where it comes from, comes from a local page."""
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+        origin = self.headers.get("Origin")
+        ok_origin = origin is None or urlparse(origin).hostname in ("localhost", "127.0.0.1")
+        return host in ("localhost", "127.0.0.1") and ok_origin
+
+    def auth(self, q):
+        """/auth?code=...&next=/page: a one-time code (from the app) becomes this launch's cookie, then the page."""
+        if not self._local_host() or not take_code(q.get("code")):
+            return self.send_json({"error": "forbidden: this sign-in link has expired or was used already; open the page from the app again"}, 403)
+        self.send_response(303)
+        self.send_header("Set-Cookie", f"{self._cookie_name()}={TOKEN}; Path=/; HttpOnly; SameSite=Strict")
+        self.send_header("Location", safe_next(q.get("next")))
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _cookie_name(self):
         return f"ps_token_{self.server.server_address[1]}"
@@ -654,6 +696,8 @@ class Handler(SimpleHTTPRequestHandler):
             if u.path == "/api/rt/forget":
                 AN.forget_keys(body.get("broker"))
                 return self.send_json({"ok": True, **AN.public_status()})
+            if u.path == "/api/auth/code":                 # a one-time code for opening a page (WebView2 or the browser)
+                return self.send_json({"ok": True, "code": new_code(), "ttl": CODE_TTL})
             if u.path.startswith("/api/ps/"):                # Panchasutra scans, score and settings
                 out = PS.post(u.path, body)
                 if out is not None:
@@ -671,9 +715,12 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
             return
+        if not self._local_host():
+            return self.send_json({"error": "forbidden"}, 403)
+        if u.path == "/auth":
+            return self.auth(q)
         if u.path.startswith("/api/") and u.path not in OPEN_ROUTES:
-            host = (self.headers.get("Host") or "").split(":")[0]
-            if host not in ("localhost", "127.0.0.1") or not self._authorized():
+            if not self._authorized():
                 return self.send_json({"error": "forbidden: this request did not carry the app's key (restart the app if this keeps happening)"}, 403)
         page = self._page(u.path)
         if page is not None and self._wants_gzip():

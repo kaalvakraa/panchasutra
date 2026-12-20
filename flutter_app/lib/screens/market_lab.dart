@@ -68,7 +68,7 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
       // broker log-in pages open in their own window, as they did in the browser
       await c.setPopupWindowPolicy(WebviewPopupWindowPolicy.allow);
       await c.setBackgroundColor(Colors.transparent);
-      await c.loadUrl(home);
+      await c.loadUrl(await app.engine.signedUrl(widget.path));
       if (!_shown) await c.suspend().catchError((Object _) {});
       if (mounted) setState(() => web = c);
     } catch (e) {
@@ -114,25 +114,25 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
         child: Row(children: [
           IconButton(tooltip: 'Back', onPressed: c != null && canBack ? c.goBack : null, icon: const Icon(Icons.arrow_back)),
           IconButton(tooltip: 'Forward', onPressed: c != null && canForward ? c.goForward : null, icon: const Icon(Icons.arrow_forward)),
-          IconButton(tooltip: 'Market Lab home', onPressed: c == null ? null : () => c.loadUrl(home), icon: const Icon(Icons.home_outlined)),
+          IconButton(tooltip: 'Market Lab home', onPressed: c == null ? null : () async => c.loadUrl(await app.engine.signedUrl(widget.path)), icon: const Icon(Icons.home_outlined)),
           IconButton(tooltip: 'Reload', onPressed: c?.reload, icon: const Icon(Icons.refresh)),
           const SizedBox(width: 8),
           Text('Market Lab', style: t.textTheme.titleSmall),
           const Spacer(),
-          TextButton.icon(onPressed: () => openLink(home), icon: const Icon(Icons.open_in_new, size: 16), label: const Text('Open in browser')),
+          TextButton.icon(onPressed: () async => openLink(await app.engine.signedUrl(widget.path)), icon: const Icon(Icons.open_in_new, size: 16), label: const Text('Open in browser')),
         ]),
       ),
     );
     Widget body;
     if (!useWebView) {
-      body = Message('Market Lab opens inside the app on Windows. Here, open it in your browser.', onRetry: () => openLink(home));
+      body = Message('Market Lab opens inside the app on Windows. Here, open it in your browser.', onRetry: () async => openLink(await app.engine.signedUrl(widget.path)));
     } else if (error != null) {
       body = Message(error!, error: true, onRetry: () {
         setState(() => error = null);
         if (web == null) {
           _start();
         } else {
-          web!.loadUrl(home);
+          app.engine.signedUrl(widget.path).then(web!.loadUrl);
         }
       });
     } else if (c == null) {

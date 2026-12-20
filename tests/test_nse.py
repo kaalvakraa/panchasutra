@@ -101,6 +101,9 @@ def test_refresh_saves_bars_and_reports_misses(nse_server):
     C.add("nse-test", nse_server)
     assert not N.available()                      # not tested yet, so its tools are unknown
     C.test("nse-test")
+    assert N.pick_tool() is None                  # experimental: never used until the user picks a tool
+    assert N.pick_tool(auto=True)[1]["name"] == "get_equity_history"
+    C.set_eod_tool("nse-test", "get_equity_history")
     assert N.pick_tool()[1]["name"] == "get_equity_history"
     B.path("TCSX", "1d").unlink(missing_ok=True)
     # an older stored day from Yahoo (already split-adjusted) and a day NSE will replace
@@ -118,3 +121,18 @@ def test_refresh_saves_bars_and_reports_misses(nse_server):
     assert N.pick_tool()[1]["name"] == "get_quote"
     C.set_eod_tool()
     C.remove("nse-test")
+
+
+def test_end_of_day_refresh_uses_yahoo_unless_an_nse_tool_is_picked(monkeypatch):
+    """F2: the daily bars come from Yahoo by default; the experimental NSE connector only when the user picks a tool."""
+    from ps import data as D
+    calls = []
+    monkeypatch.setattr(D, "fetch_many", lambda syms, plan, **k: calls.append((tuple(syms), tuple(plan))))
+    monkeypatch.setattr(N, "pick_tool", lambda auto=False: None)
+    D.refresh_eod({"cash": ["AAA", "BBB"], "fno": []}, log=lambda *a: None)
+    assert (("AAA", "BBB"), (("1d", "1mo"),)) in calls
+    calls.clear()
+    monkeypatch.setattr(N, "pick_tool", lambda auto=False: ("nse", {"name": "t"}))
+    monkeypatch.setattr(N, "refresh", lambda syms, log=None: ["BBB"])
+    D.refresh_eod({"cash": ["AAA", "BBB"], "fno": []}, log=lambda *a: None)
+    assert (("BBB",), (("1d", "1mo"),)) in calls             # Yahoo fills in only what NSE missed

@@ -1,5 +1,7 @@
 """The /api/ps/... routes the Panchasutra screen reads (wired into market-lab's app.py)."""
+import json
 import threading
+from pathlib import Path
 
 from lab import prices as AN
 
@@ -81,14 +83,27 @@ def jobs():
     return out
 
 
+MATCH_FILE = Path(__file__).resolve().parent / "filters" / "chartink_match.json"
+
+
+def chartink_match():
+    """The latest Chartink match per filter (recall and precision), from the last comparison run."""
+    try:
+        return json.loads(MATCH_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
 def filter_list():
     out = []
+    m = chartink_match().get("filters") or {}
     for f in SC.filters(all_=True):
         out.append({"id": f["id"], "title": f["title"], "name": f["name"], "bias": f["bias"], "scan": f["scan"], "timeframe": TFL.get(f["timeframe"], f["timeframe"]),
                     "universe": "F&O stocks" if f["universe"] == "fno_stocks" else "NSE cash (Nifty 500 + F&O)", "enabled": f["enabled"],
                     "in_score": f.get("in_score", True), "note": f.get("note"), "fixed": f.get("fixed", False), "source": f.get("source"),
                     "conditions": [_cond_text(c) for c in f["all"]] + [f"one of: {_cond_text(c)}" for c in f.get("any") or []],
-                    "problems": E.validate(f, SC.FIELDS), "custom": bool(f.get("custom"))})
+                    "problems": E.validate(f, SC.FIELDS), "custom": bool(f.get("custom")), "match": m.get(str(f["id"])),
+                    "family": f.get("family")})
     return out
 
 
@@ -177,7 +192,7 @@ def get(path, q):
     if path == "/api/ps/progress":
         return {"jobs": jobs()}
     if path == "/api/ps/filters":
-        return {"filters": filter_list()}
+        return {"filters": filter_list(), "match": {k: v for k, v in chartink_match().items() if k != "filters"}}
     if path == "/api/ps/scan":
         kind = q.get("kind", "eod")
         if kind not in ("eod", "intraday"):

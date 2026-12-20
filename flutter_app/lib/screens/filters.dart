@@ -198,6 +198,7 @@ class _FilterCard extends StatelessWidget {
           children: [
             Text(facts, style: t.textTheme.bodySmall),
             _RecordLine(record),
+            if (f['match'] is Map) MatchLine(Map<String, dynamic>.from(f['match'] as Map)),
           ],
         ),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -268,6 +269,29 @@ class _RecordLine extends StatelessWidget {
           'Every signal is logged whether or not you trade it. "Played out" means the suggested entry was reached and '
           'the plan ended at its stop, target or time limit. R is the result in units of the plan\'s risk.',
       child: Text(text, style: t.textTheme.bodySmall?.copyWith(color: color)),
+    );
+  }
+}
+
+
+/// How closely a filter's stocks match Chartink's own results for the same screener, both ways.
+class MatchLine extends StatelessWidget {
+  const MatchLine(this.m, {super.key});
+  final Map<String, dynamic> m;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    String pct(Object? v) => v is num ? '${(v * 100).round()}%' : '–';
+    final low = (m['recall'] is num && (m['recall'] as num) < 0.95) || (m['precision'] is num && (m['precision'] as num) < 0.95);
+    return Tooltip(
+      message: 'Recall: the share of the stocks Chartink listed that the app also lists. Precision: the share of the app\'s '
+          'stocks that Chartink also lists. Over ${m['days'] ?? 0} trading days. Target: 95% or more each.'
+          '${m['why'] != null ? '\n\nWhy they differ: ${m['why']}' : ''}',
+      child: Text(
+        'Chartink match: recall ${pct(m['recall'])} · precision ${pct(m['precision'])}${m['why'] != null ? ' · why: hover' : ''}',
+        style: t.textTheme.bodySmall?.copyWith(color: low ? Palette.warn : null),
+      ),
     );
   }
 }

@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_windows/webview_windows.dart';
 
+import 'api.dart';
 import 'screens/market_lab.dart';
 import 'state.dart';
 import 'theme.dart';
@@ -14,23 +15,29 @@ import 'widgets.dart';
 
 /// Opens the chart window for [symbol]. [sub] is the line under the name (which screener found it, for instance).
 Future<void> openStockWindow(BuildContext context, String symbol, {String? sub, String? strat}) {
-  final base = AppScope.read(context).engine.base;   // dialogs sit above the app's scope, so the address is handed over
+  final engine = AppScope.read(context).engine;   // dialogs sit above the app's scope, so the engine is handed over
+  engine.post('/api/ps/live/focus', {'window': symbol}).catchError((_) => <String, dynamic>{});   // stream it first
   return showDialog<void>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.55),
-    builder: (_) => StockWindow(base: base, symbol: symbol, sub: sub, strat: strat),
-  );
+    builder: (_) => StockWindow(engine: engine, symbol: symbol, sub: sub, strat: strat),
+  ).whenComplete(() => engine.post('/api/ps/live/focus', {'window': null}).catchError((_) => <String, dynamic>{}));
 }
 
-/// The address of the stock window's page on the engine.
-String stockWindowUrl(String base, String symbol, {String? sub, String? strat}) {
+/// The stock window's page on the engine (path and query; opened through a one-time sign-in code).
+String stockWindowPath(String symbol, {String? sub, String? strat}) {
   final q = <String, String>{'sym': symbol, 'theme': 'dark', 'sub': ?sub, 'strat': ?strat};
-  return Uri.parse('$base/stock.html').replace(queryParameters: q).toString();
+  return Uri(path: '/stock.html', queryParameters: q).toString();
 }
 
 class StockWindow extends StatefulWidget {
-  const StockWindow({super.key, required this.base, required this.symbol, this.sub, this.strat});
-  final String base, symbol;
+  const StockWindow({super.key, required this.engine, required this.symbol, this.sub, this.strat});
+  final Engine engine;
+  final String symbol;
+
+  /// The open window's WebView, for the automated click-through (integration test) only.
+  @visibleForTesting
+  static WebviewController? testController;
   final String? sub, strat;
   @override
   State<StockWindow> createState() => _StockWindowState();
@@ -42,7 +49,8 @@ class _StockWindowState extends State<StockWindow> {
   bool loading = true;
   String? error;
 
-  String get url => stockWindowUrl(widget.base, widget.symbol, sub: widget.sub, strat: widget.strat);
+  String get path => stockWindowPath(widget.symbol, sub: widget.sub, strat: widget.strat);
+  Future<String> signed() => widget.engine.signedUrl(path);
 
   @override
   void initState() {
@@ -74,7 +82,8 @@ class _StockWindowState extends State<StockWindow> {
       );
       await c.setBackgroundColor(Colors.transparent);
       await c.setPopupWindowPolicy(WebviewPopupWindowPolicy.deny);
-      await c.loadUrl(url);
+      await c.loadUrl(await signed());
+      StockWindow.testController = c;
       if (mounted) setState(() => web = c);
     } catch (e) {
       if (mounted) {
@@ -88,6 +97,7 @@ class _StockWindowState extends State<StockWindow> {
     for (final s in subs) {
       s.cancel();
     }
+    if (StockWindow.testController == web) StockWindow.testController = null;
     web?.dispose();
     super.dispose();
   }
@@ -98,7 +108,7 @@ class _StockWindowState extends State<StockWindow> {
     final c = web;
     Widget body;
     if (!WebSetup.available) {
-      body = Message('The chart window for ${widget.symbol} opens inside the app on Windows. Here, open it in your browser.', onRetry: () => openLink(url));
+      body = Message('The chart window for ${widget.symbol} opens inside the app on Windows. Here, open it in your browser.', onRetry: () async => openLink(await signed()));
     } else if (error != null) {
       body = Message(
         error!,
@@ -108,7 +118,7 @@ class _StockWindowState extends State<StockWindow> {
           if (web == null) {
             _start();
           } else {
-            web!.loadUrl(url);
+            signed().then(web!.loadUrl);
           }
         },
       );
@@ -142,7 +152,7 @@ class _StockWindowState extends State<StockWindow> {
                     ],
                     const Spacer(),
                     IconButton(tooltip: 'Reload', onPressed: c?.reload, icon: const Icon(Icons.refresh, size: 18)),
-                    TextButton.icon(onPressed: () => openLink(url), icon: const Icon(Icons.open_in_new, size: 16), label: const Text('Open in browser')),
+                    TextButton.icon(onPressed: () async => openLink(await signed()), icon: const Icon(Icons.open_in_new, size: 16), label: const Text('Open in browser')),
                     IconButton(tooltip: 'Close the chart', onPressed: () => Navigator.of(context).maybePop(), icon: const Icon(Icons.close)),
                   ],
                 ),

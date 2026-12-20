@@ -227,7 +227,7 @@ def variant(f):
 # ----------------------------------------------------------------------------- main
 def run(days=0, csv_dir=None, only=None, log=print):
     fl = [f for f in SC.filters(all_=True) if not only or f["id"] in only]
-    today = M.now_ist().date()
+    today = last_session(M.now_ist())
     if M.now_ist().hour * 60 + M.now_ist().minute < 15 * 60 + 35:
         log("chartink match: the market is still open or it is early; run after 15:35 IST for a fair comparison")
     ck = Chartink()
@@ -279,7 +279,8 @@ def run(days=0, csv_dir=None, only=None, log=print):
             want |= s
     log(f"chartink match: downloading Yahoo prices for {len(want)} stocks")
     prepare(want, log=log)
-    report = {"today": today.isoformat(), "filters": {}, "errors": errors, "clauses": clauses}
+    report = {"today": today.isoformat(), "filters": {}, "errors": errors, "clauses": clauses,
+              "segments": {k: len(v) for k, v in seg.items()}, "our_lists": {"fno": len(fno), "cash": len(cash)}}
     days_wanted = sorted({dd for d in back.values() for dd in d if dd < today})[-days:] if days else []
     by_day = {}                       # day -> {filter id: Chartink's stocks}
     for f in fl:
@@ -303,9 +304,10 @@ def run(days=0, csv_dir=None, only=None, log=print):
         ours_by_day[dd] = {fid: us.get(fid, set()) & (lists[fid] | ck_set) for fid, ck_set in cks.items()}
         for fid, ck_set in cks.items():
             r = compare(ck_set, ours_by_day[dd][fid], lists[fid])
-            r["no_prices"] = sorted(s for s in ck_set if not _has_bar(s, dd))
-            judged = len(ck_set) - len(r["no_prices"])
-            r["recall"] = r["both"] / judged if judged else None        # every Chartink stock was scanned too
+            both = ck_set & ours_by_day[dd][fid]
+            r["no_prices"] = sorted(s for s in ck_set if s not in both and not _has_bar(s, dd))
+            judged = len(ck_set) - len(r["no_prices"])                  # Chartink's stocks we could have listed
+            r["recall"] = r["both"] / judged if judged else None
             report["filters"][fid]["days"][dd.isoformat()] = r
             if fid in VARIANTS:
                 va = us.get(1000 + fid, set()) & (lists[fid] | ck_set)
@@ -316,6 +318,41 @@ def run(days=0, csv_dir=None, only=None, log=print):
     report["live_vs_backtest"] = {fid: _jaccard(live[fid], b[max(b)]) | {"day": max(b).isoformat()}
                                   for fid, b in back.items() if b and fid in live}
     return report
+
+
+def last_session(now):
+    """The trading day Chartink's live list belongs to: today after the close, else the last trading day before it
+    (on a weekend or holiday, or before 15:35, the list is the previous session's)."""
+    d = now.date()
+    if not (M.is_trading_day(d) and now.hour * 60 + now.minute >= 15 * 60 + 35):
+        d -= dt.timedelta(days=1)
+        for _ in range(10):
+            if M.is_trading_day(d):
+                break
+            d -= dt.timedelta(days=1)
+    return d
+
+
+def per_filter(rep):
+    """{filter id: {recall, precision, chartink, ours, both, days}} and the overall figures, for the app and the docs.
+    recall: the share of Chartink's stocks (that we have prices for) the app also lists; precision: the share of the
+    app's stocks that Chartink also lists."""
+    out, tot = {}, {"chartink": 0, "ours": 0, "both": 0}
+    for fid, f in rep["filters"].items():
+        ds = list(f["days"].values())
+        if not ds:
+            continue
+        judged = sum(x["chartink"] - len(x.get("no_prices", [])) for x in ds)
+        u = sum(x["ours"] for x in ds)
+        b = sum(x["both"] for x in ds)
+        out[str(fid)] = {"recall": round(b / judged, 3) if judged else None, "precision": round(b / u, 3) if u else None,
+                         "chartink": judged, "ours": u, "both": b, "days": len(ds)}
+        tot["chartink"] += judged
+        tot["ours"] += u
+        tot["both"] += b
+    overall = {"recall": round(tot["both"] / tot["chartink"], 3) if tot["chartink"] else None,
+               "precision": round(tot["both"] / tot["ours"], 3) if tot["ours"] else None, **tot}
+    return {"date": rep.get("today"), "filters": out, "overall": overall, "segments": rep.get("segments"), "our_lists": rep.get("our_lists")}
 
 
 def _has_bar(sym, day):
@@ -400,7 +437,7 @@ def summarize(rep):
         c = sum(x["chartink"] for x in ds.values())
         u = sum(x["ours"] for x in ds.values())
         b = sum(x["both"] for x in ds.values())
-        inside = sum(x["chartink"] - len(x.get("no_prices", [])) for x in ds.values())
+        inside = sum(x["chartink"] - len(x.get("no_prices", [])) for x in ds.values())     # never fewer than "both"
         tot["ck"] += inside
         tot["us"] += u
         tot["both"] += b
@@ -447,6 +484,9 @@ def summarize(rep):
     nop = sum(len(x.get("no_prices", [])) for f in rep["filters"].values() for x in f["days"].values())
     if nop:
         lines.append(f"Chartink stocks with no daily bar in our data on that day: {nop}.")
+    if rep.get("segments"):
+        lines.append("Chartink's stock lists named in the scans: " + ", ".join(f"{{{k}}} {v} stocks" for k, v in rep["segments"].items())
+                     + f"; the app's F&O list has {rep.get('our_lists', {}).get('fno')} stocks.")
     if tot["ck"] or tot["us"]:
         lines += ["", f"All filters: recall {tot['both'] / max(tot['ck'], 1):.0%} (Chartink's stocks we also list), "
                       f"precision {tot['both'] / max(tot['us'], 1):.0%} (our stocks Chartink also lists)."]
@@ -465,6 +505,7 @@ def main(argv=None):
     text = summarize(rep)
     print("\n".join(samples(rep)))
     print(text)
+    print("CHARTINK_SUMMARY_JSON " + json.dumps(per_filter(rep), separators=(",", ":")))
     if a.json:
         with open(a.json, "w") as f:
             json.dump(rep, f, indent=1, default=str)

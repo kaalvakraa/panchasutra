@@ -185,6 +185,19 @@ class Engine {
     }
   }
 
+  /// The address that opens one of the engine's pages signed in: a one-time code (good for 30 seconds, used once)
+  /// that the engine swaps for its HttpOnly cookie. The access token itself never goes in an address.
+  Future<String> signedUrl(String pathAndQuery) async {
+    try {
+      final r = await post('/api/auth/code', const {});
+      final code = r['code'];
+      if (code is String && code.isNotEmpty) {
+        return Uri.parse('$base/auth').replace(queryParameters: {'code': code, 'next': pathAndQuery}).toString();
+      }
+    } catch (_) {}
+    return '$base$pathAndQuery';
+  }
+
   /// A Server-Sent Events stream from the engine (the push channel): each `data:` message decoded, with its
   /// `event:` name under '_event'. Ends (or throws) when the connection drops; the caller falls back to polling.
   Stream<Map<String, dynamic>> events(String path, [Map<String, String>? query]) async* {

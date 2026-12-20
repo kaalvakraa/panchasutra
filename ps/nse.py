@@ -68,11 +68,15 @@ def _score(tool):
     return max(s, 0)
 
 
-def pick_tool():
-    """(connector name, tool) for daily prices: the one chosen in the app, else the best match among tested NSE
-    connectors. None when nothing fits."""
+def pick_tool(auto=False):
+    """(connector name, tool) for daily prices: only the one chosen in the app ("Use for daily prices"). The NSE
+    connector is experimental and untested (its tool names are guessed), so the end-of-day refresh downloads
+    daily bars from Yahoo unless the user picks a tool. With `auto`, the best match among tested connectors
+    (used only to suggest a tool on the Connectors screen). None when nothing fits."""
     lst = C.listing()
     choice = lst.get("eod_tool")
+    if not choice and not auto:
+        return None
     best = None
     for c in lst["connectors"]:
         if not c.get("enabled", True) or not (c.get("test") or {}).get("ok"):

@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api.dart';
 import '../scroll.dart';
 import '../state.dart';
+import '../theme.dart';
 import '../widgets.dart';
 
 class ConnectorsScreen extends StatefulWidget {
@@ -114,8 +115,13 @@ class _ConnectorsScreenState extends State<ConnectorsScreen> {
                 Text('Where prices come from', style: t.textTheme.titleMedium),
                 const SizedBox(height: 6),
                 Text(src == null
-                    ? 'End of day: Yahoo. Add and test an NSE connector below to take daily prices from NSE.'
+                    ? 'End of day: Yahoo daily bars (the default). An NSE connector is used only if you pick one of its tools with "Use for daily prices".'
                     : 'End of day: NSE, through ${src['connector']} (tool ${src['tool']}). Yahoo fills in any stock NSE misses.'),
+                const SizedBox(height: 4),
+                const Tooltip(
+                  message: "The NSE connector's tool names and answer format were guessed: it has not run against NSE's real server.",
+                  child: Pill('NSE connector: experimental · untested', color: Palette.warn),
+                ),
                 const Text('5-minute intraday candles: your broker when connected, otherwise Yahoo.'),
                 if (nse['error'] != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('${nse['error']}', style: TextStyle(color: t.colorScheme.error))),
                 const SizedBox(height: 6),
