@@ -90,7 +90,7 @@ def explain(ref):
 # ------------------------------------------------------------------------------------------------ storage
 def load():
     try:
-        out = json.loads(FILE.read_text())
+        out = json.loads(FILE.read_text(encoding="utf-8"))
         return out if isinstance(out, list) else []
     except Exception:
         return []
@@ -98,7 +98,7 @@ def load():
 
 def _write(items):
     tmp = FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(items, indent=1))
+    tmp.write_text(json.dumps(items, indent=1), encoding="utf-8")
     tmp.replace(FILE)
 
 

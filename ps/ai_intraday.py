@@ -275,7 +275,7 @@ def train(symbols=None, loader=None, log=print):
                                  "all_avg_r": round(float(np.nanmean(rb)), 3) if len(rb) else None,
                                  "base_win": round(float((rb > 0).mean() * 100), 1) if len(rb) else None}
         tmp = FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(out))
+        tmp.write_text(json.dumps(out), encoding="utf-8")
         tmp.replace(FILE)
         _MODEL.update(m=None, mtime=None)
         log(f"panchasutra: AI intraday model trained on {out['stocks']} stocks, {out['days']} days; test {out['test']}")
@@ -295,7 +295,7 @@ def load():
         return None
     if _MODEL["m"] is None or _MODEL["mtime"] != mt:
         try:
-            _MODEL.update(m=json.loads(FILE.read_text()), mtime=mt)
+            _MODEL.update(m=json.loads(FILE.read_text(encoding="utf-8")), mtime=mt)
         except Exception:
             return None
     return _MODEL["m"]

@@ -14,7 +14,7 @@ _LOCK = threading.Lock()
 
 def load():
     try:
-        d = json.loads(FILE.read_text())
+        d = json.loads(FILE.read_text(encoding="utf-8"))
         return d if isinstance(d, list) else []
     except Exception:
         return []
@@ -22,7 +22,7 @@ def load():
 
 def _write(items):
     tmp = FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(items, indent=1, ensure_ascii=False))
+    tmp.write_text(json.dumps(items, indent=1, ensure_ascii=False), encoding="utf-8")
     tmp.replace(FILE)
 
 
