@@ -105,8 +105,8 @@ bgcolor(close > open ? color.new(color.green, 85) : na)
 @pytest.mark.parametrize("src,want", [
     ("plot(close", "line 1"),
     ('indicator("x")\nx := 1\nplot(x)', "line 2: 'x' has not been declared"),
-    ('indicator("x")\nplot(request.security("TCS", "D", close))', "line 2: request.security() is not supported"),
-    ('strategy("s")\nplot(close)', "strategy scripts are not supported"),
+    ('indicator("x")\nplot(request.security("TCS", "D", close))', "line 2 (request.* (other symbols or timeframes))"),
+    ('strategy("s")\nplot(close)', "line 1 (strategy scripts)"),
     ('indicator("x")\nplot(nosuch)', "line 2: unknown name 'nosuch'"),
     ('indicator("x")\nwhile true\n    a = 1\nplot(close)', "loop ran more than"),
     ('indicator("x")\nline.new(bar_index, low, bar_index, high)\nplot(close)', "not supported"),
@@ -142,3 +142,22 @@ def test_saved_indicators(tmp_path, monkeypatch, candles):
     gone = PS.post("/api/ps/pine/delete", {"id": ok["id"]})
     assert gone["ok"] and gone["scripts"] == []
     assert PS.post("/api/ps/pine/run", {"id": ok["id"], "candles": candles[0]})["ok"] is False
+
+
+def test_version_6_scripts_run_and_older_ones_are_asked_to_convert(candles):
+    v6 = P.EXAMPLE.replace("//@version=5", "//@version=6")
+    r = P.run(v6, candles[0])
+    assert r["ok"] and r["version"] == 6
+    old = P.run(P.EXAMPLE.replace("//@version=5", "//@version=4"), candles[0])
+    assert not old["ok"] and "version 4" in old["error"] and "convert" in old["error"]
+    assert P.check(P.EXAMPLE.replace("//@version=5", "//@version=6")) == []
+
+
+def test_every_unsupported_line_is_listed_at_once(candles):
+    src = ('//@version=6\nindicator("x")\nh = request.security(syminfo.tickerid, "D", high)\nlabel.new(bar_index, high, "x")\n'
+           'a = array.new_float(0)\nplot(close)')
+    r = P.run(src, candles[0])
+    assert not r["ok"]
+    for want in ("line 3 (request.*", "line 4 (drawings", "line 5 (arrays"):
+        assert want in r["error"]
+    assert P.check(src) == [r["error"]]

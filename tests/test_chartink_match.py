@@ -55,6 +55,7 @@ def test_end_to_end_against_a_fake_chartink(monkeypatch):
     monkeypatch.setattr(SC, "filters", lambda all_=False: flt)
     today = dt.date(2026, 12, 16)
     monkeypatch.setattr(CM.M, "now_ist", lambda: pd.Timestamp("2026-12-16 16:30", tz="Asia/Kolkata"))
+    monkeypatch.setattr(CM.M, "holidays", lambda *a, **k: set())
     up = []
     for i, s in enumerate(["CMA", "CMB", "CMC", "CMD"]):
         d = walk(300, start="2025-10-01", seed=40 + i)

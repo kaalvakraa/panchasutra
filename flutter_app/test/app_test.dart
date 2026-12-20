@@ -429,8 +429,9 @@ void main() {
     await t.tap(find.text('Save scan settings'));
     await t.pumpAndSettle();
     expect(fake.posts['/api/ps/settings']!.keys.toSet(),
-        {'free_intraday_universe', 'eod_time', 'apply_fixes', 'record_ticks', 'early_forming', 'seal_grace', 'eod_fresh_pct'});
+        {'free_intraday_universe', 'eod_time', 'apply_fixes', 'record_ticks', 'early_forming', 'tray_until_eod', 'seal_grace', 'eod_fresh_pct'});
     expect(fake.posts['/api/ps/settings']!['seal_grace'], '20');
+    expect(fake.posts['/api/ps/settings']!['tray_until_eod'], true);
     expect(find.text("Record today's prices for replay", skipOffstage: false), findsOneWidget);
     // the broker card has scrolled out of the lazily built list, so find the list from what is on screen now
     final list2 = find.ancestor(of: find.text('Save scan settings'), matching: find.byType(Scrollable)).first;

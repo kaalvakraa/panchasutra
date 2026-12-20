@@ -1,4 +1,9 @@
-"""A Pine Script (version 5) interpreter for your own chart indicators.
+"""A Pine Script (versions 5 and 6) interpreter for your own chart indicators.
+
+Version 6 (TradingView's default since late 2024) reads the same way for everything below; the differences that
+matter here are handled: dividing two whole numbers gives a fraction, `and` / `or` stop as soon as the answer is
+known, a bool is never na (an na condition is false), and the removed `transp` argument is ignored. The script's
+`//@version=` line is read: 5 and 6 run, older versions get a message to convert them first.
 
 TradingView's Pine Script is the language most traders already write indicators in. This module reads a
 practical part of it and runs it on the chart's candles, bar by bar, the way Pine does: every line runs once per
@@ -1676,8 +1681,52 @@ def _ta_corr(r, x):
 
 
 # ---------------------------------------------------------------------------------------------------- entry points
+UNSUPPORTED_LINES = [
+    (re.compile(r"\brequest\.\w+"), "request.* (other symbols or timeframes)"),
+    (re.compile(r"\bstrategy\b|\bstrategy\.\w+"), "strategy scripts"),
+    (re.compile(r"\b(?:line|label|box|table|polyline|linefill|chart\.point)\.\w+"), "drawings (lines, labels, boxes, tables)"),
+    (re.compile(r"\b(?:array|matrix|map)\.\w+|\barray<|\bmatrix<|\bmap<"), "arrays, matrices and maps"),
+    (re.compile(r"^\s*(?:method|type|enum|import|export)\b"), "methods, types, enums and imports"),
+    (re.compile(r"\bswitch\b"), "switch"),
+]
+
+
+def version(src):
+    """The script's Pine version from its //@version= line (5 when there is none)."""
+    m = re.search(r"//\s*@version\s*=\s*(\d+)", src or "")
+    return int(m.group(1)) if m else 5
+
+
+def unsupported(src):
+    """Every line that uses something this app cannot run, as one message ('' when there is none)."""
+    found = []
+    for no, line in enumerate((src or "").replace("\r\n", "\n").split("\n"), 1):
+        body = _strip_comment(line)
+        for rx, what in UNSUPPORTED_LINES:
+            if rx.search(body):
+                found.append(f"line {no} ({what})")
+                break
+    if not found:
+        return ""
+    more = f" and {len(found) - 8} more" if len(found) > 8 else ""
+    return "These lines use what is not supported in this app: " + ", ".join(found[:8]) + more + ". The rest of Pine v5 and v6 runs."
+
+
+def _version_problem(src):
+    v = version(src)
+    if v < 5:
+        return (f"This is Pine Script version {v}. The app runs versions 5 and 6: convert the script first "
+                "(TradingView's editor converts it: More, then Convert code to v5 or v6).")
+    if v > 6:
+        return f"This is Pine Script version {v}; the app runs versions 5 and 6."
+    return ""
+
+
 def check(src):
     """Problems with a script before running it: [] when it reads fine, else ["line 3: ..."]."""
+    vp = _version_problem(src) or unsupported(src)
+    if vp:
+        return [vp]
     try:
         tree = parse(src)
     except PineError as e:
@@ -1727,6 +1776,9 @@ def run(src, candles, tf="", sym=""):
     """Run a script on the chart's candles. Returns what to draw:
     {"ok", "title", "overlay", "inputs", "plots": [{"id", "title", "type", "color", "colors", "linewidth", "data"}], "shapes": [...],
      "hlines": [...], "bgcolors", "barcolors", "times", "warnings"} or {"ok": False, "error": "line 4: ..."}."""
+    vp = _version_problem(src) or unsupported(src)
+    if vp:
+        return {"ok": False, "error": vp, "version": version(src)}
     try:
         tree = parse(src)
         bars = bars_from(candles, sym)
@@ -1750,7 +1802,7 @@ def run(src, candles, tf="", sym=""):
         return {"ok": False, "error": "the script ran but drew nothing: add plot(), plotshape(), hline() or bgcolor()"}
     return {"ok": True, "title": r.meta["title"], "short": r.meta.get("short") or r.meta["title"], "overlay": r.meta["overlay"],
             "inputs": list(r.inputs.values()), "plots": plots, "shapes": r.shapes, "hlines": list(r.hlines.values()),
-            "bgcolors": r.bg, "barcolors": r.barc, "times": bars["time"], "warnings": r.warnings, "bars": r.n}
+            "bgcolors": r.bg, "barcolors": r.barc, "times": bars["time"], "warnings": r.warnings, "bars": r.n, "version": version(src)}
 
 
 EXAMPLE = """//@version=5

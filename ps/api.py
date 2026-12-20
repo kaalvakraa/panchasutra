@@ -28,7 +28,15 @@ def status():
     return {"data": {**D.STATE}, "source": src, "broker_history": {**BD.STATE},
             "broker_state": AN.STATUS.get("state"), "broker": _broker_line(), "running": dict(SC.RUNNING), "next_intraday": SCH.STATE["next_intraday"],
             "last": {k: S.latest_scan(k) for k in ("intraday", "eod")}, "settings": st, "explainer": XAI.status(),
-            "error": SC.ERRORS["eod"] or SC.ERRORS["intraday"] or SCH.STATE["last_error"], "nse": _nse_state(), "jobs": jobs(), "stream": AN.public_status().get("stream"), "sources": AN.sources(), "live": _live_line()}
+            "error": SC.ERRORS["eod"] or SC.ERRORS["intraday"] or SCH.STATE["last_error"], "nse": _nse_state(), "jobs": jobs(), "stream": AN.public_status().get("stream"), "sources": AN.sources(), "live": _live_line(), "today": _today()}
+
+
+def _today():
+    """Is today a trading day, and is today's end-of-day scan saved (the tray keeps the app running until it is)."""
+    from sm import market as MK
+    d = MK.now_ist().date()
+    s = S.latest_scan("eod", d.isoformat())
+    return {"date": d.isoformat(), "trading_day": MK.is_trading_day(d), "eod_done": bool(s)}
 
 
 def _live_line():
@@ -155,7 +163,21 @@ def scan_view(kind, scan_id=None):
     out = {"scan": s, "filters": groups, "history": S.scans(kind, 30), "paper": ps}
     if kind == "intraday":
         out["info_only"] = intraday_info_only(ps)
+        wait = first_candle_wait()
+        for g in groups:
+            if wait and not g["hits"] and g.get("timeframe") in (TFL["15m"], TFL["1h"]):
+                g["waiting"] = wait if g["timeframe"] == TFL["15m"] else "Waiting for the first hourly candle (10:15)"
     return out
+
+
+def first_candle_wait(now=None):
+    """Before 09:30 on a trading day, 15-minute filters have no closed candle yet: say so instead of an empty list."""
+    from sm import market as MK
+    now = now or MK.now_ist()
+    m = now.hour * 60 + now.minute
+    if MK.is_trading_day(now.date()) and 9 * 60 <= m < 9 * 60 + 30:
+        return "Waiting for the first 15-minute candle (09:30)"
+    return None
 
 
 def intraday_info_only(ps=None, now=None):
@@ -352,7 +374,11 @@ def post(path, body):
         return {"ok": True, "started": kind}
     if path == "/api/ps/settings":
         ch = {k: body[k] for k in ("apply_fixes", "disabled", "free_intraday_universe", "eod_time", "record_ticks", "heal", "heal_hold",
-                                   "early_forming", "seal_grace", "eod_fresh_pct", "stream_all_brokers") if k in body}
+                                   "early_forming", "seal_grace", "eod_fresh_pct", "stream_all_brokers", "tray_until_eod",
+                                   "tray_notice_seen", "shap_expand_auc") if k in body}
+        for k in ("stream_all_brokers", "tray_until_eod", "tray_notice_seen"):
+            if k in ch and not isinstance(ch[k], bool):
+                raise ValueError(f"{k} must be true or false")
         if "seal_grace" in ch:
             try:
                 ch["seal_grace"] = int(ch["seal_grace"])

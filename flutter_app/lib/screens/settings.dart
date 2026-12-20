@@ -31,6 +31,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool fixes = false;
   bool record = false;
   bool early = false;
+  bool trayEod = true;
   final grace = TextEditingController();
   final freshPct = TextEditingController();
   String? brokerMsg, brokerErr, saveMsg, streamMsg;
@@ -47,8 +48,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       record = st['record_ticks'] == true;
       eodTime.text = '${st['eod_time'] ?? '16:15'}';
       early = st['early_forming'] == true;
+      trayEod = st['tray_until_eod'] != false;
       grace.text = '${st['seal_grace'] ?? 20}';
-      freshPct.text = '${st['eod_fresh_pct'] ?? 98}'.replaceFirst(RegExp(r'\.0$'), '');
+      freshPct.text = '${st['eod_fresh_pct'] ?? 95}'.replaceFirst(RegExp(r'\.0$'), '');
       await loadBrokers();
       _rtTimer = Timer.periodic(const Duration(seconds: 4), (_) => loadRt());
     });
@@ -182,6 +184,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         'apply_fixes': fixes,
         'record_ticks': record,
         'early_forming': early,
+        'tray_until_eod': trayEod,
         'seal_grace': grace.text.trim(),
         'eod_fresh_pct': freshPct.text.trim(),
       });
@@ -452,6 +455,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
             style: t.textTheme.bodySmall),
         value: early,
         onChanged: (v) => setState(() => early = v),
+      ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Keep running for the evening scan'),
+        subtitle: Text(
+            'On a trading day, closing the window keeps Panchasutra in the system tray until the end-of-day scan has finished, '
+            'then it closes by itself. Right-click the tray icon to open it, run the end-of-day scan now, or quit.',
+            style: t.textTheme.bodySmall),
+        value: trayEod,
+        onChanged: (v) => setState(() => trayEod = v),
       ),
       Row(children: [
         const SizedBox(width: 260, child: Text('Wait after a candle closes (seconds)')),

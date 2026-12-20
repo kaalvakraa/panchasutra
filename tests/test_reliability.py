@@ -292,7 +292,7 @@ def test_a_partial_eod_scan_leaves_out_stocks_without_the_days_candle(monkeypatc
     S.init()
     SC.scan("eod", frames_fn=lambda s, t: {"d": fr[s]}, universe=u, today=dt.date(2026, 12, 16))
     last = S.latest_scan("eod", "2026-12-16")
-    assert last["missing"] == ["C"] and last["note"].startswith("partial: 1 of 3")
+    assert last["missing"] == ["C"] and last["note"].startswith("coverage 2/3 stocks, no data today: 1 of 3")
 
 
 def test_a_failed_background_scan_shows_why_and_clears_after_a_good_run(monkeypatch):

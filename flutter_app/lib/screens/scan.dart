@@ -182,7 +182,11 @@ class _ScanScreenState extends State<ScanScreen> {
                 Stat('Stocks checked', '${s['n_symbols'] ?? 0}'),
                 Stat('Hits', '${s['n_hits'] ?? 0}', color: Palette.accent),
                 Stat('Filters with hits', '$withHits of ${groups.length}'),
-                Stat('New this scan', '$fresh', color: fresh > 0 ? Palette.live : null),
+                Tooltip(
+                  message: 'Stocks that were not on this filter\'s list in the previous scan. Filters on 15-minute candles change '
+                      'mostly on the quarter-hour scans (09:30, 09:45, ...), when a new 15-minute candle has closed.',
+                  child: Stat('New this scan', '$fresh', color: fresh > 0 ? Palette.live : null),
+                ),
                 ListenableBuilder(
                   listenable: live,
                   builder: (_, _) {
@@ -289,7 +293,7 @@ class _ScanScreenState extends State<ScanScreen> {
     if (r.empty) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(Gap.xl + Gap.sm, Gap.sm, Gap.lg, Gap.md),
-        child: Text('No stock matched.', style: t.textTheme.bodySmall),
+        child: Text(g['waiting'] != null ? '${g['waiting']}' : 'No stock matched.', style: t.textTheme.bodySmall),
       );
     }
     final key = '$id/${r.hit!['symbol']}';

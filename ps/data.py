@@ -137,6 +137,29 @@ def fetch_many(syms, jobs, workers=6, label="", log=print, pause=0.1):
         STATE.update(last_fetch=time.time(), running=False)
 
 
+def short_history(syms, need=250):
+    """Stocks with fewer than `need` stored daily bars (EMA 89 and Ichimoku need a long warm-up)."""
+    out = []
+    for s in syms:
+        d = _load(s, "1d")
+        if d is None or len(d) < need:
+            out.append(s)
+    return out
+
+
+def top_up_daily(syms, log=print, need=250):
+    """At least `need` daily bars per stock: from the broker when it can give daily history, else Yahoo (2 years)."""
+    short = short_history(syms, need)
+    if not short:
+        return 0
+    from . import brokerdata as BD
+    got = set(BD.daily_history(short, log=log))
+    rest = [s for s in short if s not in got]
+    if rest:
+        fetch_many(rest, [("1d", "2y")], label="Topping up daily history (250 days per stock)", log=log)
+    return len(short)
+
+
 def need_bootstrap(u):
     have = {p.stem for p in (B.ROOT / "1d").glob("*.pkl")}
     return len(set(u["cash"]) - have) > 0.3 * max(1, len(u["cash"]))
@@ -165,6 +188,10 @@ def refresh_eod(u, log=print):
     fetch_many(syms, [("60m", "5d"), ("5m", "5d")], label="Refreshing hourly and 5-minute bars", log=log)
     if daily_from_yahoo:
         fetch_many(daily_from_yahoo, [("1d", "1mo")], label="Refreshing daily bars from Yahoo", log=log)
+    try:
+        top_up_daily(syms, log=log)
+    except Exception as e:
+        log(f"panchasutra: daily history top-up: {e}")
 
 
 def refresh_today_free(syms, log=print):

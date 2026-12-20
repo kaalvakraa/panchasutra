@@ -17,9 +17,13 @@ import 'screens/settings.dart';
 import 'scroll.dart';
 import 'state.dart';
 import 'theme.dart';
+import 'tray.dart';
 import 'widgets.dart';
 
 void main() => runApp(const PanchasutraApp());
+
+/// The app's navigator, so the tray can show its one-time notice over whatever screen is open.
+final navigatorKey = GlobalKey<NavigatorState>();
 
 class PanchasutraApp extends StatelessWidget {
   const PanchasutraApp({super.key, this.home});
@@ -32,6 +36,7 @@ class PanchasutraApp extends StatelessWidget {
     final theme = buildTheme();
     return MaterialApp(
       title: 'Panchasutra',
+      navigatorKey: navigatorKey,
       debugShowCheckedModeBanner: false,
       theme: theme,
       darkTheme: theme,
@@ -50,6 +55,7 @@ class StartUp extends StatefulWidget {
 
 class _StartUpState extends State<StartUp> {
   AppState? app;
+  AppTray? tray;
   String step = 'Connecting to the scanner';
   double fraction = 0;
   String? error;
@@ -70,6 +76,7 @@ class _StartUpState extends State<StartUp> {
   @override
   void dispose() {
     _life.dispose();
+    tray?.dispose();
     app?.engine.stop();
     app?.dispose();
     super.dispose();
@@ -88,6 +95,7 @@ class _StartUpState extends State<StartUp> {
         },
       );
       final a = AppState(e)..start();
+      tray = AppTray(a, navigatorKey)..start();
       if (mounted) setState(() => app = a);
     } catch (e) {
       if (mounted) setState(() => error = e.toString());

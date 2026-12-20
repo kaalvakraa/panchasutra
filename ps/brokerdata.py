@@ -207,3 +207,26 @@ def mark_deep_history():
 
 
 prime_history_due, mark_prime_history = deep_history_due, mark_deep_history
+
+
+def daily_history(symbols, log=print, history=None, budget=None, save=B.save, now=None, days=400):
+    """Daily candles (about 400 calendar days, so 250+ trading days) from the broker in use, for stocks with too
+    little stored history. Returns the symbols it filled; the caller fetches the rest from Yahoo."""
+    b = AN.history_broker() if history is None else None
+    if history is None and (b is None or "1d" not in b.history_tfs):
+        return []
+    budget = budget or b.history_budget()
+    span = (b.history_span if b else {}) or {}
+    now = now or M.now_ist()
+    done = []
+    try:
+        for sym in symbols:
+            d = _span(sym, "1d", now - dt.timedelta(days=days), now, budget, history, span.get("1d", 365))
+            if d is not None and len(d):
+                save(sym, "1d", d)
+                done.append(sym)
+    except BudgetSpent:
+        log(f"panchasutra: broker history allowance used up after {len(done)} stocks")
+    except Exception as e:
+        log(f"panchasutra: broker daily history stopped: {e}")
+    return done

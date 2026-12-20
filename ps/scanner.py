@@ -27,12 +27,17 @@ BUILTIN = Path(__file__).resolve().parent / "filters" / "panchasutra_filters.jso
 USER_FILTERS = D.DIR / "filters.json"          # optional: your own edited copy, used instead of the built-in one
 SETTINGS = D.DIR / "settings.json"
 DEFAULTS = {"apply_fixes": False, "disabled": [], "free_intraday_universe": "fno_stocks", "eod_time": "16:15", "record_ticks": False,
-            "heal": True, "heal_hold": False, "early_forming": False, "seal_grace": 20, "eod_fresh_pct": 98.0,
-            "stream_all_brokers": True, "shap_expand_auc": 0.55}
+            "heal": True, "heal_hold": False, "early_forming": False, "seal_grace": 20, "eod_fresh_pct": 95.0,
+            "stream_all_brokers": True, "shap_expand_auc": 0.55,
+            "tray_until_eod": True, "tray_notice_seen": False, "min_daily_bars": 200}
 RUNNING = {"intraday": False, "eod": False}
 PROGRESS = {"intraday": {"done": 0, "total": 0}, "eod": {"done": 0, "total": 0}}
 ERRORS = {"intraday": None, "eod": None}     # why the last run of each kind failed (None after a good run)
 _RUN_LOCK = threading.Lock()
+
+
+MIN_DAILY_BARS = 200          # daily filters need this much history (EMA 89 warm-up; Ichimoku 52 bars plus a 26-bar shift)
+STORE_DAILY_BARS = 250        # the app keeps at least this many daily bars per stock
 
 
 def seal_grace(cfg=None):
@@ -123,7 +128,8 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
             by_sym.setdefault(s, []).append(f)
     if symbols is not None:
         by_sym = {s: v for s, v in by_sym.items() if s in symbols}
-    hits, stats, fresh, missing = [], [], 0, []
+    hits, stats, fresh, missing, short = [], [], 0, [], []
+    min_bars = int(cfg.get("min_daily_bars", MIN_DAILY_BARS)) if real else 0
     session = today if (kind != "eod" or need_today) else None
     prog = PROGRESS.get(kind, {})
     prog.update(done=0, total=len(by_sym))
@@ -147,6 +153,11 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
                 session = _session_day(frames_fn, by_sym, today)
             if last_day != session:
                 missing.append(sym)         # no candle for the scan day: left out, not scored on an older candle
+                continue
+        if min_bars and d is not None and len(d) < min_bars and any(_base_tf(f) == "d" for f in fs):
+            short.append(sym)               # EMA 89 and Ichimoku (52 bars and a 26-bar shift) need a long warm-up
+            fs = [f for f in fs if _base_tf(f) != "d"]
+            if not fs:
                 continue
         st["extra"] = _extra(sym, d)
         for f in fs:
@@ -186,7 +197,7 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
         if any_data:
             stats.append(st)
     checked = len(stats) + len(missing)
-    if kind == "eod" and need_today and checked and 100.0 * fresh / checked < float(cfg.get("eod_fresh_pct", 98.0)):
+    if kind == "eod" and need_today and checked and 100.0 * fresh / checked < float(cfg.get("eod_fresh_pct", 95.0)):
         raise NotOutYet(f"today's closing prices are in for {fresh} of {checked} stocks (waiting for {cfg.get('eod_fresh_pct', 98.0):g}%;"
                         f" missing {', '.join(sorted(missing)[:8])}{'…' if len(missing) > 8 else ''}); trying again later")
     dropped = []
@@ -211,8 +222,16 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
         h["is_new"] = key not in prev
         h["details"]["first_seen"] = prev.get(key) or seen_now
     sus = sum(1 for h in hits if h["details"].get("suspect"))
-    partial = f"partial: {len(missing)} of {checked} stocks had no candle for {session} ({', '.join(missing[:6])}{'…' if len(missing) > 6 else ''})" if missing else ""
+    partial = (f"no data today: {len(missing)} of {checked} stocks had no candle for {session}, left out "
+               f"({', '.join(missing[:6])}{'…' if len(missing) > 6 else ''})") if missing else ""
+    if kind == "eod" and checked:
+        cover = f"coverage {checked - len(missing)}/{checked} stocks"
+        final = M.now_ist().hour >= 22 and missing
+        partial = ", ".join(x for x in (cover + (" (the 22:00 run uses the data that is there)" if final else ""), partial) if x)
     early_note = "early mode: includes forming candles" if kind == "intraday" and early else ""
+    if short:
+        partial = ", ".join(x for x in (partial, f"not enough history: {len(short)} stocks with fewer than {min_bars} daily bars "
+                                                 f"({', '.join(short[:6])}{'…' if len(short) > 6 else ''})") if x)
     ver = f"{len(dropped)} dropped after checking the broker's candles" if dropped else ""
     note = ", ".join(x for x in (partial, early_note, ver, f"{sus} on suspect prices" if sus else "", f"{len(held)} held back" if held else "") if x)
     if dropped:

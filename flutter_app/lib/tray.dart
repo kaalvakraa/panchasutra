@@ -1,0 +1,110 @@
+// The system tray icon (Windows): on a trading day, closing the window keeps the app running in the tray until the
+// end-of-day scan has finished, so the evening scan still runs. A setting turns this off. Tray menu: Open, Run
+// end-of-day now, Quit. The first time it happens, a one-line notice says why the app stays running.
+import 'dart:async';
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:tray_manager/tray_manager.dart';
+import 'package:window_manager/window_manager.dart';
+
+import 'state.dart';
+
+class AppTray with WindowListener, TrayListener {
+  AppTray(this.app, this.navigator);
+  final AppState app;
+  final GlobalKey<NavigatorState> navigator;
+  Timer? _watch;
+  bool _hidden = false;
+  static bool get supported => Platform.isWindows && !Platform.environment.containsKey('FLUTTER_TEST');
+
+  Future<void> start() async {
+    if (!supported) return;
+    try {
+      await windowManager.ensureInitialized();
+      await windowManager.setPreventClose(true);
+      windowManager.addListener(this);
+      trayManager.addListener(this);
+      await trayManager.setIcon('assets/tray_icon.ico');
+      await trayManager.setToolTip('Panchasutra');
+      await trayManager.setContextMenu(Menu(items: [
+        MenuItem(key: 'open', label: 'Open'),
+        MenuItem(key: 'eod', label: 'Run end-of-day now'),
+        MenuItem.separator(),
+        MenuItem(key: 'quit', label: 'Quit'),
+      ]));
+    } catch (_) {
+      // no tray on this system: closing the window simply quits
+    }
+  }
+
+  Map<String, dynamic> get _today => Map<String, dynamic>.from(app.status['today'] as Map? ?? const {});
+
+  /// Stay in the tray: on a trading day, before today's end-of-day scan is saved, when the setting is on.
+  bool get _stay => app.settings['tray_until_eod'] != false && _today['trading_day'] == true && _today['eod_done'] != true;
+
+  @override
+  Future<void> onWindowClose() async {
+    if (!_stay) return _quit();
+    if (app.settings['tray_notice_seen'] != true) {
+      final ctx = navigator.currentContext;
+      if (ctx != null) {
+        await showDialog<void>(
+          context: ctx,
+          builder: (c) => AlertDialog(
+            content: const Text('Panchasutra keeps running in the tray until today\'s end-of-day scan finishes, then closes by itself. '
+                'Right-click the tray icon to open it again or quit now.'),
+            actions: [FilledButton(onPressed: () => Navigator.pop(c), child: const Text('OK'))],
+          ),
+        );
+      }
+      app.engine.post('/api/ps/settings', {'tray_notice_seen': true}).catchError((_) => <String, dynamic>{});
+    }
+    await windowManager.hide();
+    _hidden = true;
+    _watch ??= Timer.periodic(const Duration(seconds: 30), (_) {
+      if (_hidden && !_stay) _quit();
+    });
+  }
+
+  @override
+  void onTrayIconMouseDown() => _open();
+
+  @override
+  void onTrayIconRightMouseDown() => trayManager.popUpContextMenu();
+
+  @override
+  void onTrayMenuItemClick(MenuItem menuItem) {
+    switch (menuItem.key) {
+      case 'open':
+        _open();
+      case 'eod':
+        app.engine.post('/api/ps/run', {'kind': 'eod'}).catchError((_) => <String, dynamic>{});
+      case 'quit':
+        _quit();
+    }
+  }
+
+  Future<void> _open() async {
+    _hidden = false;
+    await windowManager.show();
+    await windowManager.focus();
+  }
+
+  Future<void> _quit() async {
+    _watch?.cancel();
+    app.engine.stop();
+    try {
+      await trayManager.destroy();
+    } catch (_) {}
+    await windowManager.setPreventClose(false);
+    await windowManager.destroy();
+  }
+
+  void dispose() {
+    _watch?.cancel();
+    if (!supported) return;
+    windowManager.removeListener(this);
+    trayManager.removeListener(this);
+  }
+}

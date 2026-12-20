@@ -216,6 +216,21 @@ def _symbols():
     return syms[:MAX_STOCKS]
 
 
+MODEL_VERSION = "ai-intraday-2"   # bumped when the inputs, labels or trees change
+SEED = 20261220                   # fixed, so the same candles always train the same model
+
+
+def data_source():
+    """Where the stored 5-minute candles came from: the broker's history when one filled them, else Yahoo."""
+    try:
+        from . import brokerdata as BD
+        if BD.STATE.get("intraday_days") or BD.STATE.get("filled"):
+            return "broker history and Yahoo 5-minute candles"
+    except Exception:
+        pass
+    return "Yahoo 5-minute candles (stored on this computer)"
+
+
 def train(symbols=None, loader=None, log=print):
     """Train both models on the stored 5-minute candles and check them on the most recent 30% of days."""
     with _LOCK:
@@ -243,10 +258,12 @@ def train(symbols=None, loader=None, log=print):
         days = np.sort(T["day"].unique())
         if len(days) < 10:
             raise RuntimeError(f"only {len(days)} days of 5-minute candles; at least 10 are needed")
-        cut = days[int(len(days) * (1 - TEST_SHARE))]
+        cut = days[int(len(days) * (1 - TEST_SHARE))]          # by date: the earliest 70% of days train, the latest 30% test
         tr, te = T[T["day"] < cut], T[T["day"] >= cut]
+        np.random.seed(SEED)
         out = {"trained": M.now_ist().isoformat(timespec="seconds"), "test_from": str(pd.Timestamp(cut).date()), "stocks": len(rows),
-               "days": len(days), "rows_train": int(len(tr)), "rows_test": int(len(te)), "stop_atr": STOP_ATR, "target_atr": TARGET_ATR,
+               "days": len(days), "train_days": int((days < cut).sum()), "test_days": int((days >= cut).sum()),
+               "version": MODEL_VERSION, "seed": SEED, "source": data_source(), "rows_train": int(len(tr)), "rows_test": int(len(te)), "stop_atr": STOP_ATR, "target_atr": TARGET_ATR,
                "features": FEATURES, "models": {}, "threshold": {}, "test": {}}
         done = [len(syms)]
 
@@ -304,7 +321,8 @@ def load():
 def status():
     m = load()
     return {**{k: v for k, v in STATE.items()}, "model": None if m is None else {k: m.get(k) for k in
-            ("trained", "test_from", "stocks", "days", "threshold", "test", "rows_train", "rows_test")}}
+            ("trained", "test_from", "stocks", "days", "train_days", "test_days", "version", "source", "threshold", "test",
+             "rows_train", "rows_test")}}
 
 
 def train_in_background(log=print):
@@ -409,4 +427,6 @@ def trades_for(sym, df=None, now=None):
     tst = m.get("test", {})
     return {**base, "trades": trades, "summary": summary, "state": state, "cost_pct": round(cost_pct, 3),
             "model": {"trained": m.get("trained"), "test_from": m.get("test_from"), "stocks": m.get("stocks"), "days": m.get("days"),
+                      "train_days": m.get("train_days"), "test_days": m.get("test_days"), "version": m.get("version"),
+                      "source": m.get("source"),
                       "test": tst}}
