@@ -352,24 +352,19 @@ def quote(sym):
 
 
 def chart(sym, tf="5m"):
-    rng = {"1m": "5d", "5m": "1mo", "15m": "60d", "60m": "2y", "1d": "5y"}[tf]
+    from lab import charttf as TF
+    tf = TF.norm(tf)
     y = INDICES.get(sym, sym if sym.startswith("^") else sym + ".NS")
-    d = M.get_json(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(y)}?interval={tf}&range={rng}")["chart"]["result"][0]
-    o = d["indicators"]["quote"][0]
-    df = pd.DataFrame({k: o[k] for k in ("open", "high", "low", "close", "volume")},
-                      index=pd.to_datetime(d["timestamp"], unit="s", utc=True)).dropna(subset=["open", "high", "low", "close"])
-    df["volume"] = df["volume"].fillna(0)
+    df, m = TF.yahoo(y, tf, M.get_json)
     daily = None
-    if tf != "1d":
+    if tf in TF.INTRADAY:
         try:
             daily = daily_bars(y)
         except Exception:
             pass
-    rd = smc.read(df, 2 if tf in ("1m", "5m") else 3, daily) if len(df) >= 30 else None
-    m = d["meta"]
+    rd = smc.read(df, TF.smc_window(tf), daily) if len(df) >= 30 else None
     return {"sym": sym, "tf": tf, "ltp": m.get("regularMarketPrice"), "prev": m.get("chartPreviousClose"),
-            "candles": [{"time": int(t.timestamp()), "open": r.open, "high": r.high, "low": r.low, "close": r.close, "volume": r.volume}
-                        for t, r in df.iterrows()], "read": rd}
+            "candles": TF.candles(df), "read": rd}
 
 
 def run(log=print):

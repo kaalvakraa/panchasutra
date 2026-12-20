@@ -1,0 +1,451 @@
+// Panchasutra's stock window, on top of Market Lab's chart (stock.html): your Pine Script indicators as buttons next
+// to Order block and Liquidity, the AI intraday suggestion in the trade menu, your trade plan and notes, and Export PDF.
+// It wraps the chart's own functions (loadChart, bar, over, tload, tsel, tpanel, tmarks) rather than changing them.
+"use strict";
+const SQ = new URLSearchParams(location.search);
+const HOST = window.chrome && window.chrome.webview ? window.chrome.webview : null;
+const jget = path => fetch(path).then(r => r.json());
+const jpost = (path, body) => fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Requested-With": "marketlab"},
+  body: JSON.stringify(body || {})}).then(r => r.json());
+const num = v => (v === "" || v == null || !isFinite(+v)) ? null : +v;
+const money = v => v == null ? "–" : "₹" + Number(v).toLocaleString("en-IN", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+
+// ---------------------------------------------------------------------------------------------- the window itself
+closeChart = function () {
+  clearInterval(MQ);
+  if (HOST) HOST.postMessage({type: "close"});
+  else if (history.length > 1) history.back();
+  else window.close();
+};
+$("mx").onclick = closeChart;
+$("modal").onclick = null;
+let PINE_OPEN = false;
+addEventListener("keydown", e => {             // Escape closes the editor first, and never the window while you type
+  if (e.key !== "Escape") return;
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || "");
+  if (PINE_OPEN || typing) { e.stopImmediatePropagation(); if (PINE_OPEN) pineClose(); }
+}, true);
+
+const _loadChart = loadChart;
+loadChart = async function () {
+  await _loadChart();
+  if (!MD) return;
+  $("msub").textContent = SQ.get("sub") || "";
+  const ch = MD.prev ? MD.ltp / MD.prev - 1 : 0;
+  $("mbox").style.borderLeftColor = ch >= 0 ? "var(--up)" : "var(--down)";
+  document.title = `${MSYM} · Panchasutra`;
+  planLoad();
+  planLines();
+  pineRefresh();
+};
+
+// ---------------------------------------------------------------------------------------------- Pine Script boxes
+const PINE = {list: [], on: new Set(), res: {}, series: [], lines: [], pane: null, paneSeries: [], seq: 0, lastN: 0, busy: false};
+try { (JSON.parse(localStorage.getItem("ps-pine-on") || "[]") || []).forEach(id => PINE.on.add(+id)); } catch (e) {}
+const pineSaveOn = () => { try { localStorage.setItem("ps-pine-on", JSON.stringify([...PINE.on])); } catch (e) {} };
+
+async function pineList() {
+  try { PINE.list = (await jget("/api/ps/pine")).scripts || []; } catch (e) { PINE.list = []; }
+  [...PINE.on].forEach(id => { if (!PINE.list.some(s => s.id === id)) PINE.on.delete(id); });
+  bar();
+}
+const _bar = bar;
+bar = function () {
+  _bar();
+  const el = $("mlay");
+  el.insertAdjacentHTML("beforeend", PINE.list.map(s => `<button data-pine="${s.id}" class="${PINE.on.has(s.id) ? "on" : ""}" title="Your Pine Script indicator · right-click to edit">ƒ ${esc(s.name)}</button>`).join(" ")
+    + ` <button data-pineedit="1" title="Write your own indicator in Pine Script">＋ Pine</button>`);
+};
+$("mlay").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.pineedit) return pineOpen(null);
+  const id = +b.dataset.pine; if (!id) return;
+  if (PINE.on.has(id)) PINE.on.delete(id); else PINE.on.add(id);
+  pineSaveOn(); bar(); pineRefresh();
+});
+$("mlay").addEventListener("contextmenu", e => {
+  const b = e.target.closest("button[data-pine]"); if (!b) return;
+  e.preventDefault(); pineOpen(PINE.list.find(s => s.id === +b.dataset.pine) || null);
+});
+
+const candlesForRun = () => (MD && MD.candles ? MD.candles : []).map(c => ({time: c.time, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume || 0}));
+
+async function pineRefresh() {
+  if (!MD) return;
+  const seq = ++PINE.seq, ids = [...PINE.on], candles = candlesForRun();
+  PINE.lastN = candles.length;
+  const out = {};
+  for (const id of ids) {
+    try { out[id] = await jpost("/api/ps/pine/run", {id, candles, tf: MTF, sym: MSYM}); } catch (e) { out[id] = {ok: false, error: "the engine did not answer"}; }
+    if (seq !== PINE.seq) return;
+  }
+  PINE.res = out;
+  pineDraw();
+}
+
+function pineClear() {
+  PINE.series.forEach(s => { try { MC.removeSeries(s); } catch (e) {} });
+  PINE.lines.forEach(([s, l]) => { try { s.removePriceLine(l); } catch (e) {} });
+  PINE.series = []; PINE.lines = [];
+  if (PINE.pane) { PINE.paneSeries.forEach(s => { try { PINE.pane.removeSeries(s); } catch (e) {} }); PINE.paneSeries = []; }
+}
+
+function paneChart() {
+  if (PINE.pane) return PINE.pane;
+  const host = $("pane");
+  host.style.display = "block";
+  PINE.pane = LightweightCharts.createChart(host, {layout: {background: {color: C.chartBg}, textColor: C.muted, fontFamily: "JetBrains Mono", fontSize: 10},
+    grid: {vertLines: {color: C.chartGrid}, horzLines: {color: C.chartGrid}}, timeScale: {visible: false, rightOffset: 6}, rightPriceScale: {borderColor: C.chartLine},
+    crosshair: {mode: 0}, handleScroll: false, handleScale: false});
+  new ResizeObserver(() => PINE.pane.applyOptions({width: host.clientWidth, height: host.clientHeight})).observe(host);
+  MC.timeScale().subscribeVisibleLogicalRangeChange(r => { if (r && PINE.pane) PINE.pane.timeScale().setVisibleLogicalRange(r); });
+  return PINE.pane;
+}
+
+function pineDraw() {
+  if (!MC || !MD) return;
+  pineClear();
+  let needPane = false;
+  const errs = [];
+  for (const id of PINE.on) {
+    const r = PINE.res[id], s = PINE.list.find(x => x.id === id);
+    if (!r) continue;
+    if (!r.ok) { errs.push(`${s ? s.name : "Indicator"}: ${r.error}`); continue; }
+    const host = r.overlay ? MC : (needPane = true, paneChart());
+    const times = r.times;
+    r.plots.filter(p => !p.hidden).forEach(p => {
+      const opts = {color: p.color, lineWidth: Math.max(1, Math.min(4, p.linewidth || 1)), priceLineVisible: false, lastValueVisible: true, title: p.title};
+      const series = p.type === "histogram" ? host.addHistogramSeries({color: p.color, priceLineVisible: false, title: p.title})
+        : p.type === "area" ? host.addAreaSeries({lineColor: p.color, topColor: p.color.replace(/,[\d.]+\)$/, ",0.25)"), bottomColor: "rgba(0,0,0,0)", lineWidth: opts.lineWidth, priceLineVisible: false, title: p.title})
+        : host.addLineSeries({...opts, lineType: p.type === "stepline" ? 1 : 0, lineVisible: p.type !== "circles", pointMarkersVisible: p.type === "circles"});
+      series.setData(times.map((t, i) => p.data[i] == null ? {time: t} : (p.colors && p.colors[i] ? {time: t, value: p.data[i], color: p.colors[i]} : {time: t, value: p.data[i]})));
+      (r.overlay ? PINE.series : PINE.paneSeries).push(series);
+    });
+    const target = r.overlay ? MS : PINE.paneSeries[PINE.paneSeries.length - 1];
+    if (target) r.hlines.forEach(h => PINE.lines.push([target, target.createPriceLine({price: h.price, color: h.color, lineWidth: 1, lineStyle: h.style === "solid" ? 0 : h.style === "dotted" ? 1 : 2, axisLabelVisible: true, title: h.title})]));
+  }
+  if (!needPane && PINE.pane) { PINE.pane.remove(); PINE.pane = null; $("pane").style.display = "none"; }
+  if (PINE.pane) { const r = MC.timeScale().getVisibleLogicalRange(); if (r) PINE.pane.timeScale().setVisibleLogicalRange(r); }
+  // candle colours a script asked for (barcolor)
+  const bc = [...PINE.on].map(id => PINE.res[id]).find(r => r && r.ok && r.barcolors);
+  MS.setData(MD.candles.map((c, i) => { const {volume, ...k} = c; const col = bc && bc.times[i] === c.time ? bc.barcolors[i] : null; return col ? {...k, color: col, wickColor: col} : k; }));
+  $("pineerr").textContent = errs.join(" · ");
+  $("pineerr").style.display = errs.length ? "" : "none";
+  tmarks();
+}
+
+const _tmarks = tmarks;
+tmarks = function () {
+  _tmarks();
+  if (!MS || !MD) return;
+  const have = new Set(MD.candles.map(c => c.time)), extra = [];
+  for (const id of PINE.on) {
+    const r = PINE.res[id];
+    if (!r || !r.ok) continue;
+    r.shapes.forEach(s => { const t = r.times[s.i]; if (have.has(t)) extra.push({time: t, position: s.position, color: s.color, shape: s.shape, text: s.text || ""}); });
+  }
+  if (!extra.length) return;
+  const m = (MS.markers ? MS.markers() : []).concat(extra).sort((a, b) => a.time - b.time);
+  MS.setMarkers(m);
+};
+
+const _liveCandle = liveCandle;
+liveCandle = async function (given) {
+  await _liveCandle(given);
+  if (MD && PINE.on.size && MD.candles.length !== PINE.lastN) pineRefresh();      // a new candle: run the scripts again
+};
+
+// background colours (bgcolor) and the AI's suggested levels, drawn on the chart's overlay
+const _over = over;
+over = function () {
+  _over();
+  if (!MD || !MC) return;
+  const cv = $("mo"), x = cv.getContext("2d"), pw = MC.timeScale().width(), H = $("mcw").clientHeight - 26, ts = MC.timeScale();
+  x.save(); x.beginPath(); x.rect(0, 0, pw, H); x.clip();
+  for (const id of PINE.on) {
+    const r = PINE.res[id];
+    if (!r || !r.ok || !r.bgcolors) continue;
+    const step = MD.candles.length > 1 ? Math.max(1, ts.timeToCoordinate(MD.candles.at(-1).time) - ts.timeToCoordinate(MD.candles.at(-2).time)) : 6;
+    r.bgcolors.forEach((col, i) => { if (!col) return; const cx = ts.timeToCoordinate(r.times[i]); if (cx == null) return; x.fillStyle = col; x.fillRect(cx - step / 2, 0, step, H); });
+  }
+  if (LAY.trades && TR && TR.ai && TR.sym === MSYM && TR.state && TR.state.state === "SIGNAL") {
+    const st = TR.state, now = performance.now();
+    [[st.p_in, "#2563eb", `AI ${st.side > 0 ? "BUY" : "SELL"} ~${st.p_in} · ${st.chance}%`], [st.stop, "#dc2626", `STOP ${st.stop}`], [st.target, "#16a34a", `TARGET ${st.target}`]].forEach(([p, col, lab]) => {
+      const y = MS.priceToCoordinate(p); if (y == null) return;
+      x.setLineDash([6, 4]); x.strokeStyle = col; x.lineWidth = 1.2; x.beginPath(); x.moveTo(pw * .55, y); x.lineTo(pw, y); x.stroke(); x.setLineDash([]);
+      x.font = "700 10px JetBrains Mono, monospace"; const w = x.measureText(lab).width + 10;
+      x.globalAlpha = .6 + .4 * Math.abs(Math.sin(now / 500)); x.fillStyle = col; x.fillRect(pw * .55, y - 15, w, 14); x.globalAlpha = 1;
+      x.fillStyle = "#fff"; x.textBaseline = "middle"; x.fillText(lab, pw * .55 + 5, y - 8);
+    });
+  }
+  x.restore();
+};
+
+// ---------------------------------------------------------------------------------------------- the Pine editor
+function pineOpen(s) {
+  PINE_OPEN = true;
+  $("pined").style.display = "flex";
+  $("pname").value = s ? s.name : "";
+  $("pcode").value = s ? s.code : (window.PINE_EXAMPLE || "");
+  $("pcode").dataset.id = s ? s.id : "";
+  $("pdel").style.display = s ? "" : "none";
+  $("pmsg").textContent = ""; $("pmsg").className = "pmsg";
+  $("plist").innerHTML = PINE.list.map(x => `<button data-id="${x.id}" class="${s && s.id === x.id ? "on" : ""}">ƒ ${esc(x.name)}</button>`).join("") || '<span class="muted">No indicators saved yet.</span>';
+  setTimeout(() => $("pcode").focus(), 30);
+}
+function pineClose() { PINE_OPEN = false; $("pined").style.display = "none"; }
+$("pclose").onclick = pineClose;
+$("pined").onclick = e => { if (e.target.id === "pined") pineClose(); };
+$("plist").onclick = e => { const b = e.target.closest("button[data-id]"); if (b) pineOpen(PINE.list.find(x => x.id === +b.dataset.id)); };
+$("pnew").onclick = () => pineOpen(null);
+$("pex").onclick = () => { $("pcode").value = window.PINE_EXAMPLE || ""; };
+$("pcode").addEventListener("keydown", e => {
+  if (e.key !== "Tab") return;
+  e.preventDefault();
+  const t = e.target, a = t.selectionStart, b = t.selectionEnd;
+  t.value = t.value.slice(0, a) + "    " + t.value.slice(b); t.selectionStart = t.selectionEnd = a + 4;
+});
+function pmsg(text, ok) { $("pmsg").textContent = text; $("pmsg").className = "pmsg " + (ok ? "ok" : "bad"); }
+$("prun").onclick = async () => {
+  pmsg("Running on this chart…", true);
+  const r = await jpost("/api/ps/pine/run", {code: $("pcode").value, candles: candlesForRun(), tf: MTF, sym: MSYM});
+  if (!r.ok) return pmsg(r.error, false);
+  pmsg(`It runs: ${r.plots.length} line${r.plots.length === 1 ? "" : "s"}, ${r.shapes.length} marker${r.shapes.length === 1 ? "" : "s"} on ${r.bars} candles`
+    + (r.overlay ? ", drawn on the price chart" : ", drawn under the chart") + (r.warnings.length ? ". " + r.warnings.join(". ") : "") + ". Save it to add its button.", true);
+};
+$("psave").onclick = async () => {
+  const id = $("pcode").dataset.id;
+  const r = await jpost("/api/ps/pine/save", {id: id ? +id : null, name: $("pname").value, code: $("pcode").value});
+  if (!r.ok) return pmsg(r.error, false);
+  PINE.on.add(r.id); pineSaveOn();
+  await pineList();
+  pineOpen(PINE.list.find(x => x.id === r.id));
+  pmsg("Saved. Its button is next to Order block and Liquidity, and it is switched on.", true);
+  pineRefresh();
+};
+$("pdel").onclick = async () => {
+  const id = +$("pcode").dataset.id; if (!id) return;
+  if (!confirm(`Delete the indicator "${$("pname").value}"?`)) return;
+  await jpost("/api/ps/pine/delete", {id});
+  PINE.on.delete(id); pineSaveOn(); delete PINE.res[id];
+  await pineList(); pineOpen(null); pineDraw();
+};
+
+// ---------------------------------------------------------------------------------------------- the AI intraday choice
+const AI_KEY = "ai_intraday";
+const _tsel = tsel;
+tsel = function (idx) {
+  _tsel(idx);
+  if (idx) return;
+  const sel = $("tstrat"), o = document.createElement("option");
+  o.value = AI_KEY; o.textContent = "◆ AI intraday · 5-minute";
+  sel.insertBefore(o, sel.options[1] || null);
+  sel.value = TSTRAT;
+  $("texit").style.display = TSTRAT === AI_KEY ? "none" : "";
+};
+$("tstrat").onchange = e => {
+  TSTRAT = e.target.value;
+  if (TSTRAT === AI_KEY && MTF !== "5m") { MTF = "5m"; loadChart(); } else tload();
+};
+const _tload = tload;
+tload = async function () {
+  if (TSTRAT !== AI_KEY || isIdx(MSYM)) { if (TSTRAT === AI_KEY) TSTRAT = "candidate"; $("texit").style.display = ""; return _tload(); }
+  tscale(); tbtn(LAY.trades);
+  if (!LAY.trades) { TSEQ++; TR = null; tpanel(); tmarks(); return; }
+  const seq = ++TSEQ, sym = MSYM;
+  try {
+    if (!SLIST) { const s = await jget("/api/lab/swing"); SLIST = s.list || []; SEXITS = s.exits || {}; }
+  } catch (e) { SLIST = SLIST || []; }
+  tsel(false);
+  let r;
+  try { r = await jget(`/api/lab/trades?sym=${encodeURIComponent(sym)}&strat=${AI_KEY}&tf=5m`); } catch (e) { r = {sym, ai: true, trades: [], note: "The engine did not answer."}; }
+  if (seq !== TSEQ || sym !== MSYM) return;
+  if (!TR || TR.sym !== r.sym || TR.strat !== r.strat) TT0 = performance.now();
+  TR = r; tpanel(); tmarks();
+  if (MC) MC.timeScale().applyOptions({rightOffset: r.state && r.state.state === "SIGNAL" ? 18 : 6});
+  if (r.training) setTimeout(() => { if (TSTRAT === AI_KEY && MSYM === sym) tload(); }, 15000);
+};
+const _tpanel = tpanel;
+tpanel = function () {
+  if (!(LAY.trades && TR && TR.ai)) return _tpanel();
+  const el = $("tpanel");
+  const head = `<div class="tt"><span>AI INTRADAY · 5-MINUTE</span><span>${TR.cost_pct ? "after " + TR.cost_pct + "% charges" : ""}</span></div>`;
+  if (TR.note || TR.error) { el.innerHTML = head + `<div class="muted" style="font-size:11px;margin-top:4px">${esc(TR.note || TR.error)}</div>`; return; }
+  const s = TR.summary || {}, st = TR.state || {}, mdl = TR.model || {}, tst = mdl.test || {};
+  const side = st.side > 0 ? "long" : "short", t1 = tst[side] || tst.long || {};
+  const why = (st.why || []).map(w => `<div class="aiw"><span>${esc(w.feature)}${w.value != null ? ` <span class="muted">${w.value}</span>` : ""}</span><b class="${w.push >= 0 ? "up" : "down"}">${w.push >= 0 ? "▲" : "▼"}</b></div>`).join("");
+  const stHtml = st.state === "SIGNAL"
+    ? `<div class="st sig"><b>${st.side > 0 ? "BUY" : "SELL SHORT"} at the next candle's open · chance ${st.chance}%</b><div>~${money(st.p_in)} · Stop ${money(st.stop)} · Target ${money(st.target)}</div>${rrbar(st.p_in, st.stop, st.target)}<div class="muted" style="margin-top:3px">Square off by 15:15. ${st.side < 0 ? "Shorts are intraday (MIS) only." : ""}</div></div>`
+    : `<div class="st none"><b>No AI trade on this candle</b><div>${esc(st.reason || "")}</div><div class="muted">Long ${st.chance_long ?? "–"}% (needs ${st.need_long ?? "–"}%) · Short ${st.chance_short ?? "–"}% (needs ${st.need_short ?? "–"}%)</div></div>`;
+  const tm = t => new Date(t * 1000).toLocaleString("en-IN", {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"});
+  const list = (TR.trades || []).map((t, i) => [t, i]).reverse();
+  el.innerHTML = head + `<div class="tn">◆ AI intraday <span class="muted">· ${esc(TR.exit_name || "")}</span></div>${stHtml}
+    ${why ? `<div class="aiwhy"><div class="muted">What moved this reading</div>${why}</div>` : ""}
+    <div class="ts"><div>Trades<b>${s.n || 0}</b></div><div>Win rate<b>${s.win != null ? s.win + "%" : "–"}</b></div><div>Net<b class="${(s.totR || 0) >= 0 ? "up" : "down"}">${(s.totR || 0) > 0 ? "+" : ""}${s.totR || 0}R</b></div>
+      <div>Avg / trade<b class="${(s.avgR || 0) >= 0 ? "up" : "down"}">${s.avgR != null ? (s.avgR > 0 ? "+" : "") + s.avgR + "R" : "–"}</b></div><div>Model AUC<b>${t1.auc ?? "–"}</b></div><div>Checked from<b style="font-size:11px">${esc(mdl.test_from || "–")}</b></div></div>
+    <div class="tl">${list.map(([t, i]) => `<div class="tr" data-i="${i}"><span>${tm(t.t_in)} <b class="${t.side > 0 ? "up" : "down"}">${t.side > 0 ? "LONG" : "SHORT"}</b></span><span>${t.p_in} → ${t.p_out} <b class="${t.R > 0 ? "up" : "down"}">${t.R > 0 ? "+" : ""}${t.R}R</b></span></div>`).join("") || '<div class="muted" style="font-size:11px;margin:4px 0">No AI picks for this stock on the days the model never saw.</div>'}</div>
+    <div class="warn">These trades are on the days from ${esc(mdl.test_from || "–")}, which the model never trained on. Across all stocks on those days its ${side} picks won ${t1.win ?? "–"}% at ${t1.avg_r ?? "–"}R on average after charges (AUC ${t1.auc ?? "–"}; 0.5 is a coin toss). Paper trading only: past results do not predict future ones.</div>`;
+  el.querySelectorAll(".tr").forEach(rw => {
+    const t = TR.trades[+rw.dataset.i];
+    rw.onmouseenter = () => { TH = t; }; rw.onmouseleave = () => { TH = null; };
+    rw.onclick = () => { if (!MD) return; const k = MD.candles.findIndex(c => c.time >= t.t_in); if (k >= 0) MC.timeScale().setVisibleLogicalRange({from: k - 60, to: k + 60}); };
+  });
+};
+
+// ---------------------------------------------------------------------------------------------- my trade plan and notes
+let PLAN = {sym: null, lines: [], timer: null};
+async function planLoad() {
+  if (PLAN.sym === MSYM) return;
+  PLAN.sym = MSYM;
+  ["pbuy", "ptgt", "pstop"].forEach(k => $(k).value = "");
+  $("pnote").value = ""; $("pside").value = "long"; $("psaved").textContent = "";
+  try {
+    const n = await jget("/api/ps/notes?symbol=" + encodeURIComponent(MSYM));
+    if (PLAN.sym !== MSYM || n.error) return;
+    $("pside").value = n.side || "long";
+    $("pbuy").value = n.buy ?? ""; $("ptgt").value = n.target ?? ""; $("pstop").value = n.stop ?? "";
+    $("pnote").value = n.text || "";
+    $("psaved").textContent = n.updated ? "Saved " + new Date(n.updated).toLocaleString("en-IN", {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"}) : "";
+    planLines(); planRR();
+  } catch (e) {}
+}
+function planVals() { return {side: $("pside").value, buy: num($("pbuy").value), target: num($("ptgt").value), stop: num($("pstop").value)}; }
+function planRR() {
+  const p = planVals();
+  $("prr").innerHTML = p.buy && p.target && p.stop ? rrbar(p.buy, p.stop, p.target) : "";
+  $("psell").textContent = p.side === "short" ? "Sell" : "Buy";
+}
+function planLines() {
+  if (!MS) return;
+  PLAN.lines.forEach(l => { try { MS.removePriceLine(l); } catch (e) {} });
+  PLAN.lines = [];
+  const p = planVals(), long = p.side !== "short";
+  [[p.buy, long ? "MY BUY" : "MY SELL", "#2563eb"], [p.target, "MY TARGET", "#16a34a"], [p.stop, "MY STOP LOSS", "#dc2626"]].forEach(([v, t, c]) => {
+    if (v) PLAN.lines.push(MS.createPriceLine({price: v, color: c, lineWidth: 2, lineStyle: 0, axisLabelVisible: true, title: t}));
+  });
+}
+function planSave() {
+  clearTimeout(PLAN.timer);
+  $("psaved").textContent = "Saving…";
+  PLAN.timer = setTimeout(async () => {
+    try {
+      const r = await jpost("/api/ps/notes", {symbol: MSYM, text: $("pnote").value, ...planVals()});
+      $("psaved").textContent = r.ok ? "Saved" + (r.warning ? ` · note: ${r.warning}` : "") : (r.error || "Not saved");
+      $("psaved").className = r.ok && !r.warning ? "muted" : "down";
+    } catch (e) { $("psaved").textContent = "Not saved: the engine did not answer"; }
+  }, 700);
+}
+["pbuy", "ptgt", "pstop", "pside"].forEach(k => $(k).addEventListener("input", () => { planLines(); planRR(); planSave(); }));
+$("pnote").addEventListener("input", planSave);
+$("pfill").onclick = () => {
+  const st = TR && TR.sym === MSYM ? TR.state : null;
+  let v = null;
+  if (st && st.state === "FORMING") v = {side: "long", buy: st.trigger, stop: st.stop, target: st.target};
+  else if (st && (st.state === "SIGNAL" || st.state === "OPEN")) v = {side: st.side < 0 ? "short" : "long", buy: st.p_in, stop: st.stop, target: st.target};
+  if (!v) { $("psaved").textContent = "The trade system shown has no levels right now: switch on Trades or pick another system above."; $("psaved").className = "down"; return; }
+  $("pside").value = v.side; $("pbuy").value = v.buy; $("pstop").value = v.stop; $("ptgt").value = v.target;
+  planLines(); planRR(); planSave();
+};
+
+// ---------------------------------------------------------------------------------------------- Export PDF
+function chartPicture() {
+  const shot = MC.takeScreenshot();
+  const ov = $("mo"), out = document.createElement("canvas");
+  out.width = shot.width;
+  const paneShot = PINE.pane ? PINE.pane.takeScreenshot() : null;
+  out.height = shot.height + (paneShot ? paneShot.height : 0);
+  const g = out.getContext("2d");
+  g.fillStyle = C.chartBg || "#fff"; g.fillRect(0, 0, out.width, out.height);
+  g.drawImage(shot, 0, 0);
+  g.drawImage(ov, 0, 0, ov.width, ov.height, 0, 0, shot.width, shot.height);
+  if (paneShot) g.drawImage(paneShot, 0, shot.height);
+  return out;
+}
+function wrapLines(g, text, width) {
+  const out = [];
+  String(text || "").split("\n").forEach(par => {
+    if (!par.trim()) { out.push(""); return; }
+    let line = "";
+    par.split(/(\s+)/).forEach(w => {
+      const test = line + w;
+      if (g.measureText(test).width > width && line.trim()) { out.push(line.trimEnd()); line = w.trimStart(); }
+      else line = test;
+      while (g.measureText(line).width > width && line.length > 1) {          // a very long word: break it
+        let k = line.length; while (k > 1 && g.measureText(line.slice(0, k)).width > width) k--;
+        out.push(line.slice(0, k)); line = line.slice(k);
+      }
+    });
+    out.push(line.trimEnd());
+  });
+  return out;
+}
+function reportPages() {
+  const W = 1240, H = 1754, M = 70, pages = [];
+  const ink = "#141a26", mute = "#5b6375";
+  const page = () => { const c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, W, H); pages.push(c); return g; };
+  let g = page(), y = M;
+  const when = new Date().toLocaleString("en-IN", {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit"});
+  const tfName = ({"1m": "1 minute", "3m": "3 minutes", "5m": "5 minutes", "15m": "15 minutes", "30m": "30 minutes", "60m": "1 hour", "2h": "2 hours", "4h": "4 hours", "1d": "daily", "1wk": "weekly", "1mo": "monthly"})[MTF] || MTF;
+  g.fillStyle = ink; g.font = "700 46px Inter, Segoe UI, sans-serif"; g.fillText(MSYM, M, y + 40);
+  g.font = "400 22px Inter, Segoe UI, sans-serif"; g.fillStyle = mute;
+  g.fillText(`${tfName} chart · ${when} IST${MD && MD.ltp ? " · last " + money(MD.ltp) : ""}`, M, y + 78);
+  y += 110;
+  const pic = chartPicture(), pw = W - 2 * M, ph = Math.round(pic.height * pw / pic.width);
+  g.drawImage(pic, M, y, pw, ph); g.strokeStyle = "#d9dee6"; g.strokeRect(M, y, pw, ph);
+  y += ph + 40;
+  const p = planVals();
+  g.fillStyle = ink; g.font = "700 26px Inter, Segoe UI, sans-serif"; g.fillText("My trade plan", M, y); y += 44;
+  const cells = [[p.side === "short" ? "Sell" : "Buy", p.buy, "#2563eb"], ["Target", p.target, "#16a34a"], ["Stop loss", p.stop, "#dc2626"]];
+  const cw = (pw - 40) / 3;
+  cells.forEach(([lab, v, col], i) => {
+    const x0 = M + i * (cw + 20);
+    g.fillStyle = "#f4f6f9"; g.fillRect(x0, y, cw, 92);
+    g.fillStyle = col; g.fillRect(x0, y, 6, 92);
+    g.fillStyle = mute; g.font = "500 20px Inter, Segoe UI, sans-serif"; g.fillText(lab, x0 + 22, y + 32);
+    g.fillStyle = ink; g.font = "700 32px JetBrains Mono, Consolas, monospace"; g.fillText(v ? money(v) : "–", x0 + 22, y + 74);
+  });
+  y += 120;
+  if (p.buy && p.stop && p.target) {
+    const risk = Math.abs(p.buy - p.stop), rew = Math.abs(p.target - p.buy);
+    g.fillStyle = mute; g.font = "500 21px Inter, Segoe UI, sans-serif";
+    g.fillText(`${p.side === "short" ? "Short" : "Long"} · risk ${money(risk)} (${(risk / p.buy * 100).toFixed(2)}%) · reward ${money(rew)} (${(rew / p.buy * 100).toFixed(2)}%) · 1 : ${(rew / risk).toFixed(2)}`, M, y);
+    y += 46;
+  }
+  g.fillStyle = ink; g.font = "700 26px Inter, Segoe UI, sans-serif"; g.fillText("My commentary", M, y); y += 40;
+  g.font = "400 23px Inter, Segoe UI, Nirmala UI, sans-serif"; g.fillStyle = ink;
+  const lines = wrapLines(g, $("pnote").value.trim() || "(no commentary written)", pw);
+  const lh = 34;
+  lines.forEach(line => {
+    if (y + lh > H - M) { g = page(); y = M; g.font = "400 23px Inter, Segoe UI, Nirmala UI, sans-serif"; g.fillStyle = ink; }
+    g.fillText(line, M, y + 24); y += lh;
+  });
+  pages.forEach((c, i) => { const gg = c.getContext("2d"); gg.fillStyle = mute; gg.font = "400 18px Inter, Segoe UI, sans-serif"; gg.fillText(`${MSYM} · page ${i + 1} of ${pages.length}`, M, H - 36); });
+  return pages;
+}
+$("ppdf").onclick = async () => {
+  if (!MD || !MC) return;
+  const btn = $("ppdf"); btn.disabled = true; $("ppdfmsg").textContent = "Making the PDF…"; $("ppdfmsg").className = "muted";
+  try {
+    const pages = reportPages().map(c => c.toDataURL("image/jpeg", 0.9));
+    const r = await jpost("/api/ps/pdf", {symbol: MSYM, pages, open: SQ.get("noopen") !== "1"});
+    if (!r.ok) throw new Error(r.error || "not saved");
+    $("ppdfmsg").textContent = `Saved to ${r.path}${r.opened ? " and opened" : ""}.`;
+    $("ppdfmsg").className = "up";
+  } catch (e) { $("ppdfmsg").textContent = "The PDF was not made: " + (e.message || e); $("ppdfmsg").className = "down"; }
+  btn.disabled = false;
+};
+
+// ---------------------------------------------------------------------------------------------- start
+(async () => {
+  try { window.PINE_EXAMPLE = (await jget("/api/ps/pine")).example || ""; } catch (e) {}
+  await pineList();
+  const sym = (SQ.get("sym") || "").toUpperCase().replace(/[^A-Z0-9&_\-^.]/g, "");
+  const tf = SQ.get("tf");
+  if (SQ.get("trades") === "1") LAY.trades = true;
+  if (SQ.get("strat") === AI_KEY) { TSTRAT = AI_KEY; LAY.trades = true; }
+  if (!sym) { $("mname").textContent = "No stock chosen"; return; }
+  MSYM = sym;
+  MTF = tf || (TSTRAT === AI_KEY ? "5m" : isIdx(sym) ? "5m" : "1d");
+  loadChart();
+  clearInterval(MQ); MQ = setInterval(liveCandle, 3000);
+})();

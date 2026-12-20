@@ -11,6 +11,21 @@ import '../api.dart';
 import '../state.dart';
 import '../widgets.dart';
 
+/// WebView2, shared by Market Lab and the stock window.
+class WebSetup {
+  /// The page viewer is a Windows-only native view; widget tests have no such view, so they skip it.
+  static bool get available => Platform.isWindows && !Platform.environment.containsKey('FLUTTER_TEST');
+  static bool _ready = false;
+
+  /// Set up once per app run, with its data next to the engine's.
+  static Future<void> ensure() async {
+    if (_ready) return;
+    _ready = true;
+    final dir = Directory('${Engine.dataDir().path}${Platform.pathSeparator}webview')..createSync(recursive: true);
+    await WebviewController.initializeEnvironment(userDataPath: dir.path);
+  }
+}
+
 class MarketLabScreen extends StatefulWidget {
   const MarketLabScreen({super.key, this.path = '/'});
   final String path;
@@ -24,12 +39,11 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
   final List<StreamSubscription<Object?>> subs = [];
   bool loading = false, canBack = false, canForward = false;
   String? error;
-  static bool _envReady = false;
 
-  /// The page viewer is a Windows-only native view; widget tests have no such view, so they skip it.
-  static bool get useWebView => Platform.isWindows && !Platform.environment.containsKey('FLUTTER_TEST');
+  static bool get useWebView => WebSetup.available;
 
   String get home => '${app.engine.base}${widget.path}';
+
 
   @override
   void initState() {
@@ -39,11 +53,7 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
 
   Future<void> _start() async {
     try {
-      if (!_envReady) {
-        _envReady = true;
-        final dir = Directory('${Engine.dataDir().path}${Platform.pathSeparator}webview')..createSync(recursive: true);
-        await WebviewController.initializeEnvironment(userDataPath: dir.path);
-      }
+      await WebSetup.ensure();
       final c = WebviewController();
       await c.initialize();
       subs.add(c.loadingState.listen((s) {

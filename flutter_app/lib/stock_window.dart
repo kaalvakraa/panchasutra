@@ -1,0 +1,188 @@
+// The stock window: Market Lab's chart for one stock (every timeframe, the smart-money layers, the trade systems and
+// the AI intraday suggestion, your Pine Script indicators, your trade plan and notes with Export PDF, and the research
+// note), opened from any stock the screeners found. It is the engine's /stock.html page in a WebView2 window over the
+// app, as Market Lab's own pop-up is over its pages.
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:webview_windows/webview_windows.dart';
+
+import 'screens/market_lab.dart';
+import 'state.dart';
+import 'theme.dart';
+import 'widgets.dart';
+
+/// Opens the chart window for [symbol]. [sub] is the line under the name (which screener found it, for instance).
+Future<void> openStockWindow(BuildContext context, String symbol, {String? sub, String? strat}) {
+  final base = AppScope.read(context).engine.base;   // dialogs sit above the app's scope, so the address is handed over
+  return showDialog<void>(
+    context: context,
+    barrierColor: Colors.black.withValues(alpha: 0.55),
+    builder: (_) => StockWindow(base: base, symbol: symbol, sub: sub, strat: strat),
+  );
+}
+
+/// The address of the stock window's page on the engine.
+String stockWindowUrl(String base, String symbol, {String? sub, String? strat}) {
+  final q = <String, String>{'sym': symbol, 'theme': 'dark', 'sub': ?sub, 'strat': ?strat};
+  return Uri.parse('$base/stock.html').replace(queryParameters: q).toString();
+}
+
+class StockWindow extends StatefulWidget {
+  const StockWindow({super.key, required this.base, required this.symbol, this.sub, this.strat});
+  final String base, symbol;
+  final String? sub, strat;
+  @override
+  State<StockWindow> createState() => _StockWindowState();
+}
+
+class _StockWindowState extends State<StockWindow> {
+  WebviewController? web;
+  final subs = <StreamSubscription<Object?>>[];
+  bool loading = true;
+  String? error;
+
+  String get url => stockWindowUrl(widget.base, widget.symbol, sub: widget.sub, strat: widget.strat);
+
+  @override
+  void initState() {
+    super.initState();
+    if (WebSetup.available) WidgetsBinding.instance.addPostFrameCallback((_) => _start());
+  }
+
+  Future<void> _start() async {
+    try {
+      await WebSetup.ensure();
+      final c = WebviewController();
+      await c.initialize();
+      subs.add(
+        c.loadingState.listen((s) {
+          if (mounted) setState(() => loading = s == LoadingState.loading);
+        }),
+      );
+      subs.add(
+        c.onLoadError.listen((e) {
+          if (mounted) setState(() => error = 'The chart did not load ($e).');
+        }),
+      );
+      subs.add(
+        c.webMessage.listen((m) {
+          // the page's ✕ button and the Escape key close the window
+          final kind = m is Map ? m['type'] : (m is String ? m : null);
+          if (kind == 'close' && mounted) Navigator.of(context).maybePop();
+        }),
+      );
+      await c.setBackgroundColor(Colors.transparent);
+      await c.setPopupWindowPolicy(WebviewPopupWindowPolicy.deny);
+      await c.loadUrl(url);
+      if (mounted) setState(() => web = c);
+    } catch (e) {
+      if (mounted) {
+        setState(() => error = 'The chart window needs Microsoft Edge WebView2, which is part of Windows 10 and 11. ($e)');
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final s in subs) {
+      s.cancel();
+    }
+    web?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final c = web;
+    Widget body;
+    if (!WebSetup.available) {
+      body = Message('The chart window for ${widget.symbol} opens inside the app on Windows. Here, open it in your browser.', onRetry: () => openLink(url));
+    } else if (error != null) {
+      body = Message(
+        error!,
+        error: true,
+        onRetry: () {
+          setState(() => error = null);
+          if (web == null) {
+            _start();
+          } else {
+            web!.loadUrl(url);
+          }
+        },
+      );
+    } else if (c == null) {
+      body = const Center(child: SizedBox(width: 260, child: LinearProgressIndicator()));
+    } else {
+      body = Webview(c);
+    }
+    return Dialog(
+      insetPadding: const EdgeInsets.all(Gap.xl),
+      clipBehavior: Clip.antiAlias,
+      backgroundColor: Palette.card,
+      child: SizedBox.expand(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Material(
+              color: t.colorScheme.surfaceContainerLow,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: Gap.md, vertical: 2),
+                child: Row(
+                  children: [
+                    const Icon(Icons.candlestick_chart_outlined, size: 18),
+                    const SizedBox(width: Gap.sm),
+                    Text('${widget.symbol} chart', style: t.textTheme.titleSmall),
+                    if (widget.sub != null) ...[
+                      const SizedBox(width: Gap.sm),
+                      Flexible(
+                        child: Text(widget.sub!, overflow: TextOverflow.ellipsis, style: t.textTheme.bodySmall),
+                      ),
+                    ],
+                    const Spacer(),
+                    IconButton(tooltip: 'Reload', onPressed: c?.reload, icon: const Icon(Icons.refresh, size: 18)),
+                    TextButton.icon(onPressed: () => openLink(url), icon: const Icon(Icons.open_in_new, size: 16), label: const Text('Open in browser')),
+                    IconButton(tooltip: 'Close the chart', onPressed: () => Navigator.of(context).maybePop(), icon: const Icon(Icons.close)),
+                  ],
+                ),
+              ),
+            ),
+            SizedBox(height: 3, child: loading && error == null && c != null ? const LinearProgressIndicator() : null),
+            Expanded(child: body),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A stock's name that opens its chart window when clicked.
+class StockLink extends StatelessWidget {
+  const StockLink(this.symbol, {super.key, this.sub, this.style, this.strat});
+  final String symbol;
+  final String? sub, strat;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Open the chart of $symbol',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(Radii.sm),
+        onTap: () => openStockWindow(context, symbol, sub: sub, strat: strat),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(symbol, style: style),
+              const SizedBox(width: 4),
+              const Icon(Icons.candlestick_chart_outlined, size: 14, color: Palette.accent),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

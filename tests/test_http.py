@@ -45,7 +45,8 @@ def call(base, path, body=None, headers=None):
             return e.code, raw.decode()
 
 
-@pytest.mark.parametrize("page,title", [("/", "Market Lab"), ("/smart.html", ""), ("/sector.html", ""), ("/lab.html", "")])
+@pytest.mark.parametrize("page,title", [("/", "Market Lab"), ("/smart.html", ""), ("/sector.html", ""), ("/lab.html", ""),
+                                        ("/stock.html?sym=TCS", "Stock")])
 def test_every_market_lab_page_is_served(base, page, title):
     code, html = call(base, page)
     assert code == 200 and "<html" in html.lower() and title in html
@@ -176,7 +177,7 @@ def test_pages_outside_the_web_folder_are_not_served(base):
     c.close()
 
 
-@pytest.mark.parametrize("page", ["/", "/smart.html", "/sector.html", "/lab.html", "/panchasutra.html"])
+@pytest.mark.parametrize("page", ["/", "/smart.html", "/sector.html", "/lab.html", "/panchasutra.html", "/stock.html"])
 def test_every_page_loads_the_shared_finish_first(base, page):
     with urllib.request.urlopen(base + page) as r:
         html = r.read().decode("utf-8")
@@ -221,3 +222,48 @@ def test_market_lab_pages_get_the_key_as_a_strict_cookie(base):
     assert r.status == 403
     r.read()
     c.close()
+
+
+def test_stock_window_routes(base, tmp_path, monkeypatch):
+    """The stock window's own questions: screeners, notes, the PDF (a big body), Pine Script, the AI choice."""
+    from ps import notes as NOTES
+    from ps import pinestore as PST
+    from ps import userfilters as UF
+    from ps import pine as P
+    monkeypatch.setattr(UF, "FILE", tmp_path / "my.json")
+    monkeypatch.setattr(NOTES, "FILE", tmp_path / "notes.json")
+    monkeypatch.setattr(NOTES, "export_dir", lambda: tmp_path)
+    monkeypatch.setattr(PST, "FILE", tmp_path / "pine.json")
+    code, cat = call(base, "/api/ps/screeners/catalog")
+    assert code == 200 and any(i["key"] == "supertrend" for i in cat["indicators"])
+    code, r = call(base, "/api/ps/screeners/parse", {"text": "( {cash} ( latest rsi( 14 ) crossed above 60 ) )", "title": "RSI"})
+    assert code == 200 and r["ok"] and r["view"]["rows"][0]["text"] == "daily RSI(14) crossed above 60"
+    code, r = call(base, "/api/ps/screeners/parse", {"text": "latest close > latest parabolic sar( 0.02 , 0.02 , 0.2 )"})
+    assert code == 200 and not r["ok"] and "parabolic sar" in r["error"]
+    code, r = call(base, "/api/ps/screeners/save", {"definition": {"title": "RSI", "all": [{"field": "d.rsi_14", "op": "crosses_above", "ref": 60}]}})
+    assert r["ok"] and r["screener"]["id"] == 1001
+    code, f = call(base, "/api/ps/filters")
+    mine = [x for x in f["filters"] if x.get("custom")]
+    assert len(mine) == 1 and mine[0]["conditions"] == ["daily RSI(14) crossed above 60"] and not mine[0]["problems"]
+    code, r = call(base, "/api/ps/screeners/test", {"definition": {"title": "x", "all": [{"field": "d.close", "op": ">", "ref": 0}]}})
+    assert code == 200 and r["ok"] and r["checked"] >= 0 and r["scan"] == "eod"
+    assert call(base, "/api/ps/screeners/delete", {"id": 1001})[1]["ok"]
+    # notes and the PDF: a body far over the usual 100 KB limit is taken on this route only
+    assert call(base, "/api/ps/notes", {"symbol": "TCS", "text": "why", "buy": 10, "target": 12, "stop": 9})[1]["ok"]
+    assert call(base, "/api/ps/notes?symbol=TCS")[1]["text"] == "why"
+    import base64, struct
+    jpeg = (b"\xff\xd8\xff\xc0\x00\x11\x08" + struct.pack(">HH", 30, 40) + b"\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01" + b"\x00" * 400_000 + b"\xff\xd9")
+    page = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
+    code, r = call(base, "/api/ps/pdf", {"symbol": "TCS", "pages": [page], "open": False})
+    assert code == 200 and r["ok"] and r["path"].endswith(".pdf")
+    code, r = call(base, "/api/ps/notes", {"symbol": "TCS", "text": "x" * 200_000})
+    assert code == 413
+    # Pine Script on the chart's candles
+    cs = [{"time": 1_700_000_000 + 300 * i, "open": 100 + i % 7, "high": 102 + i % 7, "low": 99 + i % 7, "close": 101 + i % 5, "volume": 1000} for i in range(400)]
+    code, r = call(base, "/api/ps/pine/run", {"code": P.EXAMPLE, "candles": cs, "tf": "5m", "sym": "TCS"})
+    assert code == 200 and r["ok"] and len(r["plots"]) == 2
+    code, r = call(base, "/api/ps/pine/save", {"code": P.EXAMPLE})
+    assert r["ok"] and call(base, "/api/ps/pine")[1]["scripts"][0]["id"] == r["id"]
+    # the AI choice on an index says what it reads instead
+    code, r = call(base, "/api/lab/trades?sym=NIFTY&strat=ai_intraday")
+    assert code == 200 and r["ai"] and "reads stocks" in r["note"]

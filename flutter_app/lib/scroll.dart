@@ -40,6 +40,18 @@ class SmoothScrollController extends ScrollController {
     if (!hasClients) return;
     glideBy(offset - position.pixels);
   }
+
+  /// Glide to the end. A long list builds its last rows only as they come into view, which can make it longer than
+  /// it thought; the glide then follows on to the real end.
+  void glideToEnd() {
+    if (!hasClients) return;
+    final p = position;
+    if (p is _SmoothPosition) {
+      p.glideBy(p.maxScrollExtent - p.pixels, toEnd: 3);
+    } else {
+      glideTo(p.maxScrollExtent);
+    }
+  }
 }
 
 class _SmoothPosition extends ScrollPositionWithSingleContext {
@@ -63,7 +75,7 @@ class _SmoothPosition extends ScrollPositionWithSingleContext {
     glideBy(delta);
   }
 
-  void glideBy(double delta) {
+  void glideBy(double delta, {int toEnd = 0}) {
     if (!hasContentDimensions) return;
     final from = _target ?? pixels;
     final to = (from + delta).clamp(minScrollExtent, maxScrollExtent).toDouble();
@@ -75,7 +87,9 @@ class _SmoothPosition extends ScrollPositionWithSingleContext {
     final run = ++_run;
     updateUserScrollDirection(delta > 0 ? ScrollDirection.reverse : ScrollDirection.forward);
     animateTo(to, duration: SmoothScrollController.glide, curve: Curves.easeOutCubic).whenComplete(() {
-      if (run == _run) _target = null;
+      if (run != _run) return;
+      _target = null;
+      if (toEnd > 0 && maxScrollExtent - pixels > 0.5) glideBy(maxScrollExtent - pixels, toEnd: toEnd - 1);
     });
   }
 
@@ -171,7 +185,7 @@ class ScrollAreaState extends State<ScrollArea> {
     } else if (key == LogicalKeyboardKey.home) {
       c.glideTo(p.minScrollExtent);
     } else if (key == LogicalKeyboardKey.end) {
-      c.glideTo(p.maxScrollExtent);
+      c.glideToEnd();
     } else {
       return false;
     }

@@ -6,7 +6,46 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-PAGES = ["/", "/smart.html", "/sector.html", "/lab.html", "/panchasutra.html"]
+PAGES = ["/", "/smart.html", "/sector.html", "/lab.html", "/panchasutra.html", "/stock.html?sym=RELIANCE&sub=Check&noopen=1"]
+
+
+def _stock_window(page, out):
+    """Use the stock window as a person would: every timeframe, a Pine Script indicator saved and drawn, the trade
+    plan and notes, Export PDF. Problems come back as text (which fails the page) through the page's own errors."""
+    notes = []
+    page.wait_for_selector("#mtfs button", timeout=30000)
+    for label in ("1m", "3m", "15m", "30m", "1H", "2H", "4H", "W", "M", "D"):
+        page.click(f"#mtfs button:text-is('{label}')")
+        page.wait_for_timeout(2500)
+        n = page.evaluate("MD && MD.candles ? MD.candles.length : 0")
+        notes.append(f"{label}:{n}")
+        if not n:
+            raise RuntimeError(f"the {label} chart has no candles")
+    page.click("#mlay button[data-pineedit]")
+    page.wait_for_selector("#pined", state="visible")
+    page.click("#pex")
+    page.click("#prun")
+    page.wait_for_function("document.querySelector('#pmsg').textContent.startsWith('It runs')", timeout=20000)
+    page.click("#psave")
+    page.wait_for_function("document.querySelector('#pmsg').textContent.startsWith('Saved')", timeout=20000)
+    page.click("#pclose")
+    page.wait_for_function("PINE.series.length >= 2", timeout=20000)
+    page.fill("#pbuy", "100")
+    page.fill("#ptgt", "120")
+    page.fill("#pstop", "95")
+    page.fill("#pnote", "Checking the stock window: breakout over the base, out below 95.")
+    page.wait_for_timeout(1500)
+    page.screenshot(path=f"{out}/stock-window.png", full_page=True)
+    page.click("#ppdf")
+    page.wait_for_function("document.querySelector('#ppdfmsg').textContent.startsWith('Saved to') || "
+                           "document.querySelector('#ppdfmsg').textContent.startsWith('The PDF was not made')", timeout=60000)
+    msg = page.inner_text("#ppdfmsg")
+    if not msg.startswith("Saved to"):
+        raise RuntimeError(msg)
+    page.evaluate("TSTRAT = 'ai_intraday'; LAY.trades = true; MTF = '5m'; loadChart()")
+    page.wait_for_function("TR && TR.ai", timeout=30000)
+    print("    stock window:", " ".join(notes), "|", msg, "|", page.inner_text("#tpanel")[:160].replace("\n", " "))
+    return " stock window checked"
 
 
 def main(base, out):
@@ -26,7 +65,12 @@ def main(base, out):
             page.wait_for_timeout(6000)                       # let the page's own requests and charts finish
             title = page.title()
             body = page.inner_text("body")[:2000]
-            name = path.strip("/").replace(".html", "") or "index"
+            name = path.strip("/").split("?")[0].replace(".html", "") or "index"
+            if path.startswith("/stock.html"):
+                try:
+                    body += _stock_window(page, out)
+                except Exception as e:                    # noqa: any failure in the walk-through fails the page
+                    errors.append(f"stock window: {e}"[:300])
             page.screenshot(path=f"{out}/{name}.png", full_page=True)
             ok = resp is not None and resp.ok and not errors and not server and len(body.strip()) > 20
             print(f"{'OK ' if ok else 'BAD'} {path}  title={title!r}  script errors={len(errors)}  server errors={len(server)}  console errors={len(warnings)}")

@@ -22,6 +22,12 @@ Panchasutra checks NSE stocks against the 28 "panchasutra" screeners from Charti
   its tested edge (see "Explanations" below). No AI service or API key is used.
 - **Signal ledger**: every signal is logged whether or not you trade it, and its outcome is worked out from the
   stored prices, so each filter shows its real record (see "Signal ledger" below).
+- **Stock window:** click any stock the screeners found (or one of the Top 10) to open its chart, as in Market Lab:
+  every timeframe from 1 minute to 1 month, the smart-money layers, the trade systems, an **AI intraday**
+  suggestion, your own **Pine Script** indicators, your trade plan and notes with **Export PDF**, and the research
+  note (see "The stock window" below).
+- **Your own screeners:** build one with rows, or paste a Chartink scan clause, try it on today's prices, and save
+  it to run with the 28 (see "Your own screeners" below).
 - **Scan and alert only.** Nothing in this app places, changes or cancels orders.
 
 Every scan is kept in a local SQLite file (`data/ps/panchasutra.db`), so any result can be looked at again.
@@ -42,7 +48,7 @@ years of daily and six months of hourly history, which takes a while; the screen
 pip install -r requirements.txt
 python engine.py                         # the scanner on its own (no window), at http://127.0.0.1:8810
 python app.py                            # or the full Market Lab server; open http://localhost:8810/panchasutra.html
-python -m pytest -q tests                # all tests (about 240, under a minute)
+python -m pytest -q tests                # all tests (about 285, under a minute)
 ```
 
 ### Tests
@@ -68,11 +74,15 @@ python -m pytest -q tests                # all tests (about 240, under a minute)
 - **Self-healing benchmark** (`python -m ps.healbench --stocks 40`): one made-up day scanned twice with the same
   faults (bad prints, stocks that stop updating, a silent stream, a source that drifts 4% away), once with healing
   off and once on, and both compared with the clean day; fails if healing gives more false signals than no healing.
+- **Stock window, Pine Script, your screeners, the AI** (`tests/test_pine.py`, `tests/test_userfilters.py`,
+  `tests/test_notes_ai_charts.py`): Pine indicators against the scans' own numbers, Chartink clauses read into
+  rows, crosses and "or" groups, every chart timeframe, the PDF, and the AI trained and tested on days it never saw.
 - **App:** `flutter analyze` and `flutter test` in `flutter_app/`; `flutter test integration_test -d windows`
   clicks through every section against a running engine.
 - **Windows:** the installer workflow builds the setup, then on Windows Server 2022 and 2025 does a clean install,
   first start, an update from an older version (settings kept) and an uninstall; and opens every Market Lab page
-  in Microsoft Edge, failing on script or server errors.
+  in Microsoft Edge, failing on script or server errors, and uses the stock window there: every timeframe, a Pine
+  indicator saved and drawn, a trade plan with notes, Export PDF and the AI choice.
 
 ### Self-healing (data only)
 Panchasutra repairs its data, never its own code. With "Self-healing" on in the app's Health section (the default):
@@ -194,6 +204,65 @@ Prices and P&L on screen update **every second**. Each price says where it comes
 stream), **polled** (asked from the broker each round), **delayed** (Yahoo, about 15 minutes late, used when no
 broker is connected) or **last close**. FYERS' free plan streams about 100 stocks: the stocks with open paper
 trades get those places first, the rest are polled.
+
+### The stock window
+Click a stock's name in **Intraday** or **End of day**, or **Chart** in the **Top 10**, and its chart opens over
+the app: Market Lab's own window (`web/stock.html`, the same page in a browser).
+- **Timeframes:** 1m, 3m, 5m, 15m, 30m, 1H, 2H, 4H, D, W and M on every Market Lab chart. 3-minute candles are
+  built from 1-minute ones and 2H and 4H from hourly ones, each starting at 09:15 IST (09:15, 11:15, 13:15, 15:15
+  for 2H; 09:15 and 13:15 for 4H).
+- **Layers:** Order block, Fair value gaps, Structure, Liquidity, VWAP and Trades, as before, plus a **ƒ button for
+  each of your Pine Script indicators** and **＋ Pine** to write one (right-click a ƒ button to edit it).
+- **Trade systems:** the swing system and its variants, and **◆ AI intraday · 5-minute** (below).
+- **My trade plan & notes:** side, buy, sell (target) and stop loss, drawn on the chart as your own lines (or copied
+  from the system shown with "Use the system's levels"), and your commentary. They are saved as you type
+  (`data/ps/notes.json`) and come back next time.
+- **Export PDF:** the chart with its indicators and your buy, target and stop lines, your three prices with the
+  risk and reward, and your commentary, nothing else, saved to Documents/Panchasutra and opened. The pages are
+  drawn by the window itself, so any language your computer shows (Hindi, the rupee sign) comes out as you typed
+  it; the text in the PDF is part of the page picture.
+
+### Pine Script indicators
+Your indicators are written in **Pine Script version 5**, the language of TradingView, and run by the engine's own
+interpreter (`ps/pine.py`, written for this app; no TradingView code or service is used), bar by bar as Pine does:
+`indicator()`, `input.*`, `var`, `if` / `for` / `while`, your own functions, history `x[1]`, `plot`, `plotshape`,
+`plotchar`, `hline`, `bgcolor`, `barcolor`, and `ta.sma ema rma wma vwma hma rsi atr stdev highest lowest change roc
+crossover crossunder rising falling barssince valuewhen cum macd bb stoch cci mfi vwap supertrend dmi pivothigh
+pivotlow linreg correlation`, `math.*`, `nz`, `na`, `color.new` and `color.rgb`. RSI, EMA, MACD, ADX/DI and VWAP give
+the same numbers as the scans (tested). Not yet supported, each named with its line when used: `request.security`,
+`strategy.*`, drawings (`line`, `label`, `box`, `table`), arrays, matrices, maps, types and imports. A script that
+loops too long is stopped with a message. Scripts are kept in `data/ps/pine.json`.
+
+### AI intraday suggestion
+Two gradient-boosted tree models (the app's own, as for SHAP), one for longs and one for shorts, read the latest
+closed 5-minute candle and estimate the chance that a trade entered at the next candle's open, with a stop 1 ATR
+away and a target 1.5 ATR away, ends in profit after intraday charges by the 15:15 square-off.
+- **Inputs:** the Alpha158 recipe of Microsoft's open-source **Qlib** (MIT licence): candle shape, returns over
+  1 to 12 candles, the close's place in its range, volatility, volume against its average, price against its
+  averages; plus what matters intraday in India: time of day, the opening range (09:15 to 09:30), yesterday's
+  high and low, the morning gap and the session VWAP.
+- **Labels:** each candle's trade played out (stop, target or 15:15, whichever first; the stop counts first when one
+  candle reaches both), after charges from `ps/costs.json`. Nothing new after 14:30; shorts are intraday (MIS) only.
+- **Checked honestly:** trained on the first 70% of the trading days in your stored 5-minute candles and tested on
+  the last 30%, which it never saw. The window shows only trades from those test days, and its record across all
+  stocks (picks, win rate, average R after charges, AUC). No pretrained model is used: none is published for NSE
+  5-minute candles with an open record to check. It retrains once a week after the close (first time: when you
+  first pick it). Paper trading only.
+
+### Your own screeners
+**28 filters > Add screener** builds one the Chartink way:
+- **Rows:** timeframe (5, 15 or 30 minutes, 1 hour, daily, weekly, monthly), which candle (latest or up to 10
+  back), a price or an indicator with your own settings (SMA, EMA, WMA of any price; RSI, MACD line, signal and
+  histogram, ADX, +DI, -DI, Supertrend, Bollinger bands, ATR, CCI, MFI, Williams %R, Stochastic %K and %D, rate of
+  change, highest high, lowest low, average volume, OBV, change %), a comparison (greater, less, at least, at most,
+  equals, **crossed above**, **crossed below**), then a number or another indicator (with a multiplier). Rows marked
+  "one of" need only one of them to hold (Chartink's "or").
+- **Paste from Chartink:** a scan clause such as `( {cash} ( latest close > latest sma( latest close , 200 ) and
+  latest rsi( 14 ) crossed above 60 ) )` is read into the same rows; `{cash}` picks NSE cash, other segments F&O.
+  What it cannot read (Parabolic SAR, arithmetic between indicators, fundamentals) is named, never dropped.
+- **Try it now** runs it on the latest prices and lists the stocks it finds (each opens its chart); **Save** adds
+  it to the scans: intraday if it has a 5-minute to 1-hour condition, end of day otherwise. It stays out of the
+  Top 10 score unless you switch "Count it in the Top 10 score" on. Kept in `data/ps/my_screeners.json`.
 
 ### Scrolling
 Every list has one scrollbar you can drag, the mouse wheel and touchpad glide instead of jumping, and the keys

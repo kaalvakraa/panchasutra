@@ -8,16 +8,24 @@ Conditions (all must hold):
   {"field": ref, "op": ">"|"<"|">="|"<=", "ref": ref-or-number, "mult": optional number}
   {"field": ref, "op": "between", "ref": [lo, hi]}          lo < x < hi
   {"field": ref, "op": "between_incl", "ref": [lo, hi]}     lo <= x <= hi
+  {"field": ref, "op": "crosses_above"|"crosses_below", "ref": ref-or-number}   above / below now, not on the bar before
   {"sequence": ref, "from": -1, "steps": 5, "direction": "rising"|"falling"}
       'steps' comparisons in a row going back from bar 'from': falling means each bar is lower than the one before it.
+
+A filter may also have "any": a list of conditions of which at least one must hold (Chartink's "or").
+Fields with settings (sma_close_50, rsi_21, supertrend_10_3, ...) are worked out on first use: see
+indicators.parse_param. Timeframes m5 and m30 are for the screeners you build yourself.
 
 Every check returns the numbers it used, so a hit can always be explained and audited."""
 import math
 import re
 
-REF = re.compile(r"^(m15|h1|d|w|mo)\.([a-z0-9_]+)(?:\[(-?\d+)\])?$")
-TF_NAME = {"m15": "15-min", "h1": "1-hour", "d": "daily", "w": "weekly", "mo": "monthly"}
-OPS = {">": lambda a, b: a > b, "<": lambda a, b: a < b, ">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b}
+REF = re.compile(r"^(m5|m15|m30|h1|d|w|mo)\.([a-z0-9_]+)(?:\[(-?\d+)\])?$")
+TF_NAME = {"m5": "5-min", "m15": "15-min", "m30": "30-min", "h1": "1-hour", "d": "daily", "w": "weekly", "mo": "monthly"}
+OPS = {">": lambda a, b: a > b, "<": lambda a, b: a < b, ">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b,
+       "==": lambda a, b: abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))}
+CROSS = {"crosses_above", "crosses_below"}
+OP_WORD = {"crosses_above": "crossed above", "crosses_below": "crossed below", "==": "equals"}
 LABEL = {"pdi14": "+DI(14)", "mdi14": "-DI(14)", "adx14": "ADX(14)", "rsi14": "RSI(14)", "rsi15": "RSI(15)", "ema20": "EMA(20)",
          "ema50": "EMA(50)", "ema89_high": "EMA(89) of highs", "ema89_low": "EMA(89) of lows", "macd": "MACD line", "macds": "MACD signal",
          "conversion": "Ichimoku conversion line", "base": "Ichimoku base line", "span_a": "span A", "span_b": "span B",
@@ -45,7 +53,8 @@ def parse(ref):
 
 def describe(ref):
     tf, field, off = parse(ref)
-    name = LABEL.get(field, field)
+    from . import indicators as I
+    name = LABEL.get(field) or (I.param_label(field) if I.is_param(field) else field)
     when = "" if off == 0 else (" one bar earlier" if off == -1 else f" {-off} bars earlier")
     return f"{TF_NAME[tf]} {name}{when}"
 
@@ -53,6 +62,10 @@ def describe(ref):
 def value(frames, ref):
     tf, field, off = parse(ref)
     f = frames.get(tf)
+    if f is not None and len(f) and field not in f:
+        from . import indicators as I
+        if I.is_param(field) and "close" in f:          # your own settings: worked out on first use, kept for the scan
+            f[field] = I.param_column(field, f)
     if f is None or not len(f) or field not in f:
         raise MissingData(ref)
     i = len(f) - 1 + off
@@ -81,6 +94,8 @@ def check(frames, cond):
                     "values": {"series_newest_first": [_num(v) for v in vals]}}
         lhs = value(frames, cond["field"])
         op, ref = cond["op"], cond["ref"]
+        if op in CROSS:
+            return _cross(frames, cond, lhs)
         if op in ("between", "between_incl"):
             lo, hi = float(ref[0]), float(ref[1])
             ok = (lo <= lhs <= hi) if op == "between_incl" else (lo < lhs < hi)
@@ -101,6 +116,27 @@ def check(frames, cond):
         return {"ok": None, "text": f"not enough data for {e}", "values": {}}
 
 
+def _earlier(ref):
+    """The same reference one bar earlier: d.close -> d.close[-1]."""
+    tf, field, off = parse(ref)
+    return f"{tf}.{field}[{off - 1}]"
+
+
+def _cross(frames, cond, lhs):
+    """X crossed above Y: X is above Y on this bar and was at or below it on the bar before (below: the reverse)."""
+    ref, mult, up = cond["ref"], float(cond.get("mult", 1)), cond["op"] == "crosses_above"
+    lhs0 = value(frames, _earlier(cond["field"]))
+    if isinstance(ref, str):
+        rhs, rhs0, rhs_txt = value(frames, ref) * mult, value(frames, _earlier(ref)) * mult, describe(ref)
+    else:
+        rhs = rhs0 = float(ref) * mult
+        rhs_txt = f"{float(ref):g}"
+    ok = (lhs > rhs and lhs0 <= rhs0) if up else (lhs < rhs and lhs0 >= rhs0)
+    m = f"{mult:g} x " if mult != 1 else ""
+    return {"ok": ok, "text": f"{describe(cond['field'])} {OP_WORD[cond['op']]} {m}{rhs_txt}: {_num(lhs0)} -> {_num(lhs)} vs {_num(rhs0)} -> {_num(rhs)}",
+            "values": {"lhs": _num(lhs), "rhs": _num(rhs), "lhs_before": _num(lhs0), "rhs_before": _num(rhs0)}}
+
+
 def apply_fix(flt):
     """The definition with its known-quirk fix applied (see the filter's 'fix' entry)."""
     fx = (flt.get("fix") or {}).get("replace_refs")
@@ -116,13 +152,22 @@ def evaluate(frames, flt):
     res = [check(frames, c) for c in flt["all"]]
     passed = sum(1 for r in res if r["ok"])
     missing = any(r["ok"] is None for r in res)
-    return {"match": bool(res) and passed == len(res), "passed": passed, "total": len(res), "conditions": res, "missing": missing}
+    total = len(res)
+    any_ok = True
+    if flt.get("any"):                          # at least one of these must hold too (Chartink's "or")
+        alt = [check(frames, c) for c in flt["any"]]
+        any_ok = any(r["ok"] for r in alt)
+        total += 1
+        passed += 1 if any_ok else 0
+        missing = missing or (not any_ok and any(r["ok"] is None for r in alt))
+        res = res + [{**r, "text": "one of: " + r["text"], "any": True} for r in alt]
+    return {"match": total > 0 and passed == total, "passed": passed, "total": total, "conditions": res, "missing": missing}
 
 
 def refs(flt):
     """Every reference a filter reads (used to know which timeframes to build)."""
     out = set()
-    for c in flt["all"]:
+    for c in list(flt["all"]) + list(flt.get("any") or []):
         if "sequence" in c:
             out.add(c["sequence"])
             continue
@@ -142,7 +187,7 @@ def validate(flt, fields):
     for k in ("name", "all", "timeframe"):
         if k not in flt:
             errs.append(f"missing '{k}'")
-    for c in flt.get("all", []):
+    for c in list(flt.get("all", [])) + list(flt.get("any") or []):
         try:
             if "sequence" in c:
                 parse(c["sequence"])
@@ -150,13 +195,14 @@ def validate(flt, fields):
                     errs.append("sequence direction must be rising or falling")
                 continue
             parse(c["field"])
-            if c.get("op") not in list(OPS) + ["between", "between_incl"]:
+            if c.get("op") not in list(OPS) + ["between", "between_incl"] + sorted(CROSS):
                 errs.append(f"unknown op {c.get('op')}")
             if isinstance(c.get("ref"), str):
                 parse(c["ref"])
         except (ValueError, KeyError) as e:
             errs.append(str(e))
+    from . import indicators as I
     for r in (refs(flt) if not errs else []):
-        if parse(r)[1] not in fields:
+        if parse(r)[1] not in fields and not I.is_param(parse(r)[1]):
             errs.append(f"unknown field in {r}")
     return errs

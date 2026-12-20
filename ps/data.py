@@ -317,7 +317,11 @@ def frames(sym, tfs, live_1m=None, today=None, build=None, closed_by=None):
     build = build or I.build
     today = today or M.now_ist().date()
     out = {}
-    m5 = intraday_5m(sym, live_1m) if (tfs & {"m15", "h1", "d", "w", "mo"}) else None
+    m5 = intraday_5m(sym, live_1m) if (tfs & {"m5", "m15", "m30", "h1", "d", "w", "mo"}) else None
+    if "m5" in tfs and m5 is not None:
+        out["m5"] = build(sealed(m5, 5, closed_by).iloc[-500:], True)
+    if "m30" in tfs and m5 is not None:
+        out["m30"] = build(sealed(_resample(m5, "30min", offset="15min"), 30, closed_by).iloc[-500:], True)
     if "m15" in tfs and m5 is not None:
         out["m15"] = build(sealed(_resample(m5, "15min"), 15, closed_by).iloc[-500:], True)
     if "h1" in tfs:

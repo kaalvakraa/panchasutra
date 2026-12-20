@@ -6,6 +6,7 @@ import '../scroll.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'screener_editor.dart';
 
 class FiltersScreen extends StatefulWidget {
   const FiltersScreen({super.key});
@@ -52,12 +53,44 @@ class _FiltersScreenState extends State<FiltersScreen> {
 
   Future<void> toggle(Map<String, dynamic> f, bool on) async {
     setState(() => f['enabled'] = on);
-    final off = [for (final x in filters) if (x['enabled'] != true) x['id']];
+    final off = [
+      for (final x in filters)
+        if (x['enabled'] != true) x['id'],
+    ];
     try {
       await app.engine.post('/api/ps/settings', {'disabled': off});
       await app.refresh();
     } on ApiError catch (e) {
       setState(() => f['enabled'] = !on);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  Future<void> edit({int? id}) async {
+    final saved = await openScreenerEditor(context, id: id);
+    if (saved == true) {
+      await load();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Screener saved. It runs with the next scan.')));
+    }
+  }
+
+  Future<void> remove(Map<String, dynamic> f) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Delete "${f['title']}"?'),
+        content: const Text('Its past hits stay in the old scans; it will not run again.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep it')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await app.engine.post('/api/ps/screeners/delete', {'id': f['id']});
+      await load();
+    } on ApiError catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     }
   }
@@ -71,57 +104,69 @@ class _FiltersScreenState extends State<FiltersScreen> {
       return '#${f['id']} ${f['title']} ${f['name']} ${(f['conditions'] as List).join(' ')}'.toLowerCase().contains(q);
     }).toList();
     final on = filters.where((f) => f['enabled'] == true).length;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      ScreenHeader(
-        icon: Icons.filter_alt,
-        title: 'The 28 filters',
-        info: filters.isEmpty
-            ? null
-            : '$on of ${filters.length} switched on. The Panchasutra screeners from Chartink, as the rules this app checks. '
-                'Switch a filter off to leave it out of the scans and the score.',
-        actions: [
-          SizedBox(
-            width: 240,
-            child: TextField(
-              decoration: const InputDecoration(isDense: true, prefixIcon: Icon(Icons.search), hintText: 'Search filters', border: OutlineInputBorder()),
-              onChanged: (v) => setState(() => query = v),
-            ),
-          ),
-          const SizedBox(width: 8),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'all', label: Text('All')),
-              ButtonSegment(value: 'intraday', label: Text('Intraday')),
-              ButtonSegment(value: 'eod', label: Text('End of day')),
-            ],
-            selected: {scan},
-            onSelectionChanged: (s) => setState(() => scan = s.first),
-          ),
-        ],
-      ),
-      if (loading) const LinearProgressIndicator(minHeight: 2) else const SizedBox(height: 2),
-      Expanded(
-        child: error != null
-            ? Message(error!, error: true, onRetry: load)
-            : ScrollArea(
-                builder: (_, c) => ListView.builder(
-                  controller: c,
-                  padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
-                  itemCount: shown.length,
-                  itemBuilder: (_, i) => _FilterCard(shown[i],
-                      record: record['${shown[i]['id']}'] as Map?, onToggle: (v) => toggle(shown[i], v)),
-                ),
+    final mine = filters.where((f) => f['custom'] == true).length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ScreenHeader(
+          icon: Icons.filter_alt,
+          title: 'The 28 filters',
+          info: filters.isEmpty
+              ? null
+              : '$on of ${filters.length} switched on. The Panchasutra screeners from Chartink, as the rules this app checks'
+                    '${mine > 0 ? ', and $mine of your own' : ''}. Switch a filter off to leave it out of the scans and the score.',
+          actions: [
+            FilledButton.icon(onPressed: () => edit(), icon: const Icon(Icons.add, size: 18), label: const Text('Add screener')),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 240,
+              child: TextField(
+                decoration: const InputDecoration(isDense: true, prefixIcon: Icon(Icons.search), hintText: 'Search filters', border: OutlineInputBorder()),
+                onChanged: (v) => setState(() => query = v),
               ),
-      ),
-    ]);
+            ),
+            const SizedBox(width: 8),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'all', label: Text('All')),
+                ButtonSegment(value: 'intraday', label: Text('Intraday')),
+                ButtonSegment(value: 'eod', label: Text('End of day')),
+              ],
+              selected: {scan},
+              onSelectionChanged: (s) => setState(() => scan = s.first),
+            ),
+          ],
+        ),
+        if (loading) const LinearProgressIndicator(minHeight: 2) else const SizedBox(height: 2),
+        Expanded(
+          child: error != null
+              ? Message(error!, error: true, onRetry: load)
+              : ScrollArea(
+                  builder: (_, c) => ListView.builder(
+                    controller: c,
+                    padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
+                    itemCount: shown.length,
+                    itemBuilder: (_, i) => _FilterCard(
+                      shown[i],
+                      record: record['${shown[i]['id']}'] as Map?,
+                      onToggle: (v) => toggle(shown[i], v),
+                      onEdit: shown[i]['custom'] == true ? () => edit(id: shown[i]['id'] as int) : null,
+                      onDelete: shown[i]['custom'] == true ? () => remove(shown[i]) : null,
+                    ),
+                  ),
+                ),
+        ),
+      ],
+    );
   }
 }
 
 class _FilterCard extends StatelessWidget {
-  const _FilterCard(this.f, {this.record, required this.onToggle});
+  const _FilterCard(this.f, {this.record, required this.onToggle, this.onEdit, this.onDelete});
   final Map<String, dynamic> f;
   final Map? record;
   final ValueChanged<bool> onToggle;
+  final VoidCallback? onEdit, onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -139,22 +184,48 @@ class _FilterCard extends StatelessWidget {
       child: ExpansionTile(
         shape: const Border(),
         leading: Switch(value: f['enabled'] == true, onChanged: onToggle),
-        title: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Text('#${f['id']} ${f['title']}  ', style: t.textTheme.titleSmall),
-          BiasPill(f['bias']),
-        ]),
-        subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          Text(facts, style: t.textTheme.bodySmall),
-          _RecordLine(record),
-        ]),
+        title: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(f['custom'] == true ? '${f['title']}  ' : '#${f['id']} ${f['title']}  ', style: t.textTheme.titleSmall),
+            if (f['bias'] == 'bull' || f['bias'] == 'bear') BiasPill(f['bias']),
+            if (f['custom'] == true) const Pill('yours', color: Palette.accent),
+          ],
+        ),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(facts, style: t.textTheme.bodySmall),
+            _RecordLine(record),
+          ],
+        ),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (onEdit != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Wrap(
+                spacing: 8,
+                children: [
+                  OutlinedButton.icon(onPressed: onEdit, icon: const Icon(Icons.edit_outlined, size: 16), label: const Text('Edit')),
+                  TextButton.icon(onPressed: onDelete, icon: const Icon(Icons.delete_outline, size: 16), label: const Text('Delete')),
+                ],
+              ),
+            ),
           Text('Conditions (all must hold)', style: t.textTheme.labelLarge),
           Conditions((f['conditions'] as List?) ?? const []),
-          if ((f['note'] ?? '') != '') Padding(padding: const EdgeInsets.only(top: 8), child: Text('${f['note']}', style: t.textTheme.bodySmall)),
+          if ((f['note'] ?? '') != '')
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text('${f['note']}', style: t.textTheme.bodySmall),
+            ),
           if (problems.isNotEmpty)
-            Padding(padding: const EdgeInsets.only(top: 8), child: Text(problems.join('; '), style: TextStyle(color: t.colorScheme.error))),
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(problems.join('; '), style: TextStyle(color: t.colorScheme.error)),
+            ),
           if ((f['source'] ?? '') != '')
             Padding(
               padding: const EdgeInsets.only(top: 6),
@@ -169,7 +240,6 @@ class _FilterCard extends StatelessWidget {
     );
   }
 }
-
 
 /// The filter's real record from the signal ledger: how often its suggested plan worked, after charges.
 class _RecordLine extends StatelessWidget {
@@ -188,12 +258,14 @@ class _RecordLine extends StatelessWidget {
       text = 'Record: $n signal${n == 1 ? '' : 's'} logged, none played out yet';
     } else {
       final avg = (r!['avg_r'] as num).toDouble();
-      text = 'Record: $n signals, $started played out, ${r!['win_rate']}% won, average ${avg >= 0 ? '+' : ''}${avg.toStringAsFixed(2)}R after charges'
+      text =
+          'Record: $n signals, $started played out, ${r!['win_rate']}% won, average ${avg >= 0 ? '+' : ''}${avg.toStringAsFixed(2)}R after charges'
           '${started < 30 ? ' (too few to judge)' : ''}';
       color = started < 30 ? null : (avg > 0 ? Palette.bull : Palette.bear);
     }
     return Tooltip(
-      message: 'Every signal is logged whether or not you trade it. "Played out" means the suggested entry was reached and '
+      message:
+          'Every signal is logged whether or not you trade it. "Played out" means the suggested entry was reached and '
           'the plan ended at its stop, target or time limit. R is the result in units of the plan\'s risk.',
       child: Text(text, style: t.textTheme.bodySmall?.copyWith(color: color)),
     );

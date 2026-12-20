@@ -208,3 +208,221 @@ def build(df: pd.DataFrame, intraday: bool) -> pd.DataFrame:
 
 FIELDS = sorted(set(build(pd.DataFrame({"open": [1.0] * 3, "high": [1.0] * 3, "low": [1.0] * 3, "close": [1.0] * 3, "volume": [1.0] * 3},
                                        index=pd.date_range("2026-01-01 09:15", periods=3, freq="15min")), True).columns))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Indicators with your own settings, for the screeners you build yourself (as Chartink lets you pick any length).
+# A column name carries its settings: sma_close_50 is the 50-bar simple average of the close, bbu_20_2p5 the upper
+# Bollinger band of 20 bars at 2.5 deviations ("p" stands for the decimal point). They are worked out only when a
+# screener asks for them, on the same candles the built-in columns use.
+import re as _re
+
+SOURCES = ("open", "high", "low", "close", "volume", "hl2", "hlc3", "ohlc4")
+_NUM = r"(\d+(?:p\d+)?)"
+PARAMS = {
+    # key: (regex after the key, label, what the numbers are)
+    "sma": (rf"_({'|'.join(SOURCES)})_{_NUM}", "SMA({src}, {0})"),
+    "ema": (rf"_({'|'.join(SOURCES)})_{_NUM}", "EMA({src}, {0})"),
+    "wma": (rf"_({'|'.join(SOURCES)})_{_NUM}", "WMA({src}, {0})"),
+    "rsi": (rf"_{_NUM}", "RSI({0})"),
+    "atr": (rf"_{_NUM}", "ATR({0})"),
+    "adx": (rf"_{_NUM}", "ADX({0})"),
+    "pdi": (rf"_{_NUM}", "+DI({0})"),
+    "mdi": (rf"_{_NUM}", "-DI({0})"),
+    "cci": (rf"_{_NUM}", "CCI({0})"),
+    "mfi": (rf"_{_NUM}", "MFI({0})"),
+    "willr": (rf"_{_NUM}", "Williams %R({0})"),
+    "roc": (rf"_{_NUM}", "Rate of change({0})"),
+    "stochk": (rf"_{_NUM}_{_NUM}", "Stochastic %K({0}, {1})"),
+    "stochd": (rf"_{_NUM}_{_NUM}_{_NUM}", "Stochastic %D({0}, {1}, {2})"),
+    "bbu": (rf"_{_NUM}_{_NUM}", "upper Bollinger band({0}, {1})"),
+    "bbl": (rf"_{_NUM}_{_NUM}", "lower Bollinger band({0}, {1})"),
+    "bbm": (rf"_{_NUM}", "middle Bollinger band({0})"),
+    "supertrend": (rf"_{_NUM}_{_NUM}", "Supertrend({0}, {1})"),
+    "maxhigh": (rf"_{_NUM}", "highest high of {0} bars"),
+    "minlow": (rf"_{_NUM}", "lowest low of {0} bars"),
+    "maxclose": (rf"_{_NUM}", "highest close of {0} bars"),
+    "minclose": (rf"_{_NUM}", "lowest close of {0} bars"),
+    "volsma": (rf"_{_NUM}", "{0}-bar average volume"),
+    "macd": (rf"_{_NUM}_{_NUM}", "MACD line({0}, {1})"),
+    "macds": (rf"_{_NUM}_{_NUM}_{_NUM}", "MACD signal({0}, {1}, {2})"),
+    "macdh": (rf"_{_NUM}_{_NUM}_{_NUM}", "MACD histogram({0}, {1}, {2})"),
+    "obv": ("", "on-balance volume"),
+    "chgpct": ("", "change % from the bar before"),
+}
+_PARAM_RE = _re.compile(r"^(" + "|".join(sorted(PARAMS, key=len, reverse=True)) + r")(.*)$")
+MAX_LEN = 500
+
+
+def _n(s):
+    return float(s.replace("p", ".")) if "p" in s else int(s)
+
+
+def parse_param(field):
+    """(kind, source or None, [numbers]) for a column with settings, or None when the name is not one."""
+    m = _PARAM_RE.match(field or "")
+    if not m:
+        return None
+    kind, rest = m.group(1), m.group(2)
+    pat = PARAMS[kind][0]
+    mm = _re.fullmatch(pat, rest)
+    if not mm:
+        return None
+    g = list(mm.groups())
+    src = g.pop(0) if kind in ("sma", "ema", "wma") else None
+    nums = [_n(x) for x in g]
+    if any((isinstance(v, int) and not 1 <= v <= MAX_LEN) or (isinstance(v, float) and not 0 < v <= 50) for v in nums):
+        return None
+    return kind, src, nums
+
+
+def is_param(field):
+    return parse_param(field) is not None
+
+
+def param_label(field):
+    p = parse_param(field)
+    if not p:
+        return field
+    kind, src, nums = p
+    return PARAMS[kind][1].format(*[f"{v:g}" if isinstance(v, float) else v for v in nums], src=src)
+
+
+def param_name(kind, *nums, src=None):
+    """The column name for an indicator and its settings: param_name("sma", 50, src="close") -> "sma_close_50"."""
+    parts = [kind] + ([src] if src else []) + [str(v).replace(".", "p") if isinstance(v, float) and v != int(v) else str(int(v)) for v in nums]
+    name = "_".join(parts)
+    if not is_param(name):
+        raise ValueError(f"not a known indicator with these settings: {name}")
+    return name
+
+
+def _src(t, src):
+    o, h, l, c, v = (t[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close", "volume"))
+    return {"open": o, "high": h, "low": l, "close": c, "volume": v, "hl2": (h + l) / 2, "hlc3": (h + l + c) / 3, "ohlc4": (o + h + l + c) / 4}[src]
+
+
+def _wma(x, n):
+    out = np.full(len(x), np.nan)
+    if len(x) >= n:
+        w = np.arange(1, n + 1, dtype=float)
+        out[n - 1:] = _sw(x, n) @ w / w.sum()
+    return out
+
+
+def _tr(h, l, c):
+    pc = np.r_[np.nan, c[:-1]]
+    tr = np.fmax(np.fmax(h - l, np.abs(h - pc)), np.abs(l - pc))
+    tr[0] = h[0] - l[0]
+    return tr
+
+
+def param_column(field, t):
+    """The values of a column with settings for an indicator table `t` (which has open, high, low, close, volume)."""
+    kind, src, nums = parse_param(field)
+    h, l, c, v = (t[k].to_numpy(dtype=float) for k in ("high", "low", "close", "volume"))
+    mx, mn, mean = np.max, np.min, np.mean
+    with np.errstate(divide="ignore", invalid="ignore"):
+        if kind == "sma":
+            return _roll(_src(t, src), nums[0], mean)
+        if kind == "ema":
+            return _ema(_src(t, src), nums[0])
+        if kind == "wma":
+            return _wma(_src(t, src), nums[0])
+        if kind == "rsi":
+            return _rsi(c, nums[0])
+        if kind == "atr":
+            return _wilder(_tr(h, l, c), nums[0])
+        if kind in ("adx", "pdi", "mdi"):
+            p, m, a = _dmi(h, l, c, nums[0])
+            return {"adx": a, "pdi": p, "mdi": m}[kind]
+        if kind == "cci":
+            tp = (h + l + c) / 3
+            n = nums[0]
+            sma = _roll(tp, n, mean)
+            md = np.full(len(tp), np.nan)
+            if len(tp) >= n:
+                w = _sw(tp, n)
+                md[n - 1:] = np.mean(np.abs(w - w.mean(axis=1, keepdims=True)), axis=1)
+            return (tp - sma) / (0.015 * np.where(md == 0, np.nan, md))
+        if kind == "mfi":
+            n = nums[0]
+            tp = (h + l + c) / 3
+            d = np.r_[np.nan, np.diff(tp)]
+            pos = np.where(d > 0, tp * v, 0.0)
+            neg = np.where(d < 0, tp * v, 0.0)
+            pos[0] = neg[0] = np.nan
+            sp, sn = _roll(pos, n, np.sum), _roll(neg, n, np.sum)
+            return np.where(sn == 0, 100.0, 100 - 100 / (1 + sp / np.where(sn == 0, np.nan, sn)))
+        if kind == "willr":
+            n = nums[0]
+            hh, ll = _roll(h, n, mx), _roll(l, n, mn)
+            return -100 * (hh - c) / np.where(hh == ll, np.nan, hh - ll)
+        if kind == "roc":
+            p = _shift(c, nums[0])
+            return 100 * (c - p) / p
+        if kind in ("stochk", "stochd"):
+            n, k = nums[0], nums[1]
+            hh, ll = _roll(h, n, mx), _roll(l, n, mn)
+            raw = 100 * (c - ll) / np.where(hh == ll, np.nan, hh - ll)
+            kk = _roll(raw, k, mean) if k > 1 else raw
+            return kk if kind == "stochk" else _roll(kk, nums[2], mean)
+        if kind in ("bbu", "bbl", "bbm"):
+            n = nums[0]
+            m = _roll(c, n, mean)
+            if kind == "bbm":
+                return m
+            sd = _roll(c, n, np.std)
+            return m + nums[1] * sd if kind == "bbu" else m - nums[1] * sd
+        if kind == "supertrend":
+            return _supertrend(h, l, c, nums[0], float(nums[1]))
+        if kind == "maxhigh":
+            return _roll(h, nums[0], mx)
+        if kind == "minlow":
+            return _roll(l, nums[0], mn)
+        if kind == "maxclose":
+            return _roll(c, nums[0], mx)
+        if kind == "minclose":
+            return _roll(c, nums[0], mn)
+        if kind == "volsma":
+            return _roll(v, nums[0], mean)
+        if kind == "macd":
+            return _ema(c, nums[0]) - _ema(c, nums[1])
+        if kind in ("macds", "macdh"):
+            m = _ema(c, nums[0]) - _ema(c, nums[1])
+            s = _ewm(m, 2 / (nums[2] + 1), nums[2])
+            return s if kind == "macds" else m - s
+        if kind == "obv":
+            d = np.sign(np.r_[0.0, np.diff(c)])
+            return np.cumsum(d * v)
+        if kind == "chgpct":
+            p = _shift(c, 1)
+            return 100 * (c - p) / p
+    raise ValueError(field)
+
+
+def _supertrend(h, l, c, n, k):
+    """Supertrend line (as TradingView draws it): below price in an uptrend, above it in a downtrend."""
+    atr = _wilder(_tr(h, l, c), n)
+    mid = (h + l) / 2
+    up_b, dn_b = mid + k * atr, mid - k * atr
+    out = np.full(len(c), np.nan)
+    pu = pd_ = prev = None
+    for i in range(len(c)):
+        if np.isnan(atr[i]):
+            continue
+        u, d = up_b[i], dn_b[i]
+        pc = c[i - 1] if i else np.nan
+        if pd_ is not None:
+            d = d if (d > pd_ or pc < pd_) else pd_
+        if pu is not None:
+            u = u if (u < pu or pc > pu) else pu
+        if prev is None:
+            up = False
+        elif prev == pu:
+            up = c[i] > u
+        else:
+            up = not (c[i] < d)
+        out[i] = d if up else u
+        pu, pd_, prev = u, d, out[i]
+    return out

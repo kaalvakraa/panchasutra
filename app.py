@@ -362,18 +362,13 @@ def search(q):
 
 
 def chart(sym, tf):
-    rng = {"1m": "5d", "5m": "1mo", "15m": "60d", "60m": "2y", "1d": "5y"}[tf]
+    from lab import charttf as TF
+    tf = TF.norm(tf)
     y = sym if sym.startswith("^") else sym + ".NS"
-    d = M.get_json(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(y)}?interval={tf}&range={rng}")["chart"]["result"][0]
-    o = d["indicators"]["quote"][0]
-    df = pd.DataFrame({k: o[k] for k in ("open", "high", "low", "close", "volume")},
-                      index=pd.to_datetime(d["timestamp"], unit="s", utc=True)).dropna(subset=["open", "high", "low", "close"])
-    df["volume"] = df["volume"].fillna(0)
-    rd = smc.read(df, 2 if tf in ("1m", "5m") else 3) if len(df) >= 30 else None
-    m = d["meta"]
+    df, m = TF.yahoo(y, tf, M.get_json)
+    rd = smc.read(df, TF.smc_window(tf)) if len(df) >= 30 else None
     return {"sym": sym, "tf": tf, "ltp": m.get("regularMarketPrice"), "prev": m.get("chartPreviousClose"), "time": m.get("regularMarketTime"),
-            "candles": [{"time": int(t.timestamp()), "open": r.open, "high": r.high, "low": r.low, "close": r.close, "volume": r.volume} for t, r in df.iterrows()],
-            "read": rd}
+            "candles": TF.candles(df), "read": rd}
 
 
 def tick(syms):
@@ -391,6 +386,10 @@ _GZ_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; chars
 
 def _gzip(body):
     return gzip.compress(body, compresslevel=5, mtime=0)
+
+
+# the few questions that carry more than 100 KB: the PDF's page pictures and the candles a Pine script runs on
+BIG_BODIES = {"/api/ps/pdf": 30_000_000, "/api/ps/pine/run": 3_000_000}
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -541,7 +540,8 @@ class Handler(SimpleHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = -1
-        if not 0 <= n <= 100000:                    # unreadable or too big: answer and drop the connection
+        limit = BIG_BODIES.get(u.path, 100000)
+        if not 0 <= n <= limit:                     # unreadable or too big: answer and drop the connection
             self.close_connection = True
             left = n if n <= 2_000_000 else 0         # read and drop a body of up to 2 MB first, so the sender gets
             while left > 0:                           # the answer (Windows resets a socket closed with unread data)
@@ -634,6 +634,13 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json({"error": "indices have no company report"})
                 return self.send_json(RS.report(sym, fresh=q.get("fresh") == "1"))
             # Strategy Lab
+            if u.path == "/api/lab/trades" and q.get("strat") == "ai_intraday":     # the AI intraday model (stocks)
+                from ps import ai_intraday as AI
+                sym = q.get("sym", "").upper()
+                if not sym or sym in LV.B.INDICES:
+                    return self.send_json({"sym": sym, "ai": True, "strat": "AI intraday", "trades": [],
+                                           "note": "The AI intraday model reads stocks; indices have the Nifty intraday system."})
+                return self.send_json(AI.trades_for(sym))
             if u.path == "/api/lab/trades":
                 sym = q.get("sym", "NIFTY").upper()
                 if sym not in LV.B.INDICES:          # stocks: swing system only

@@ -166,6 +166,21 @@ class Fake {
             {'name': 'get_quote', 'description': 'Delayed quote', 'inputs': []},
           ],
         };
+      } else if (p == '/api/ps/screeners/parse') {
+        return http.Response(jsonEncode(fixture('ps_screener_parse')), 200, headers: {'content-type': 'application/json; charset=utf-8'});
+      } else if (p == '/api/ps/screeners/test') {
+        body = {
+          'ok': true,
+          'matches': [
+            {'symbol': 'TCS', 'close': 4110.0, 'conditions': []}
+          ],
+          'count': 1,
+          'checked': 180,
+          'missing': 0,
+          'scan': 'eod',
+          'timeframe': '1d',
+        };
+        return http.Response(jsonEncode(body), 200, headers: {'content-type': 'application/json; charset=utf-8'});
       } else if (p == '/api/ps/connectors/call') {
         body = {'ok': true, 'text': 'RELIANCE close 1,512.40', 'data': null};
         return http.Response(jsonEncode(body), 200, headers: {'content-type': 'application/json; charset=utf-8'});
@@ -197,6 +212,8 @@ class Fake {
             },
           },
         '/api/ps/filters' => fixture('ps_filters'),
+        '/api/ps/screeners/catalog' => fixture('ps_screener_catalog'),
+        '/api/ps/screeners' => {'screeners': [], 'limit': 50},
         '/api/ps/ledger' => {
             'filters': {
               '1': {'signals': 42, 'resolved': 40, 'started': 31, 'win_rate': 55, 'avg_r': 0.21, 'expectancy': 0.21},
@@ -344,7 +361,16 @@ void main() {
     expect(find.text('polled'), findsOneWidget);
     expect(find.text('STOCK'), findsOneWidget);                       // column labels
     expect(find.text('1 condition'), findsOneWidget);
+    // the stock's name opens its chart window; the rest of the row opens the details
     await t.tap(find.text('TCS'));
+    await t.pumpAndSettle();
+    expect(find.text('TCS chart'), findsOneWidget);
+    expect(find.textContaining('#1 Opening range breakout', findRichText: true), findsWidgets);
+    expect(find.textContaining('opens inside the app on Windows'), findsOneWidget);
+    await t.tap(find.byTooltip('Close the chart'));
+    await t.pumpAndSettle();
+    expect(find.text('TCS chart'), findsNothing);
+    await t.tapAt(t.getCenter(find.text('TCS')) + const Offset(260, 0));
     await t.pumpAndSettle();
     expect(find.text('Self-healing marked this signal: broker and Yahoo prices 4.0% apart.'), findsOneWidget);
     expect(find.textContaining('Close > first 15-minute high'), findsOneWidget);
@@ -459,7 +485,7 @@ void main() {
     expect(find.text('sampled'), findsOneWidget);
     expect(find.text('Cash long'), findsOneWidget);
     expect(find.textContaining('1 dropped after checking'), findsOneWidget);
-    await t.tap(find.text('TCS').first);
+    await t.tapAt(t.getCenter(find.text('TCS').first) + const Offset(260, 0));
     await t.pumpAndSettle();
     expect(find.text('Ex-dividend tomorrow'), findsOneWidget);
     expect(find.textContaining('First seen 15 Dec, 3:20 PM'), findsOneWidget);
@@ -604,6 +630,47 @@ void main() {
     expect(fake.posts['/api/ps/paper/settings']!['slippage'], 'auto');
   });
 
+  testWidgets('add a screener: build it with rows or paste it from Chartink, try it, save it', (t) async {
+    final (_, fake) = await pumpApp(t);
+    await t.tap(find.text('28 filters'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Add screener'));
+    await t.pumpAndSettle();
+    expect(find.text('Add a screener'), findsOneWidget);
+    expect(find.text('daily RSI(14) crossed above 60'), findsOneWidget);       // the first row, in words
+    await t.enterText(find.widgetWithText(TextField, 'Name of the screener'), 'RSI pop');
+    await t.tap(find.text('Try it now'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('1 stock matches right now (180 checked'), findsOneWidget);
+    expect(find.text('TCS'), findsOneWidget);
+    await t.tap(find.text('Save screener'));
+    await t.pumpAndSettle();
+    final d = fake.posts['/api/ps/screeners/save']!['definition'] as Map;
+    expect(d['title'], 'RSI pop');
+    expect(d['all'], [
+      {'field': 'd.rsi_14', 'op': 'crosses_above', 'ref': 60.0}
+    ]);
+    expect(d['bias'], 'bull');
+    expect(find.text('Add a screener'), findsNothing);
+    // a Chartink scan clause is read into the same rows
+    await t.tap(find.text('Add screener'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Paste from Chartink'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).last, '( {cash} ( latest close > latest sma( latest close , 200 ) and latest rsi( 14 ) crossed above 60 ) )');
+    await t.tap(find.text('Read it'));
+    await t.pumpAndSettle();
+    expect(fake.posts['/api/ps/screeners/parse']!['text'], contains('latest sma( latest close , 200 )'));
+    expect(find.textContaining('Read 2 conditions'), findsOneWidget);
+    expect(find.text('daily close greater than daily Simple moving average(close, 200)'), findsOneWidget);
+    await t.tap(find.text('Save screener'));
+    await t.pumpAndSettle();
+    final d2 = fake.posts['/api/ps/screeners/save']!['definition'] as Map;
+    expect(d2['universe'], 'nse_cash');
+    expect((d2['all'] as List).first, {'field': 'd.close', 'op': '>', 'ref': 'd.sma_close_200'});
+    expect(d2['chartink'], contains('{cash}'));
+  });
+
   testWidgets('page down and the arrow keys scroll the list on screen', (t) async {
     await pumpApp(t);
     await t.tap(find.text('28 filters'));
@@ -642,6 +709,9 @@ void main() {
     await t.tap(find.text('TCS'));
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);
+    expect(find.text('TCS chart'), findsOneWidget);                  // the chart window fits the small window too
+    await t.tap(find.byTooltip('Close the chart'));
+    await t.pumpAndSettle();
     await t.tap(find.byTooltip('Paper trade TCS with the suggested prices or your own').first);
     await t.pumpAndSettle();
     expect(find.text('Paper trade TCS'), findsOneWidget);

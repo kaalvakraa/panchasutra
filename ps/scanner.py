@@ -64,11 +64,18 @@ def filters(all_=False):
             f = {**E.apply_fix(f), "enabled": f["enabled"], "fixed": True}
         if all_ or f["enabled"]:
             out.append(f)
+    from . import userfilters as UF          # the screeners you built yourself
+    for f in UF.load():
+        f = dict(f)
+        f["enabled"] = f["id"] not in st["disabled"]
+        f["fixed"] = False
+        if all_ or f["enabled"]:
+            out.append(f)
     return out
 
 
 def _base_tf(f):
-    return {"15m": "m15", "1h": "h1"}.get(f["timeframe"], "d")
+    return {"5m": "m5", "15m": "m15", "30m": "m30", "1h": "h1"}.get(f["timeframe"], "d")
 
 
 class NotOutYet(RuntimeError):
@@ -150,8 +157,8 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
                 bt = base.index[-1] if base is not None and len(base) else None
                 det = {"conditions": [{"text": c["text"], "values": c["values"]} for c in r["conditions"]],
                        "close": st["close"], "bar_time": str(bt) if bt is not None else None}
-                if kind == "intraday" and bt is not None and f["timeframe"] in ("15m", "1h"):
-                    end = D.bar_end(_ist(bt), 15 if f["timeframe"] == "15m" else 60)
+                if kind == "intraday" and bt is not None and f["timeframe"] in BAR_MIN:
+                    end = D.bar_end(_ist(bt), BAR_MIN[f["timeframe"]])
                     det["bar_close"] = str(end)
                     det["forming"] = bool(_ist(now) < end)
                 hits.append({"filter_id": f["id"], "symbol": sym, "bias": f["bias"], "rank_value": rank, "details": det})
@@ -212,8 +219,11 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
             "seconds": round(time.time() - started, 1)}
 
 
-STALE = {"m15": pd.Timedelta(minutes=30), "h1": pd.Timedelta(minutes=90)}           # forming candles counted
-STALE_CLOSED = {"m15": pd.Timedelta(minutes=45), "h1": pd.Timedelta(minutes=135)}   # closed candles only: one bar older
+BAR_MIN = {"5m": 5, "15m": 15, "30m": 30, "1h": 60}
+STALE = {"m5": pd.Timedelta(minutes=10), "m15": pd.Timedelta(minutes=30), "m30": pd.Timedelta(minutes=60),
+         "h1": pd.Timedelta(minutes=90)}                                               # forming candles counted
+STALE_CLOSED = {"m5": pd.Timedelta(minutes=15), "m15": pd.Timedelta(minutes=45), "m30": pd.Timedelta(minutes=90),
+                "h1": pd.Timedelta(minutes=135)}                                       # closed candles only: one bar older
 
 
 def _stale_limits(now, today, early=False):
@@ -330,6 +340,12 @@ def run_now(kind, log=print, refresh=True):
                 from . import ledger as LED
                 LED.STATE["error"] = f"could not settle outcomes: {e}"[:200]
                 log(f"panchasutra: signal ledger: {e}")
+            try:                       # the AI intraday model learns again once a week, after the close
+                from . import ai_intraday as AI
+                if AI.due():
+                    AI.train_in_background(log=log)
+            except Exception as e:
+                log(f"panchasutra: AI intraday: {e}")
         ERRORS[kind] = None
         return res
     except Exception as e:

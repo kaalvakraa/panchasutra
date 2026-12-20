@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
 import '../scroll.dart';
+import '../stock_window.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../trade.dart';
@@ -299,6 +300,7 @@ class _ScanScreenState extends State<ScanScreen> {
       open: opened.contains(key),
       onTap: () => setState(() => opened.contains(key) ? opened.remove(key) : opened.add(key)),
       onTrade: () => trade(r.hit!, g),
+      sub: '${widget.kind == 'eod' ? 'End of day' : 'Intraday'} · #${g['id']} ${g['title']}',
     );
   }
 }
@@ -447,9 +449,9 @@ class _GroupHeading extends StatelessWidget {
 }
 
 class _HitRow extends StatelessWidget {
-  const _HitRow(this.h, {this.rankBy, this.quote, required this.open, required this.onTap, required this.onTrade});
+  const _HitRow(this.h, {this.rankBy, this.quote, required this.open, required this.onTap, required this.onTrade, this.sub});
   final Map<String, dynamic> h;
-  final String? rankBy;
+  final String? rankBy, sub;
   final Map<String, dynamic>? quote;
   final bool open;
   final VoidCallback onTap, onTrade;
@@ -502,7 +504,7 @@ class _HitRow extends StatelessWidget {
                       children: [
                         Padding(
                           padding: const EdgeInsets.only(right: Gap.sm),
-                          child: Text('${h['symbol']}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                          child: StockLink('${h['symbol']}', sub: sub, style: const TextStyle(fontWeight: FontWeight.w600)),
                         ),
                         if (plan != null) Pill(sell ? 'sell' : 'buy', color: sell ? Palette.bear : Palette.bull),
                         if (quote == null) SourcePill('${h['symbol']}'),

@@ -17,7 +17,7 @@ from . import store as S
 from . import tradable as TR
 from . import xai as XAI
 
-TFL = {"15m": "15-minute", "1h": "1-hour", "1d": "daily"}
+TFL = {"5m": "5-minute", "15m": "15-minute", "30m": "30-minute", "1h": "1-hour", "1d": "daily", "1wk": "weekly", "1mo": "monthly"}
 
 
 def status():
@@ -61,6 +61,9 @@ def jobs():
         if SC.RUNNING[k]:
             p = SC.PROGRESS[k]
             add(f"scan-{k}", label, p["done"], p["total"] or 1)
+    from . import ai_intraday as AI
+    if AI.STATE.get("training"):
+        add("ai", f"Training the AI intraday model ({AI.STATE.get('progress') or 'starting'})", AI.STATE.get("done", 0), AI.STATE.get("total", 0) or 1)
     if XAI.STATE.get("training"):
         add("train", f"Training the explanation model ({XAI.STATE['training']})", XAI.STATE.get("done", 0), XAI.STATE.get("total", 0) or 1)
     return out
@@ -72,11 +75,16 @@ def filter_list():
         out.append({"id": f["id"], "title": f["title"], "name": f["name"], "bias": f["bias"], "scan": f["scan"], "timeframe": TFL.get(f["timeframe"], f["timeframe"]),
                     "universe": "F&O stocks" if f["universe"] == "fno_stocks" else "NSE cash (Nifty 500 + F&O)", "enabled": f["enabled"],
                     "in_score": f.get("in_score", True), "note": f.get("note"), "fixed": f.get("fixed", False), "source": f.get("source"),
-                    "conditions": [_cond_text(c) for c in f["all"]], "problems": E.validate(f, SC.FIELDS)})
+                    "conditions": [_cond_text(c) for c in f["all"]] + [f"one of: {_cond_text(c)}" for c in f.get("any") or []],
+                    "problems": E.validate(f, SC.FIELDS), "custom": bool(f.get("custom"))})
     return out
 
 
 def _cond_text(c):
+    if c.get("op") in E.CROSS or c.get("op") == "==":
+        r = E.describe(c["ref"]) if isinstance(c["ref"], str) else f"{c['ref']:g}"
+        m = f"{c['mult']:g} x " if c.get("mult") else ""
+        return f"{E.describe(c['field'])} {E.OP_WORD[c['op']]} {m}{r}"
     if "sequence" in c:
         return f"{E.describe(c['sequence'])} {'rising' if c['direction'] == 'rising' else 'falling'} {c['steps']} bars in a row, from bar {c.get('from', 0)}"
     ref = c["ref"]
@@ -216,6 +224,21 @@ def get(path, q):
         except ValueError:
             raise ValueError("filter_id and n must be whole numbers")
         return {"signals": LED.signals(fid, n)}
+    if path == "/api/ps/ai":
+        from . import ai_intraday as AI
+        return AI.status()
+    if path == "/api/ps/screeners/catalog":
+        from . import userfilters as UF
+        return UF.catalog()
+    if path == "/api/ps/screeners":
+        from . import userfilters as UF
+        return {"screeners": [UF.view(f) for f in UF.load()], "limit": UF.MAX_SCREENERS}
+    if path == "/api/ps/notes":
+        from . import notes as NOTES
+        return NOTES.get(q.get("symbol") or q.get("sym") or "")
+    if path == "/api/ps/pine":
+        from . import pinestore as PS_
+        return PS_.listing()
     if path == "/api/ps/why":
         kind, sym = q.get("kind", "eod"), q.get("symbol", "").upper()
         if kind not in ("eod", "intraday", "combined") or not sym:
@@ -295,9 +318,51 @@ def post(path, body):
         if not isinstance(raw, list):
             raise ValueError("Send the stocks to stream as a list.")
         return {"ok": True, "list": AN.set_stream_list(raw)}
+    if path == "/api/ps/ai/train":
+        from . import ai_intraday as AI
+        return {"ok": True, "started": AI.train_in_background()}
+    if path.startswith("/api/ps/screeners/"):
+        return _screeners(path, body)
+    if path in ("/api/ps/notes", "/api/ps/pdf"):
+        from . import notes as NOTES
+        return NOTES.save(body) if path == "/api/ps/notes" else NOTES.export_pdf(body)
+    if path.startswith("/api/ps/pine/"):
+        from . import pinestore as PS_
+        return PS_.post(path, body)
     if path == "/api/ps/train-explainer":
         if XAI.STATE["training"]:
             return {"ok": True, "busy": True}
         threading.Thread(target=XAI.train_due, kwargs={"force": True}, daemon=True).start()
         return {"ok": True, "started": True}
+    return None
+
+
+def _screeners(path, body):
+    """Your own screeners: read a Chartink clause, try one on today's prices, save, delete."""
+    from . import userfilters as UF
+    if path == "/api/ps/screeners/parse":
+        try:
+            defn = UF.from_chartink(body.get("text") or "", body.get("title"), body.get("bias"))
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "definition": defn, "view": UF.view(defn)}
+    if path == "/api/ps/screeners/test":
+        try:
+            defn = UF.from_chartink(body["text"], body.get("title") or "Test") if body.get("text") else UF.normalize(body.get("definition") or body)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, **UF.preview(defn)}
+    if path == "/api/ps/screeners/save":
+        try:
+            src = body.get("definition") or body
+            if body.get("text") and not src.get("all"):
+                src = {**UF.from_chartink(body["text"], body.get("title"), body.get("bias")), "id": body.get("id"),
+                       "in_score": body.get("in_score", False), "universe": body.get("universe") or None}
+                src = {k: v for k, v in src.items() if v is not None}
+            defn = UF.save(src)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "screener": UF.view(defn)}
+    if path == "/api/ps/screeners/delete":
+        return {"ok": UF.delete(body.get("id"))}
     return None
