@@ -82,7 +82,7 @@ def paper(monkeypatch, tmp_path):
     prices = {}
 
     def quote(sym, fetch=False):
-        return {"ltp": prices[sym], "prev": None, "t": 1.0, "src": "polled"} if sym in prices else None
+        return {"ltp": prices[sym], "prev": None, "t": 1.0, "src": "live"} if sym in prices else None
 
     monkeypatch.setattr(P, "broker_quote", quote)
     monkeypatch.setattr(P, "quote", quote)
@@ -101,7 +101,7 @@ def test_market_order_fills_now_and_pnl_follows_the_price(paper):
     assert t["status"] == "open" and t["fill_price"] == 3500.0
     paper["TCS"] = 3512.5
     v = P.view()
-    assert v["open"][0]["pnl"] == 125.0 and v["open"][0]["src"] == "polled"
+    assert v["open"][0]["pnl"] == 125.0 and v["open"][0]["src"] == "live"
     assert v["totals"]["unrealized"] == 125.0 and v["totals"]["invested"] == 35000.0
 
 

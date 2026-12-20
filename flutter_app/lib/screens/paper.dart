@@ -140,6 +140,8 @@ class _PaperScreenState extends State<PaperScreen> {
     final s = (data?['settings'] as Map?) ?? const {};
     final cap = TextEditingController(text: '${(s['capital'] as num? ?? 100000).round()}');
     final risk = TextEditingController(text: '${s['risk_pct'] ?? 1}');
+    final maxPos = TextEditingController(text: '${s['max_position_pct'] ?? 20}');
+    final cutoff = TextEditingController(text: '${s['intraday_cutoff'] ?? '15:15'}');
     var costs = s['costs'] != false;
     var slip = '${s['slippage'] ?? 'auto'}' != 'off';
     final asOf = '${data?['costs_as_of'] ?? ''}';
@@ -157,6 +159,16 @@ class _PaperScreenState extends State<PaperScreen> {
                   controller: risk,
                   decoration: const InputDecoration(
                       labelText: 'Risk per trade', suffixText: '%', helperText: "The suggested quantity loses this share of the capital if the stop is hit")),
+              const SizedBox(height: Gap.md),
+              TextField(
+                  controller: maxPos,
+                  decoration: const InputDecoration(
+                      labelText: 'Largest position', suffixText: '% of capital', helperText: 'No suggested quantity costs more than this')),
+              const SizedBox(height: Gap.md),
+              TextField(
+                  controller: cutoff,
+                  decoration: const InputDecoration(
+                      labelText: 'Last intraday paper trade', helperText: 'No new intraday paper trades after this time (they close at 15:20)')),
               const SizedBox(height: Gap.md),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -183,11 +195,20 @@ class _PaperScreenState extends State<PaperScreen> {
     );
     if (ok == true) {
       await act('/api/ps/paper/settings',
-          {'capital': cap.text.replaceAll(',', '').trim(), 'risk_pct': risk.text.trim(), 'costs': costs, 'slippage': slip ? 'auto' : 'off'},
+          {
+            'capital': cap.text.replaceAll(',', '').trim(),
+            'risk_pct': risk.text.trim(),
+            'max_position_pct': maxPos.text.trim(),
+            'intraday_cutoff': cutoff.text.trim(),
+            'costs': costs,
+            'slippage': slip ? 'auto' : 'off',
+          },
           'Saved. Suggested quantities now use these numbers.');
     }
     cap.dispose();
     risk.dispose();
+    maxPos.dispose();
+    cutoff.dispose();
   }
 
   Future<void> exportCsv() async {
@@ -347,10 +368,15 @@ class _PaperScreenState extends State<PaperScreen> {
   List<Widget> _pendingRow(ThemeData t, Map<String, dynamic> tr) => [
         _stock(t, tr),
         Text('${tr['qty']}', style: const TextStyle(fontFeatures: tabular)),
-        Text(fmtNum(tr['price']), style: const TextStyle(fontFeatures: tabular)),
+        Text(tr['price'] == null ? 'market' : fmtNum(tr['price']), style: const TextStyle(fontFeatures: tabular)),
         _live(t, tr),
-        Text(tr['away_pct'] == null ? '' : '${fmtNum((tr['away_pct'] as num).abs())}% ${(tr['away_pct'] as num) >= 0 ? 'above' : 'below'}',
-            style: t.textTheme.bodySmall),
+        tr['wait'] != null
+            ? Tooltip(
+                message: 'Orders fill only on a live price or a polled one at most a minute old, never on a delayed or last-close price.',
+                child: Text('${tr['wait']}', style: t.textTheme.bodySmall?.copyWith(color: Palette.warn)),
+              )
+            : Text(tr['away_pct'] == null ? '' : '${fmtNum((tr['away_pct'] as num).abs())}% ${(tr['away_pct'] as num) >= 0 ? 'above' : 'below'}',
+                style: t.textTheme.bodySmall),
         Text(fmtNum(tr['stop']), style: const TextStyle(color: Palette.bear, fontFeatures: tabular)),
         Text(fmtNum(tr['target']), style: const TextStyle(color: Palette.bull, fontFeatures: tabular)),
         Wrap(alignment: WrapAlignment.end, crossAxisAlignment: WrapCrossAlignment.center, children: [

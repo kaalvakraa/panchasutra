@@ -28,7 +28,7 @@ def book(monkeypatch, tmp_path):
 
     def q(sym, fetch=False):
         v = quotes.get(sym)
-        return dict(v, t=DAY.timestamp(), src="polled", prev=None) if v else None
+        return dict(v, t=DAY.timestamp(), src="live", prev=None) if v else None
 
     monkeypatch.setattr(P, "broker_quote", q)
     monkeypatch.setattr(P, "quote", q)
@@ -184,3 +184,73 @@ def test_backup_once_a_day_and_csv_export(book):
     text = path.read_text(encoding="utf-8")
     assert text.splitlines()[0].startswith("id,symbol,side")
     assert "'=HYPERLINK(1)" in text                   # a spreadsheet will not run it
+
+
+# ---------------------------------------------------------------- F13: fresh prices only; F6: the intraday cutoff
+def test_a_market_order_on_a_delayed_price_waits_for_a_live_one(book, monkeypatch):
+    book["AAA"] = {"ltp": 100.0, "high": 101.0, "low": 99.0, "open": 99.5}
+    real = P.broker_quote
+    monkeypatch.setattr(P, "broker_quote", lambda s: None)                           # only Yahoo's delayed price
+    monkeypatch.setattr(P, "quote", lambda s, fetch=False: {"ltp": 100.0, "t": DAY.timestamp(), "src": "delayed", "prev": None})
+    t = P.place({"symbol": "AAA", "side": "buy", "qty": 10})
+    assert t["status"] == "pending" and t["wait"] == P.WAIT_LIVE
+    P.step(DAY)
+    assert P._find(t["id"])["status"] == "pending"
+    monkeypatch.setattr(P, "broker_quote", real)                                     # the broker's stream comes back
+    P.step(DAY)
+    tr = P._find(t["id"])
+    assert tr["status"] == "open" and tr["fill_price"] == 100.0 and "wait" not in tr
+
+
+def test_polled_prices_fill_only_while_a_minute_old_and_say_so(book, monkeypatch):
+    now = {"t": 1_000_000.0}
+    monkeypatch.setattr(P, "_now", lambda: now["t"])
+    q = {"ltp": 100.0, "src": "polled", "recv": now["t"] - 30, "t": now["t"] - 30, "prev": None, "high": 101.0, "low": 99.0}
+    monkeypatch.setattr(P, "broker_quote", lambda s: dict(q))
+    monkeypatch.setattr(P, "quote", lambda s, fetch=False: dict(q))
+    t = P.place({"symbol": "AAA", "side": "buy", "qty": 10})
+    tr = P._find(t["id"])
+    assert tr["status"] == "open" and "Polled fill" in tr["note"]
+    q["recv"] = q["t"] = now["t"] - 61                                               # older than a minute
+    t2 = P.place({"symbol": "AAA", "side": "buy", "qty": 10})
+    assert P._find(t2["id"])["status"] == "pending"
+
+
+def test_stops_and_targets_never_trigger_on_delayed_prices(book, monkeypatch):
+    book["AAA"] = {"ltp": 100.0, "high": 101.0, "low": 99.0, "open": 99.5}
+    t = P.place({"symbol": "AAA", "side": "buy", "qty": 10, "stop": 95, "target": 110})
+    monkeypatch.setattr(P, "broker_quote", lambda s: None)
+    P._QUOTES["AAA"] = {"ltp": 90.0, "high": 101.0, "low": 89.0, "t": DAY.timestamp(), "src": "delayed"}
+    P.step(DAY)
+    assert P._find(t["id"])["status"] == "open"
+
+
+def test_the_1520_close_uses_the_last_live_price_seen(book, monkeypatch):
+    book["AAA"] = {"ltp": 100.0, "high": 101.0, "low": 99.0, "open": 99.5}
+    t = P.place({"symbol": "AAA", "side": "buy", "qty": 10})
+    book["AAA"] = {"ltp": 103.0, "high": 103.0, "low": 99.0, "open": 99.5}
+    P.step(DAY)                                                                    # checked on a live 103
+    monkeypatch.setattr(P, "broker_quote", lambda s: None)                          # the stream drops before 15:20
+    monkeypatch.setattr(P, "quote", lambda s, fetch=False: {"ltp": 80.0, "t": 1, "src": "delayed", "prev": None})
+    P.step(DAY.replace(hour=15, minute=21))
+    tr = P._find(t["id"])
+    assert tr["status"] == "closed" and tr["exit_price"] == 103.0
+
+
+def test_no_intraday_paper_ticket_after_the_cutoff(book, monkeypatch):
+    book["AAA"] = {"ltp": 100.0, "high": 101.0, "low": 99.0, "open": 99.5}
+    monkeypatch.setattr(M, "now_ist", lambda: DAY.replace(hour=15, minute=16))
+    with pytest.raises(ValueError, match="after 15:15"):
+        P.place({"symbol": "AAA", "side": "buy", "qty": 10, "product": "intraday"})
+    assert P.place({"symbol": "AAA", "side": "buy", "qty": 10, "product": "delivery"})["status"] == "open"
+    P.set_settings({"intraday_cutoff": "15:18"})
+    assert P.place({"symbol": "AAA", "side": "buy", "qty": 1, "product": "intraday"})["status"] == "open"
+
+
+def test_late_intraday_signals_are_info_only(monkeypatch):
+    from ps import api as API
+    monkeypatch.setattr(M, "is_trading_day", lambda d, hol=None: True)
+    monkeypatch.setattr(P, "settings", lambda: dict(P.DEFAULTS))
+    assert API.intraday_info_only(now=DAY.replace(hour=15, minute=10)) is None
+    msg = API.intraday_info_only(now=DAY.replace(hour=15, minute=16))
+    assert msg.startswith("Info only") and "15:15" in msg and "15:20" in msg

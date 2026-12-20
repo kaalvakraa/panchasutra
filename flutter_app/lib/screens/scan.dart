@@ -300,6 +300,7 @@ class _ScanScreenState extends State<ScanScreen> {
       open: opened.contains(key),
       onTap: () => setState(() => opened.contains(key) ? opened.remove(key) : opened.add(key)),
       onTrade: () => trade(r.hit!, g),
+      infoOnly: widget.kind == 'intraday' ? (data?['info_only'] as String?) : null,
       sub: '${widget.kind == 'eod' ? 'End of day' : 'Intraday'} · #${g['id']} ${g['title']}',
     );
   }
@@ -449,8 +450,11 @@ class _GroupHeading extends StatelessWidget {
 }
 
 class _HitRow extends StatelessWidget {
-  const _HitRow(this.h, {this.rankBy, this.quote, required this.open, required this.onTap, required this.onTrade, this.sub});
+  const _HitRow(this.h, {this.rankBy, this.quote, required this.open, required this.onTap, required this.onTrade, this.sub, this.infoOnly});
   final Map<String, dynamic> h;
+
+  /// After the intraday cutoff (15:15): why this signal is information only (no paper ticket opens).
+  final String? infoOnly;
   final String? rankBy, sub;
   final Map<String, dynamic>? quote;
   final bool open;
@@ -573,8 +577,8 @@ class _HitRow extends StatelessWidget {
                       child: Align(
                         alignment: Alignment.centerRight,
                         child: IconButton.outlined(
-                          tooltip: 'Paper trade ${h['symbol']} with the suggested prices or your own',
-                          onPressed: onTrade,
+                          tooltip: infoOnly ?? 'Paper trade ${h['symbol']} with the suggested prices or your own',
+                          onPressed: infoOnly == null ? onTrade : null,
                           visualDensity: VisualDensity.compact,
                           iconSize: 16,
                           icon: const Icon(Icons.science_outlined),
@@ -588,7 +592,8 @@ class _HitRow extends StatelessWidget {
                         builder: (context, box) {
                           // a narrow window keeps the button and drops the words around it
                           final roomy = box.maxWidth >= 200;
-                          final tip = 'Paper trade ${h['symbol']} with the suggested prices or your own';
+                          final tip = infoOnly ?? 'Paper trade ${h['symbol']} with the suggested prices or your own';
+                          final go = infoOnly == null ? onTrade : null;
                           return Row(
                             mainAxisAlignment: MainAxisAlignment.end,
                             children: [
@@ -608,18 +613,18 @@ class _HitRow extends StatelessWidget {
                                   ? Tooltip(
                                       message: tip,
                                       child: OutlinedButton.icon(
-                                        onPressed: onTrade,
+                                        onPressed: go,
                                         style: OutlinedButton.styleFrom(
                                           visualDensity: VisualDensity.compact,
                                           padding: const EdgeInsets.symmetric(horizontal: Gap.sm),
                                         ),
-                                        icon: const Icon(Icons.science_outlined, size: 16),
-                                        label: const Text('Paper trade'),
+                                        icon: Icon(go == null ? Icons.info_outline : Icons.science_outlined, size: 16),
+                                        label: Text(go == null ? 'Info only' : 'Paper trade'),
                                       ),
                                     )
                                   : IconButton.outlined(
                                       tooltip: tip,
-                                      onPressed: onTrade,
+                                      onPressed: go,
                                       visualDensity: VisualDensity.compact,
                                       iconSize: 16,
                                       icon: const Icon(Icons.science_outlined),

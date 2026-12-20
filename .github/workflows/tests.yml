@@ -67,7 +67,9 @@ jobs:
       - name: Speed benchmark now (scans, every engine answer, and Yahoo downloads the old and the new way)
         env:
           PANCHASUTRA_DATA: ${{ runner.temp }}/speed
-        run: python -m ps.speedbench --stocks 300 --yahoo 40 --json speed.json
+        run: python -m ps.speedbench --stocks 520 --yahoo 40 --json speed.json
+      - name: Live feed soak (520 symbols streaming, a full simulated day)
+        run: python -m ps.feed.soak --symbols 520 --minutes 375 --out feed-soak.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -76,3 +78,4 @@ jobs:
             soak.json
             heal.json
             speed.json
+            feed-soak.json

@@ -152,7 +152,22 @@ def scan_view(kind, scan_id=None):
                                                              "trade": TR.tag(h["symbol"], TR.side_of_bias(f["bias"]), kind, fno, extra.get(h["symbol"]),
                                                                              ADJ.recent(h["symbol"])),
                                                              "plan": PLAN.for_symbol(h["symbol"], kind, f["bias"], ps)} for h in hs]})
-    return {"scan": s, "filters": groups, "history": S.scans(kind, 30), "paper": ps}
+    out = {"scan": s, "filters": groups, "history": S.scans(kind, 30), "paper": ps}
+    if kind == "intraday":
+        out["info_only"] = intraday_info_only(ps)
+    return out
+
+
+def intraday_info_only(ps=None, now=None):
+    """After the cutoff (15:15 by default) intraday signals are shown for information only: paper trades close at
+    15:20, too soon after an entry to judge it. None before the cutoff."""
+    from sm import market as MK
+    now = now or MK.now_ist()
+    cut = PAPER.cutoff_minutes(ps)
+    if MK.is_trading_day(now.date()) and now.hour * 60 + now.minute >= cut and now.hour * 60 + now.minute < 15 * 60 + 30:
+        return (f"Info only: no new intraday paper trades after {cut // 60:02d}:{cut % 60:02d}, because intraday paper "
+                "trades close at 15:20.")
+    return None
 
 
 def _lean_side(e):

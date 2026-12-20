@@ -600,7 +600,19 @@ class PlanCard extends StatelessWidget {
           cell('Stop loss', plan['stop'], color: Palette.bear, sub: plan['risk_pct'] != null ? '${plan['risk_pct']}% risk' : null),
           cell('Target 1', plan['target1'], color: Palette.bull, sub: '1.5 : 1'),
           cell('Target 2', plan['target2'], color: Palette.bull, sub: '3 : 1'),
-          cell('Quantity', plan['qty'], rupees: false, sub: '₹${fmtNum(plan['risk_rupees'], 0)} at risk'),
+          if (plan['qty'] == null && plan['qty_note'] != null)
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Quantity', style: t.textTheme.labelSmall),
+                const SizedBox(height: 2),
+                Text('${plan['qty_note']}', style: t.textTheme.bodySmall?.copyWith(color: Palette.warn)),
+              ]),
+            )
+          else
+            cell('Quantity', plan['qty'], rupees: false,
+                sub: plan['risk_budget'] is num
+                    ? 'Risk ₹${fmtNum(plan['risk_rupees'], 0)} (${fmtNum(plan['risk_of_capital_pct'], 2)}% of ₹${fmtNum(plan['capital'], 0)})'
+                    : '₹${fmtNum(plan['risk_rupees'], 0)} at risk'),
         ]),
         const SizedBox(height: Gap.sm),
         Text('${plan['basis'] ?? ''} Not advice; for paper trading.', style: t.textTheme.bodySmall),

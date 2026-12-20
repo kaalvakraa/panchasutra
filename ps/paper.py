@@ -48,7 +48,10 @@ _LOOP = {"thread": None, "last_yahoo": {}, "restream_at": 0.0, "reconnect_at": 0
 SQUARE_OFF = (15, 20)          # intraday trades close at 15:20 IST
 YAHOO_EVERY = 15.0            # seconds between delayed quotes of one stock
 SYMBOL = re.compile(r"^[A-Z0-9][A-Z0-9&_-]{0,24}$")
-DEFAULTS = {"capital": 100000.0, "risk_pct": 1.0, "costs": True, "slippage": "auto"}
+DEFAULTS = {"capital": 100000.0, "risk_pct": 1.0, "costs": True, "slippage": "auto", "intraday_cutoff": "15:15",
+            "max_position_pct": 20.0, "capital_set": False}
+POLLED_MAX_AGE = 60.0         # a polled price may fill an order while it is at most this old
+WAIT_LIVE = "waiting for a live price"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS trades(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
@@ -246,7 +249,10 @@ def _isnum(s):
 
 
 def settings():
-    return dict(_doc()["settings"])
+    s = {**DEFAULTS, **_doc()["settings"]}
+    if not s.get("capital_set") and float(s.get("capital") or 0) != DEFAULTS["capital"]:
+        s["capital_set"] = True                    # a capital saved before this setting existed counts as set
+    return s
 
 
 def set_settings(body):
@@ -270,7 +276,24 @@ def set_settings(body):
             if body["slippage"] not in ("auto", "off"):
                 raise ValueError("slippage must be auto or off.")
             s["slippage"] = body["slippage"]
-        _event(None, "settings", **{k: body[k] for k in ("capital", "risk_pct", "costs", "slippage") if k in body})
+        if "intraday_cutoff" in body:
+            v = str(body["intraday_cutoff"]).strip()
+            try:
+                h, m = (int(x) for x in v.split(":"))
+            except ValueError:
+                raise ValueError("The intraday cutoff must be a time like 15:15.")
+            if not (9 * 60 + 15 <= h * 60 + m <= 15 * 60 + 20):
+                raise ValueError("The intraday cutoff must be from 09:15 to 15:20.")
+            s["intraday_cutoff"] = f"{h:02d}:{m:02d}"
+        if "max_position_pct" in body:
+            mp = _num(body["max_position_pct"], "largest position")
+            if not 1 <= mp <= 100:
+                raise ValueError("The largest position must be from 1% to 100% of capital.")
+            s["max_position_pct"] = mp
+        if "capital" in body:
+            s["capital_set"] = True
+        _event(None, "settings", **{k: body[k] for k in ("capital", "risk_pct", "costs", "slippage", "intraday_cutoff", "max_position_pct")
+                                    if k in body})
         _save()
         return dict(s)
 
@@ -306,6 +329,34 @@ def broker_quote(sym):
         return None
     return {"ltp": float(v["ltp"]), "prev": v.get("prev"), "t": v.get("t") or _now(), "src": "live" if v.get("src") == "stream" else "polled",
             "high": v.get("high"), "low": v.get("low"), "open": v.get("open"), "recv": v.get("rt"), "via": v.get("via")}
+
+
+def fresh(q, now=None):
+    """Fills, stops and targets use fresh prices only: a live (streamed) price, or a polled one at most 60 s old.
+    Never a delayed (Yahoo) or last-close price."""
+    if not q:
+        return False
+    now = now or _now()
+    if q.get("src") == "live":
+        return True
+    if q.get("src") == "polled":
+        return now - float(q.get("recv") or q.get("t") or 0) <= POLLED_MAX_AGE
+    return False
+
+
+def fresh_quote(sym, now=None):
+    q = broker_quote(sym)
+    return q if fresh(q, now) else None
+
+
+def cutoff_minutes(s=None):
+    """The time after which no intraday paper ticket opens (default 15:15), in minutes after midnight."""
+    v = str((s or settings()).get("intraday_cutoff") or "15:15")
+    try:
+        h, m = (int(x) for x in v.split(":"))
+        return h * 60 + m
+    except ValueError:
+        return 15 * 60 + 15
 
 
 def _yahoo(sym):
@@ -481,10 +532,11 @@ def place(body):
     if target is not None and ((side == "buy" and target <= ref) or (side == "sell" and target >= ref)):
         raise ValueError("The target must be above the entry for a buy, and below it for a sell.")
     if product == "intraday" and M.market_status() == "open":
-        h, m = SQUARE_OFF
         now = M.now_ist()
-        if now.hour * 60 + now.minute >= h * 60 + m:
-            raise ValueError("Intraday paper trades close at 15:20; place a delivery trade, or wait for tomorrow.")
+        cut = cutoff_minutes()
+        if now.hour * 60 + now.minute >= cut:
+            raise ValueError(f"No new intraday paper trades after {cut // 60:02d}:{cut % 60:02d}: intraday trades close at 15:20, "
+                             "too soon to judge. Place a delivery trade, or wait for tomorrow.")
     source = "suggested" if body.get("source") == "suggested" else "manual"
     origin = str(body.get("origin") or "")[:80]
     slip, basis = _slippage_for(sym)
@@ -499,8 +551,13 @@ def place(body):
         _event(t, "order", symbol=sym, side=side, qty=qty, product=product, price=price, stop=stop, target=target,
                source=source, origin=origin, quote=round(q["ltp"], 2), quote_src=q.get("src"))
         if price is None:
-            _fill(t, q["ltp"], q, "market")
-        _MARK[t["id"]] = _mark_of(q, _today())
+            fq = fresh_quote(sym)
+            if fq is not None:
+                _fill(t, fq["ltp"], fq, "market")
+            else:
+                t["wait"] = WAIT_LIVE          # filled at the market once a live (or recent polled) price arrives
+        if fresh(q):
+            _MARK[t["id"]] = _mark_of(q, _today())
         _save()
     watch(sym)
     _make_live(sym)
@@ -529,10 +586,9 @@ def _fill(t, px, q, kind):
     if slipped and t.get("slippage_pct"):
         px = COST.worse(px, t["slippage_pct"], buying=t["side"] == "buy")
     t.update(status="open", fill_price=round(px, 2), fill_time=_iso(), fill_src=q.get("src"), fill_kind=kind)
-    if q.get("src") == "last close":
-        t["note"] = "Filled at the last stored price (no current price)."
-    elif not M.is_open():
-        t["note"] = "Filled at the last price; the market was closed."
+    t.pop("wait", None)
+    if q.get("src") == "polled":
+        t["note"] = "Polled fill: a price asked from your broker, at most a minute old."
     _event(t, "filled", price=t["fill_price"], how=kind, src=q.get("src"), slippage_pct=t.get("slippage_pct") if slipped else 0)
 
 
@@ -692,15 +748,31 @@ def step(now_ist=None):
                     _MARK.pop(t["id"], None)
                     _event(t, "cancelled", by="15:20 cut-off")
                 else:
-                    q = quote(t["symbol"]) or {"ltp": t["fill_price"], "src": "entry"}
+                    # the last live or polled price; without one, the last fresh price this trade was checked at
+                    q = broker_quote(t["symbol"])
+                    m = _MARK.get(t["id"])
+                    if q is None and m:
+                        q = {"ltp": m["ltp"], "src": "last live price seen"}
+                    q = q or {"ltp": t["fill_price"], "src": "entry"}
                     _close(t, q["ltp"], "intraday square-off at 15:20", q.get("src"))
                 changed = True
                 continue
             if not is_open:
                 continue
-            q = broker_quote(t["symbol"]) or _QUOTES.get(t["symbol"])
-            if not q:
+            q = fresh_quote(t["symbol"])
+            if not q:                          # delayed or last-close prices never fill, stop or hit a target
+                if t["status"] == "pending" and t.get("wait") != WAIT_LIVE:
+                    t["wait"] = WAIT_LIVE
+                    changed = True
                 continue
+            if t["status"] == "pending" and t.get("price") is None:      # a market order that waited for a live price
+                _fill(t, q["ltp"], q, "market")
+                _MARK[t["id"]] = _mark_of(q, today)
+                changed = True
+                continue
+            if t.get("wait"):
+                t.pop("wait", None)
+                changed = True
             lo, hi, gap = _range(t, q, today)
             if t["status"] == "pending":
                 p = t["price"]
@@ -808,7 +880,7 @@ def trade_view(t, q=None):
                 v["costs_est"] = round(gross - est, 2)     # charges and slippage of closing now
                 v["pnl_pct"] = round(100 * sgn * (q["ltp"] - t["fill_price"]) / t["fill_price"], 2) if t["fill_price"] else None
             else:
-                v["away_pct"] = round(100 * (t["price"] - q["ltp"]) / q["ltp"], 2) if q["ltp"] else None
+                v["away_pct"] = round(100 * (t["price"] - q["ltp"]) / q["ltp"], 2) if q["ltp"] and t.get("price") else None
     elif t["status"] == "closed" and t.get("fill_price"):
         sgn = 1 if t["side"] == "buy" else -1
         v["pnl_pct"] = round(100 * sgn * (t["exit_price"] - t["fill_price"]) / t["fill_price"], 2)

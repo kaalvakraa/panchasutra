@@ -87,7 +87,7 @@ def side_for(bias):
     return "sell" if str(bias or "").startswith("bear") else "buy"
 
 
-def make(side, high, low, close, atr, capital=100000.0, risk_pct=1.0):
+def make(side, high, low, close, atr, capital=100000.0, risk_pct=1.0, max_position_pct=100.0):
     """The plan from one signal bar. Pure arithmetic, so it is easy to test."""
     if not (high and low and close) or high < low or close <= 0:
         return None
@@ -109,11 +109,12 @@ def make(side, high, low, close, atr, capital=100000.0, risk_pct=1.0):
     budget = capital * risk_pct / 100.0
     qty = int(budget // risk) if risk > 0 else 0
     if entry > 0:
-        qty = min(qty, int(capital // entry))
+        qty = min(qty, int(capital * min(100.0, max_position_pct) / 100.0 // entry))     # never more than the largest position
     return {"side": side, "entry": entry, "stop": stop, "target1": t1, "target2": t2,
             "risk": round(risk, 2), "risk_pct": round(100 * risk / entry, 2) if entry else None,
             "rr": 1.5, "rr2": 3.0, "qty": max(qty, 0), "atr": round(atr, 2),
-            "risk_rupees": round(qty * risk, 2), "capital_needed": round(qty * entry, 2)}
+            "risk_rupees": round(qty * risk, 2), "capital_needed": round(qty * entry, 2),
+            "risk_budget": round(budget, 2), "capital": capital, "risk_of_capital_pct": risk_pct}
 
 
 def basis(p, tf):
@@ -137,7 +138,11 @@ def for_symbol(sym, kind, bias, settings=None):
         return None
     s = settings or {}
     p = make(side_for(bias), b["high"], b["low"], b["close"], b["atr"],
-             float(s.get("capital", 100000)), float(s.get("risk_pct", 1.0)))
+             float(s.get("capital", 100000)), float(s.get("risk_pct", 1.0)), float(s.get("max_position_pct", 100.0)))
+    if p and settings is not None and not s.get("capital_set", True):
+        p["qty"] = None                       # no quantity until the user says what capital to practise with
+        p["qty_note"] = "Set your capital in Settings"
+        p["risk_rupees"] = p["capital_needed"] = None
     if p:
         p["bar"] = b["bar"]
         p["timeframe"] = "15m" if tf == "m15" else "1d"
