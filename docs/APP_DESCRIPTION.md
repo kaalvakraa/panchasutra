@@ -160,13 +160,19 @@ The figures per filter, and the cause of each gap, show in the 28 Filters sectio
   yesterday's low (a close below ₹10). The app reads it as the 10-day low, as the author meant; this match can't be
   measured.
 - **#12 (NR21):** the same rule and an F&O list of the same size (220 against 218); the app finds 96% of Chartink's
-  stocks but lists about 40% more. Likely cause: small differences between Yahoo's daily highs and lows and NSE's
-  official ones. Not proven.
+  stocks but lists about 40% more. The gap check rules out rounding (only 3 of 60 extra stocks are within 1% of the
+  line), so some day's high or low inside the 21-day window differs by more than a little between the sources: a bad
+  high or low in Yahoo's data, or a short session such as Muhurat trading that one source has and the other doesn't.
+  Not proven.
 - **#8:** the app finds 60% of Chartink's stocks, and 97% of what it lists is on Chartink. Not the "max(10, high)"
-  wording (Chartink's reading barely changes it); the tightest conditions (close above VWAP, close in the top quarter
-  of the range, volume 1.5 times the average) are sensitive to NSE's official close and volume. Not proven.
-- **Threshold filters** (#1, #2, #3, #7, #17, #18, #21, #28 and others at 64% to 90%): each turns on an indicator
-  crossing an exact line; a stock right at the line can land on either side when the closing price differs slightly.
+  wording (Chartink's reading barely changes it). Most missed stocks fail "close in the top quarter of the range" on
+  the app's prices, which turns on the day's close, high and low. Not proven.
+- **DMI crossovers (#1, #28):** missed stocks fail the "one bar earlier" side of the crossover, mostly by more than 1%,
+  so the +DI/-DI values themselves differ: likely the Wilder smoothing starting from a different amount of history,
+  plus the price differences. Not proven.
+- **Threshold filters** (#2, #3, #7, #17, #18, #21 and others at 64% to 90%): each turns on an indicator crossing an
+  exact line; the gap check confirms that most disagreements are within 1% of that line, where small differences
+  between Yahoo's prices and NSE's official close and volume tip a stock either way.
 - **Intraday and rare filters** are compared on one day or a handful of stocks: too few to judge.
 
 The match run names, for each disagreeing stock, the app condition that failed and whether it missed by under 1%.

@@ -288,7 +288,8 @@ class MatchLine extends StatelessWidget {
     return Tooltip(
       message: 'Recall: the share of the stocks Chartink listed that the app also lists. Precision: the share of the app\'s '
           'stocks that Chartink also lists. Over ${m['days'] ?? 0} trading days. Target: 95% or more each.'
-          '${m['why'] != null ? '\n\nWhy they differ: ${m['why']}' : ''}',
+          '${m['why'] != null ? '\n\nWhy they differ: ${m['why']}' : ''}'
+          '${m['gap'] != null ? '\n\nGap check: ${m['gap']}' : ''}',
       child: Text(
         'Chartink match: recall ${pct(m['recall'])} · precision ${pct(m['precision'])}${m['why'] != null ? ' · why: hover' : ''}',
         style: t.textTheme.bodySmall?.copyWith(color: low ? Palette.warn : null),

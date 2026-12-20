@@ -1,6 +1,6 @@
 {
  "date": "2026-12-18",
- "source": "CI run of python -m ps.chartink_match --days 25 on Yahoo daily prices",
+ "source": "CI run of python -m ps.chartink_match --days 25 on Yahoo daily prices (20 Dec 2026), with the per-stock gap check",
  "target": {
   "recall": 0.95,
   "precision": 0.95
@@ -20,7 +20,8 @@
    "ours": 172,
    "both": 138,
    "days": 26,
-   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+   "why": "The stocks the app missed fail the crossover's 'one bar earlier' side on the app's prices, mostly by more than 1%, so the +DI/-DI values themselves differ, not just the closing price. Likely cause: the DMI's Wilder smoothing starts from a different amount of history on each side, plus the price differences. Not proven yet.",
+   "gap": "of 35 stocks Chartink listed and the app didn't, 29 failed \"daily +DI(14) one bar earlier <= daily -DI(14) one bar earlier\" on the app's prices, 8 by less than 1%; of 32 stocks only the app listed, 9 had a condition within 1% of its threshold."
   },
   "2": {
    "recall": 0.775,
@@ -29,7 +30,8 @@
    "ours": 159,
    "both": 110,
    "days": 26,
-   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+   "why": "This filter turns on an indicator crossing an exact line (RSI, ADX, EMA or the Ichimoku cloud). The gap check confirms it: most stocks the two disagree on are within 1% of that line on the app's prices, where Yahoo's prices and the NSE data Chartink uses (closing price and volume) can tip them either way.",
+   "gap": "of 32 stocks Chartink listed and the app didn't, 17 failed \"daily RSI(14) <\" on the app's prices, 16 by less than 1%; of 47 stocks only the app listed, 38 had a condition within 1% of its threshold."
   },
   "3": {
    "recall": 0.639,
@@ -38,7 +40,8 @@
    "ours": 53,
    "both": 39,
    "days": 26,
-   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+   "why": "This filter turns on an indicator crossing an exact line (RSI, ADX, EMA or the Ichimoku cloud). The gap check confirms it: most stocks the two disagree on are within 1% of that line on the app's prices, where Yahoo's prices and the NSE data Chartink uses (closing price and volume) can tip them either way.",
+   "gap": "of 17 stocks Chartink listed and the app didn't, 12 failed \"daily RSI(14) >=\" on the app's prices, 9 by less than 1%; of 9 stocks only the app listed, 3 had a condition within 1% of its threshold."
   },
   "4": {
    "recall": 0.0,
@@ -64,7 +67,8 @@
    "chartink": 1436,
    "ours": 1494,
    "both": 1434,
-   "days": 26
+   "days": 26,
+   "gap": "of 2 stocks Chartink listed and the app didn't, 2 failed \"daily range (high - low) < daily narrowest range of the bars before\" on the app's prices, 0 by less than 1%; of 60 stocks only the app listed, 5 had a condition within 1% of its threshold."
   },
   "7": {
    "recall": 0.725,
@@ -73,7 +77,8 @@
    "ours": 105,
    "both": 95,
    "days": 26,
-   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+   "why": "This filter turns on an indicator crossing an exact line (RSI, ADX, EMA or the Ichimoku cloud). The gap check confirms it: most stocks the two disagree on are within 1% of that line on the app's prices, where Yahoo's prices and the NSE data Chartink uses (closing price and volume) can tip them either way.",
+   "gap": "of 8 stocks Chartink listed and the app didn't, 2 failed \"daily EMA(20) > daily EMA(50)\" on the app's prices, 6 by less than 1%; of 10 stocks only the app listed, 10 had a condition within 1% of its threshold."
   },
   "8": {
    "recall": 0.596,
@@ -82,7 +87,8 @@
    "ours": 122,
    "both": 118,
    "days": 26,
-   "why": "The app lists fewer stocks than Chartink (finds 60% of Chartink's), but nearly all it lists are on Chartink's list too. It isn't the '1 day ago max(10, high)' wording: reading it Chartink's way (yesterday's high) barely changes the result. The tightest conditions are close above the day's VWAP, close in the top quarter of the range, and volume above 1.5 times the 5-day average; NSE's official close and volume differ from Yahoo's, which can tip these. Not proven yet."
+   "why": "The app lists fewer stocks than Chartink (finds 60% of Chartink's), but nearly all it lists are on Chartink's list too. It isn't the '1 day ago max(10, high)' wording: reading it Chartink's way (yesterday's high) barely changes the result. The tightest conditions are close above the day's VWAP, close in the top quarter of the range, and volume above 1.5 times the 5-day average; NSE's official close and volume differ from Yahoo's, which can tip these. Not proven yet.",
+   "gap": "of 12 stocks Chartink listed and the app didn't, 8 failed \"daily close position in the bar's range >\" on the app's prices, 4 by less than 1%; of 4 stocks only the app listed, 2 had a condition within 1% of its threshold."
   },
   "9": {
    "recall": null,
@@ -91,7 +97,8 @@
    "ours": 31,
    "both": 0,
    "days": 26,
-   "why": "Chartink lists no stocks on any of the 26 days: it reads '1 day ago min(10, daily low)' as the smaller of 10 and yesterday's low, so a stock must close below ₹10, and none in these lists do. The app reads it as the 10-day low, as the author clearly meant (the mirror of filter #8). The app keeps its reading, so this match can't be measured."
+   "why": "Chartink lists no stocks on any of the 26 days: it reads '1 day ago min(10, daily low)' as the smaller of 10 and yesterday's low, so a stock must close below ₹10, and none in these lists do. The app reads it as the 10-day low, as the author clearly meant (the mirror of filter #8). The app keeps its reading, so this match can't be measured.",
+   "gap": "of 28 stocks only the app listed, 20 had a condition within 1% of its threshold."
   },
   "10": {
    "recall": 0.971,
@@ -99,7 +106,8 @@
    "chartink": 275,
    "ours": 272,
    "both": 267,
-   "days": 26
+   "days": 26,
+   "gap": "of 8 stocks Chartink listed and the app didn't, 6 failed \"daily +DI(14) fell bars in a row before the latest bar\" on the app's prices, 2 by less than 1%; of 5 stocks only the app listed, 0 had a condition within 1% of its threshold."
   },
   "11": {
    "recall": 0.995,
@@ -107,7 +115,8 @@
    "chartink": 764,
    "ours": 880,
    "both": 760,
-   "days": 26
+   "days": 26,
+   "gap": "of 4 stocks Chartink listed and the app didn't, 4 failed \"daily range (high - low) < daily narrowest range of the bars before\" on the app's prices, 0 by less than 1%; of 60 stocks only the app listed, 2 had a condition within 1% of its threshold."
   },
   "12": {
    "recall": 0.965,
@@ -116,7 +125,8 @@
    "ours": 348,
    "both": 222,
    "days": 26,
-   "why": "Chartink's NR21 clause is the same rule as the app's (today's range below each of the previous 20 days), and its F&O list is the same size (220 vs 218), so neither the rule nor the stock list explains it. The app finds 97% of Chartink's stocks but lists about 40% more. A narrowest-range test turns on tiny differences in the day's high and low, and Yahoo's highs and lows for NSE stocks can differ from NSE's official ones. Likely cause, not yet proven."
+   "why": "Chartink's NR21 clause is the same rule as the app's (today's range below each of the previous 20 days), and its F&O list is the same size (220 vs 218). The app finds 96% of Chartink's stocks but lists about 40% more. The gap check rules out rounding: the extra stocks are clearly the narrowest on the app's prices (only 3 of 60 within 1%). So the two sources differ by more than a little in some day's high or low within the 21-day window: a bad high or low in Yahoo's data, or a short session (such as Muhurat trading) that one source has and the other doesn't. Not proven yet.",
+   "gap": "of 8 stocks Chartink listed and the app didn't, 8 failed \"daily range (high - low) < daily narrowest range of the bars before\" on the app's prices, 1 by less than 1%; of 60 stocks only the app listed, 3 had a condition within 1% of its threshold."
   },
   "13": {
    "recall": 0.895,
@@ -125,7 +135,8 @@
    "ours": 23,
    "both": 17,
    "days": 26,
-   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+   "why": "This filter turns on an indicator crossing an exact line (RSI, ADX, EMA or the Ichimoku cloud). The gap check confirms it: most stocks the two disagree on are within 1% of that line on the app's prices, where Yahoo's prices and the NSE data Chartink uses (closing price and volume) can tip them either way.",
+   "gap": "of 2 stocks Chartink listed and the app didn't, 1 failed \"daily volume > daily -bar average volume\" on the app's prices, 1 by less than 1%; of 6 stocks only the app listed, 5 had a condition within 1% of its threshold."
   },
   "14": {
    "recall": 1.0,
@@ -134,7 +145,8 @@
    "ours": 4,
    "both": 2,
    "days": 26,
-   "why": "Too few stocks or days to judge (intraday filters are compared on one day only)."
+   "why": "Too few stocks or days to judge (intraday filters are compared on one day only).",
+   "gap": "of 1 stocks only the app listed, 1 had a condition within 1% of its threshold."
   },
   "15": {
    "recall": null,
@@ -161,7 +173,8 @@
    "ours": 225,
    "both": 182,
    "days": 26,
-   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+   "why": "This filter turns on an indicator crossing an exact line (RSI, ADX, EMA or the Ichimoku cloud). The gap check confirms it: most stocks the two disagree on are within 1% of that line on the app's prices, where Yahoo's prices and the NSE data Chartink uses (closing price and volume) can tip them either way.",
+   "gap": "of 36 stocks Chartink listed and the app didn't, 36 failed \"daily RSI(14) between and\" on the app's prices, 21 by less than 1%; of 38 stocks only the app listed, 38 had a condition within 1% of its threshold."
   },
   "18": {
    "recall": 0.785,
@@ -170,7 +183,8 @@
    "ours": 164,
    "both": 139,
    "days": 26,
-   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+   "why": "This filter turns on an indicator crossing an exact line (RSI, ADX, EMA or the Ichimoku cloud). The gap check confirms it: most stocks the two disagree on are within 1% of that line on the app's prices, where Yahoo's prices and the NSE data Chartink uses (closing price and volume) can tip them either way.",
+   "gap": "of 34 stocks Chartink listed and the app didn't, 25 failed \"daily RSI(14) between and\" on the app's prices, 24 by less than 1%; of 22 stocks only the app listed, 22 had a condition within 1% of its threshold."
   },
   "19": {
    "recall": 0.859,
@@ -179,7 +193,8 @@
    "ours": 68,
    "both": 55,
    "days": 26,
-   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+   "why": "This filter turns on an indicator crossing an exact line (RSI, ADX, EMA or the Ichimoku cloud). The gap check confirms it: most stocks the two disagree on are within 1% of that line on the app's prices, where Yahoo's prices and the NSE data Chartink uses (closing price and volume) can tip them either way.",
+   "gap": "of 7 stocks Chartink listed and the app didn't, 4 failed \"daily high rose bars in a row before the latest bar\" on the app's prices, 2 by less than 1%; of 13 stocks only the app listed, 13 had a condition within 1% of its threshold."
   },
   "20": {
    "recall": 0.912,
@@ -187,7 +202,8 @@
    "chartink": 57,
    "ours": 53,
    "both": 52,
-   "days": 26
+   "days": 26,
+   "gap": "of 4 stocks Chartink listed and the app didn't, 3 failed \"daily close > daily high one bar earlier\" on the app's prices, 3 by less than 1%."
   },
   "21": {
    "recall": 0.736,
@@ -196,7 +212,8 @@
    "ours": 181,
    "both": 162,
    "days": 26,
-   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+   "why": "This filter turns on an indicator crossing an exact line (RSI, ADX, EMA or the Ichimoku cloud). The gap check confirms it: most stocks the two disagree on are within 1% of that line on the app's prices, where Yahoo's prices and the NSE data Chartink uses (closing price and volume) can tip them either way.",
+   "gap": "of 14 stocks Chartink listed and the app didn't, 6 failed \"daily ADX(14) >\" on the app's prices, 6 by less than 1%; of 19 stocks only the app listed, 17 had a condition within 1% of its threshold."
   },
   "22": {
    "recall": 0.999,
@@ -213,7 +230,8 @@
    "ours": 0,
    "both": 0,
    "days": 26,
-   "why": "Too few stocks or days to judge (intraday filters are compared on one day only)."
+   "why": "Too few stocks or days to judge (intraday filters are compared on one day only).",
+   "gap": "of 1 stocks Chartink listed and the app didn't, 1 failed \"weekly RSI(14) >\" on the app's prices, 0 by less than 1%."
   },
   "24": {
    "recall": 0.0,
@@ -222,7 +240,8 @@
    "ours": 0,
    "both": 0,
    "days": 26,
-   "why": "Too few stocks or days to judge (intraday filters are compared on one day only)."
+   "why": "Too few stocks or days to judge (intraday filters are compared on one day only).",
+   "gap": "of 1 stocks Chartink listed and the app didn't, 1 failed \"monthly RSI(14) <\" on the app's prices, 0 by less than 1%."
   },
   "25": {
    "recall": 0.0,
@@ -258,7 +277,8 @@
    "ours": 240,
    "both": 187,
    "days": 26,
-   "why": "This filter turns on an indicator crossing an exact line (RSI, DMI, EMA or the Ichimoku cloud). The check compares on Yahoo's daily prices, which differ slightly from the NSE data Chartink uses (closing price and volume), so a stock right at the line can land on either side. Likely cause, not yet proven."
+   "why": "The stocks the app missed fail the crossover's 'one bar earlier' side on the app's prices, mostly by more than 1%, so the +DI/-DI values themselves differ, not just the closing price. Likely cause: the DMI's Wilder smoothing starts from a different amount of history on each side, plus the price differences. Not proven yet.",
+   "gap": "of 58 stocks Chartink listed and the app didn't, 45 failed \"daily -DI(14) > daily +DI(14)\" on the app's prices, 15 by less than 1%; of 51 stocks only the app listed, 12 had a condition within 1% of its threshold."
   }
  },
  "segments": {
