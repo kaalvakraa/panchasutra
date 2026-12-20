@@ -267,8 +267,9 @@ def test_charges_preview_before_the_fill():
     assert s["target"]["gross"] == 50.0 and "stop" not in s
 
 
-def test_view_has_a_daily_summary():
+def test_view_has_a_daily_summary(monkeypatch):
     from ps import paper as P
+    monkeypatch.setattr(P, "_ensure_loop", lambda: None)      # no background price loop (it would ask Yahoo)
     v = P.view()
     s = v["today"]
     assert set(s) >= {"closed", "won", "lost", "costs", "pnl", "best", "worst"}

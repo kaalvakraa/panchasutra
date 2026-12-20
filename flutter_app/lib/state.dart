@@ -15,9 +15,11 @@ class AppState extends ChangeNotifier {
   Timer? _timer, _fast;
   bool _busy = false, _fastBusy = false;
   String _seen = '';
+  bool _disposed = false;
 
   /// Tells the screens only when something they show changed, so a quiet poll rebuilds nothing.
   void _changed() {
+    if (_disposed) return;          // a status answer that arrives after the app closed changes nothing
     final now = '${error ?? ''}|${jsonEncode(status)}';
     if (now == _seen) return;
     _seen = now;
@@ -55,6 +57,7 @@ class AppState extends ChangeNotifier {
     _busy = true;
     try {
       final s = await engine.get('/api/ps/status');
+      if (_disposed) return;
       final running = Map<String, bool>.from((s['running'] as Map?)?.map((k, v) => MapEntry('$k', v == true)) ?? {});
       if (_wasRunning.entries.any((e) => e.value && running[e.key] == false)) scansDone.value++;
       _wasRunning = running;
@@ -76,6 +79,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _timer?.cancel();
     _fast?.cancel();
     scansDone.dispose();

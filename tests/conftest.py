@@ -41,6 +41,9 @@ def _block_network(monkeypatch):
         if k.lower() in ("http_proxy", "https_proxy", "all_proxy"):
             monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(_socket.socket, "connect", _no_network)
+    # the paper-trading loop asks for prices in the background; tests drive fills themselves
+    from ps import paper as _paper
+    monkeypatch.setattr(_paper, "_ensure_loop", lambda: None)
     real_cc = _socket.create_connection
 
     def cc(address, *a, **k):
