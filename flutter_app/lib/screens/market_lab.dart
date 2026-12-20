@@ -9,6 +9,7 @@ import 'package:webview_windows/webview_windows.dart';
 
 import '../api.dart';
 import '../state.dart';
+import '../ui_state.dart';
 import '../widgets.dart';
 
 /// WebView2, shared by Market Lab and the stock window.
@@ -68,7 +69,15 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
       // broker log-in pages open in their own window, as they did in the browser
       await c.setPopupWindowPolicy(WebviewPopupWindowPolicy.allow);
       await c.setBackgroundColor(Colors.transparent);
-      await c.loadUrl(await app.engine.signedUrl(widget.path));
+      // remember the Market Lab page in use, and open on it next time (pages of this app only, never a sign-in link)
+      subs.add(c.url.listen((u) {
+        final uri = Uri.tryParse(u);
+        if (uri != null && (uri.host == '127.0.0.1' || uri.host == 'localhost') && uri.path.endsWith('.html') && !uri.queryParameters.containsKey('code')) {
+          UiState.set('lab_path', uri.hasQuery ? '${uri.path}?${uri.query}' : uri.path);
+        }
+      }));
+      final last = UiState.get<String>('lab_path');
+      await c.loadUrl(await app.engine.signedUrl(last != null && last.startsWith('/') && !last.startsWith('//') ? last : widget.path));
       if (!_shown) await c.suspend().catchError((Object _) {});
       if (mounted) setState(() => web = c);
     } catch (e) {

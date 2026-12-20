@@ -320,6 +320,26 @@ def login_state(bid, now=None):
             "text": f"Logged in; the login ends about 06:00 tomorrow (in {left // 3600} h {left % 3600 // 60} min)"}
 
 
+def check(bid, now=None):
+    """A plain answer for the Check connection button: the broker's login and the health of its stream
+    connections as the feed sees them now. It asks the broker nothing new (no request is spent)."""
+    now = now or time.time()
+    lg = login_state(bid, now)
+    conns = [c for c in HUB.health()["connections"] if c.get("broker") == bid]
+    if not lg["logged_in"]:
+        return {"ok": False, "text": "Not logged in today: log in to get live prices.", "connections": conns}
+    if not conns:
+        return {"ok": False, "text": "Logged in, but no stream is open yet. Prices are polled until it starts.", "connections": conns}
+    good = [c for c in conns if c.get("healthy")]
+    if good:
+        age = min(c["last_msg_age"] for c in good if c.get("last_msg_age") is not None) if any(c.get("last_msg_age") is not None for c in good) else None
+        n = sum(c.get("subscribed") or 0 for c in good)
+        return {"ok": True, "text": f"Connected: {len(good)} stream{'s' if len(good) > 1 else ''} healthy, {n} stocks, "
+                                   f"last message {age} s ago." if age is not None else f"Connected: {n} stocks.", "connections": conns}
+    worst = max((c.get("last_msg_age") or 0) for c in conns)
+    return {"ok": False, "text": f"The stream is open but silent for {worst:.0f} s; it reconnects by itself.", "connections": conns}
+
+
 def public():
     main, others = connected()
     bm = [b.meter() for b in BG.BUDGETS.values() if b.broker in ([main] if main else []) + others]

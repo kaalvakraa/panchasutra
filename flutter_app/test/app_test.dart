@@ -239,6 +239,7 @@ class Fake {
             ],
           },
         '/api/ps/notices' => {'text': 'Market Lab\n  Licence: MIT'},
+        '/api/ps/broker/check' => {'ok': true, 'text': 'Connected: 1 stream healthy, 95 stocks, last message 0.8 s ago.'},
         '/api/ps/paper/search' => {
             'results': [
               if ('TATA MOTORS TATAMOTORS'.contains(r.url.queryParameters['q'] ?? '-'))
@@ -854,5 +855,24 @@ void main() {
     await t.tap(find.text('Finish'));
     await t.pumpAndSettle();
     expect(UiState.get<bool>('setup_done'), isTrue);
+  });
+
+  testWidgets('paper trading shows a summary of the day', (t) async {
+    await pumpApp(t);
+    await t.tap(find.text('Paper trading'));
+    await t.pumpAndSettle();
+    expect(find.text('Today: 2 trades closed, 1 won, 1 lost · ▲ +₹1,240.00 after ₹96.20 charges · best TCS, worst INFY'), findsOneWidget);
+  });
+
+  testWidgets('the broker card checks the connection without placing anything', (t) async {
+    await pumpApp(t);
+    await t.tap(find.text('Settings').first);
+    await t.pumpAndSettle();
+    final list = find.descendant(of: find.byType(SettingsScreen), matching: find.byType(Scrollable)).first;
+    await t.scrollUntilVisible(find.text('Check connection'), 200, scrollable: list);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Check connection'));
+    await t.pumpAndSettle();
+    expect(find.text('Connected: 1 stream healthy, 95 stocks, last message 0.8 s ago.'), findsOneWidget);
   });
 }

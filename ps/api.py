@@ -269,6 +269,12 @@ def get(path, q):
         return {"journal": PAPER.journal(int(n))}
     if path == "/api/ps/paper/search":
         return PAPER.search(q.get("q", ""))
+    if path == "/api/ps/broker/check":
+        from .feed import runtime as RT
+        bid = str(q.get("broker") or "")
+        if not bid.isalnum():
+            raise ValueError("broker must be a broker id, like fyers")
+        return RT.check(bid)
     if path == "/api/ps/paper/charges":
         def f(k):
             try:

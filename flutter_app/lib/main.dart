@@ -375,7 +375,7 @@ class StatusBar extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                err ?? parts.join('   ·   '),
+                err ?? parts.join(' · '),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: t.textTheme.bodySmall?.copyWith(color: err != null ? t.colorScheme.error : null),

@@ -22,6 +22,18 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   late final AppState app = AppScope.read(context);
+  String? checkText;
+  bool checkOk = false;
+
+  /// The broker's login and stream health as the app sees them now; asks the broker nothing.
+  Future<void> _check(String broker) async {
+    try {
+      final r = await app.engine.get('/api/ps/broker/check', {'broker': broker});
+      if (mounted) setState(() => (checkText = '${r['text']}', checkOk = r['ok'] == true));
+    } on ApiError catch (e) {
+      if (mounted) setState(() => (checkText = e.message, checkOk = false));
+    }
+  }
   List<Map<String, dynamic>> brokers = const [];
   Map<String, dynamic> rt = const {};
   Map<String, dynamic> live = const {};
@@ -298,6 +310,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 6),
             Text('${((live['logins'] as Map)[pick] as Map)['text']}', style: t.textTheme.bodySmall),
           ],
+          const SizedBox(height: 6),
+          Row(children: [
+            OutlinedButton.icon(
+              onPressed: pick == null ? null : () => _check(pick!),
+              icon: const Icon(Icons.network_check, size: 16),
+              label: const Text('Check connection'),
+            ),
+            const SizedBox(width: 8),
+            if (checkText != null)
+              Expanded(child: Text(checkText!, key: const Key('broker-check'), style: t.textTheme.bodySmall?.copyWith(color: checkOk ? Palette.bull : Palette.warn))),
+          ]),
           if ((live['streaming'] as Map?)?[pick] != null)
             Text('Streaming ${(live['streaming'] as Map)[pick]} stocks on this broker next to the one in use', style: t.textTheme.bodySmall),
           if (pick == 'iifl') ...[

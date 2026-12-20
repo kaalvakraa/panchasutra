@@ -265,3 +265,11 @@ def test_charges_preview_before_the_fill():
         assert r["target"]["net"] == round(300.0 - r["target"]["charges"]["total"], 2)
     s = api.get("/api/ps/paper/charges", {"side": "sell", "product": "intraday", "qty": "5", "entry": "200", "target": "190"})
     assert s["target"]["gross"] == 50.0 and "stop" not in s
+
+
+def test_view_has_a_daily_summary():
+    from ps import paper as P
+    v = P.view()
+    s = v["today"]
+    assert set(s) >= {"closed", "won", "lost", "costs", "pnl", "best", "worst"}
+    assert s["closed"] >= s["won"] + s["lost"]

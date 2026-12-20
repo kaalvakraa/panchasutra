@@ -925,7 +925,15 @@ def view():
     wins = [t for t in done if t["status"] == "closed" and (t.get("pnl") or 0) > 0]
     closed_n = sum(1 for t in done if t["status"] == "closed")
     s = d["settings"]
-    return {"open": open_, "pending": pending, "history": done[:200],
+    td = [t for t in done if t["status"] == "closed" and str(t.get("exit_time", "")).startswith(today)]
+    best = max(td, key=lambda t: t.get("pnl") or 0, default=None)
+    worst = min(td, key=lambda t: t.get("pnl") or 0, default=None)
+    summary = {"closed": len(td), "won": sum(1 for t in td if (t.get("pnl") or 0) > 0),
+               "lost": sum(1 for t in td if (t.get("pnl") or 0) < 0),
+               "costs": round(sum(t.get("costs") or 0 for t in td), 2), "pnl": round(real_today, 2),
+               "best": {"symbol": best["symbol"], "pnl": best.get("pnl")} if best else None,
+               "worst": {"symbol": worst["symbol"], "pnl": worst.get("pnl")} if worst and worst is not best else None}
+    return {"open": open_, "pending": pending, "history": done[:200], "today": summary,
             "totals": {"unrealized": round(unreal, 2), "realized": round(real, 2), "realized_today": round(real_today, 2),
                        "day": round(unreal + real_today, 2), "invested": round(used, 2), "capital": s["capital"],
                        "free": round(s["capital"] + real - used, 2), "closed": closed_n,

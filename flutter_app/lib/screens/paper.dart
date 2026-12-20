@@ -211,6 +211,11 @@ class _PaperScreenState extends State<PaperScreen> {
                       child: Stat('Charges paid', '₹${fmtNum(tot['costs'] ?? 0, 0)}'),
                     ),
                   ]),
+                  if (d?['today'] is Map && ((d!['today'] as Map)['closed'] as num? ?? 0) > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(top: Gap.sm),
+                      child: Text(_daySummary(Map<String, dynamic>.from(d['today'] as Map)), key: const Key('day-summary'), style: t.textTheme.bodyMedium),
+                    ),
                   const SizedBox(height: Gap.lg),
                   _SearchBox(
                     controller: search,
@@ -256,6 +261,16 @@ class _PaperScreenState extends State<PaperScreen> {
               ),
       ),
     ]);
+  }
+
+  /// "Today: 3 trades closed, 2 won, 1 lost · ▲ +₹1,240.00 after ₹96.20 charges · best TCS, worst INFY"
+  String _daySummary(Map<String, dynamic> s) {
+    final n = s['closed'] as num;
+    final pnl = (s['pnl'] as num?) ?? 0;
+    final best = s['best'] as Map?, worst = s['worst'] as Map?;
+    return 'Today: $n trade${n == 1 ? '' : 's'} closed, ${s['won']} won, ${s['lost']} lost · '
+        '${pnl >= 0 ? '▲ +' : '▼ -'}${fmtInr(pnl.abs())} after ${fmtInr(s['costs'])} charges'
+        '${best != null ? ' · best ${best['symbol']}' : ''}${worst != null ? ', worst ${worst['symbol']}' : ''}';
   }
 
   Widget _stock(ThemeData t, Map<String, dynamic> tr) => Row(children: [

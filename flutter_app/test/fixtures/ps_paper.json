@@ -95,5 +95,20 @@
   "text": "FYERS streams 100 stocks live (your open paper trades first); 380 more are asked every minute."
  },
  "market": "open",
- "time": 1797570321.061521
+ "time": 1797570321.061521,
+ "today": {
+  "closed": 2,
+  "won": 1,
+  "lost": 1,
+  "costs": 96.2,
+  "pnl": 1240.0,
+  "best": {
+   "symbol": "TCS",
+   "pnl": 1400.0
+  },
+  "worst": {
+   "symbol": "INFY",
+   "pnl": -160.0
+  }
+ }
 }

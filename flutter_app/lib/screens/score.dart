@@ -93,8 +93,9 @@ class _ScoreScreenState extends State<ScoreScreen> {
     final scans = (data?['scans'] as List?) ?? const [];
     final info = scans.isEmpty
         ? null
-        : 'From ${scans.map((s) => '${s['kind'] == 'eod' ? 'EOD' : 'intraday'} scan of ${fmtWhen(s['as_of'])}').join(' and ')} · '
-            '${data?['ranked'] ?? 0} stocks matched at least one filter';
+        : '${scans.map((s) => '${s['kind'] == 'eod' ? 'End of day' : 'Intraday'} · ${fmtWhen(s['as_of'])} · '
+            '${s['n_symbols'] ?? 0}${s['universe'] is num ? '/${s['universe']}' : ''} stocks').join(' and ')} · '
+            '${data?['ranked'] ?? 0} matched at least one filter';
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       ScreenHeader(title: 'Top 10 score', info: info, icon: Icons.emoji_events, actions: [
         SegmentedButton<String>(

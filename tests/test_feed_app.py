@@ -138,3 +138,17 @@ def test_ai_suggestion_on_a_delayed_feed_hides_its_entry(monkeypatch):
     st = out["state"]
     assert st["delayed"] and "p_in" not in st and "stop" not in st and "target" not in st
     assert out["feed"]["tag"] == "delayed"
+
+
+def test_check_connection_reads_health_and_spends_no_request(monkeypatch):
+    from ps.feed import runtime as RT
+    monkeypatch.setattr(RT, "login_state", lambda bid, now=None: {"logged_in": True})
+    monkeypatch.setattr(RT.HUB, "health", lambda: {"connections": [
+        {"broker": "fyers", "healthy": True, "last_msg_age": 0.8, "subscribed": 95, "connected": True}]})
+    r = RT.check("fyers")
+    assert r["ok"] and "95 stocks" in r["text"] and "0.8 s ago" in r["text"]
+    monkeypatch.setattr(RT.HUB, "health", lambda: {"connections": [
+        {"broker": "fyers", "healthy": False, "last_msg_age": 42, "subscribed": 95, "connected": True}]})
+    assert "silent for 42 s" in RT.check("fyers")["text"]
+    monkeypatch.setattr(RT, "login_state", lambda bid, now=None: {"logged_in": False})
+    assert RT.check("fyers")["ok"] is False

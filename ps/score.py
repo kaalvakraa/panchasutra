@@ -254,6 +254,12 @@ def top(kind="eod", n=10, scan_id=None, why=False):
                 a["why"] = None
                 a["why_error"] = str(e)[:120]
         out.append(a)
+    try:
+        uni = len(set(u.get("cash") or []) | set(u.get("fno") or []))
+    except Exception:
+        uni = None
+    # coverage: how many stocks each scan checked out of the whole list (end of day: Nifty 500 and F&O)
+    scans = [{**s, "universe": uni if s["kind"] == "eod" else None} for s in scans]
     res = {"kind": kind, "scans": scans, "top": out, "ranked": len(rows)}
     if why:
         res["model"] = XAI.summary("eod" if kind == "combined" else kind)
