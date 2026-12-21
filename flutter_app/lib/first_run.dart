@@ -4,6 +4,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'host.dart';
 import 'screens/paper.dart';
 import 'state.dart';
 import 'theme.dart';
@@ -109,7 +110,7 @@ class _FirstRunState extends State<FirstRun> {
               );
             }),
           const SizedBox(height: Gap.sm),
-          Text('Press ? at any time for the keyboard shortcuts.', style: t.textTheme.bodySmall),
+          Text(Host.isAndroid ? 'The search button at the top finds any stock.' : 'Press ? at any time for the keyboard shortcuts.', style: t.textTheme.bodySmall),
         ]);
     }
   }

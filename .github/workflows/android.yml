@@ -1,0 +1,137 @@
+name: Android app
+
+# Builds the Panchasutra Android app (the Flutter screens plus the same Python engine, run inside the app by
+# Chaquopy), installs it on an Android emulator and walks through every section, with pictures.
+on:
+  push:
+    branches: [panchasutra-android]
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "flutter_app/**"
+      - "tools/android/**"
+      - ".github/workflows/android.yml"
+      - "lab/**"
+      - "ps/**"
+      - "web/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pytest
+      - name: Engine tests (the same engine runs on the phone)
+        run: python -m pytest -q tests
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+      - name: Flutter analyze and tests (computer and phone layouts)
+        working-directory: flutter_app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"       # Chaquopy uses it to install the engine's packages for Android
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Version
+        id: ver
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF#refs/tags/v}"; else v="0.2.0.${GITHUB_RUN_NUMBER}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Pack the engine
+        run: python tools/android/pack_engine.py --version "${{ steps.ver.outputs.version }}" --commit "${GITHUB_SHA::7}"
+      - name: Build the APK for phones (arm64)
+        working-directory: flutter_app
+        run: flutter build apk --release --build-name 0.2.0 --build-number ${{ github.run_number }} -Pps.abis=arm64-v8a
+      - name: Keep it
+        run: |
+          mkdir -p dist
+          cp flutter_app/build/app/outputs/flutter-apk/app-release.apk "dist/Panchasutra-${{ steps.ver.outputs.version }}-arm64.apk"
+      - name: Build the APK for every processor (arm64 phones and x86_64 emulators)
+        working-directory: flutter_app
+        run: flutter build apk --release --build-name 0.2.0 --build-number ${{ github.run_number }} -Pps.abis=arm64-v8a,x86_64
+      - name: Sizes and fingerprints
+        run: |
+          cp flutter_app/build/app/outputs/flutter-apk/app-release.apk "dist/Panchasutra-${{ steps.ver.outputs.version }}-universal.apk"
+          cd dist
+          sha256sum *.apk | tee SHA256SUMS.txt
+          {
+            echo "### Panchasutra for Android ${{ steps.ver.outputs.version }}"
+            echo
+            echo "| APK | Size | SHA-256 |"
+            echo "|---|---|---|"
+            for f in *.apk; do echo "| $f | $(du -m "$f" | cut -f1) MB | \`$(sha256sum "$f" | cut -c1-64)\` |"; done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Panchasutra-Android-${{ steps.ver.outputs.version }}
+          path: dist/
+          retention-days: 90
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Panchasutra-Android-${{ needs.build.outputs.version }}
+          path: dist
+      - name: Let the emulator use the processor's virtualisation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install and walk through the app on Android 14
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: python3 tools/android/emulator_walk.py --apk dist/Panchasutra-${{ needs.build.outputs.version }}-universal.apk --out shots
+      - name: Report
+        if: always()
+        run: cat shots/report.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-emulator-walk
+          path: shots/

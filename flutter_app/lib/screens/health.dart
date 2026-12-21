@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../host.dart';
 import '../scroll.dart';
 import '../state.dart';
 import '../theme.dart';
@@ -71,7 +72,14 @@ class _HealthScreenState extends State<HealthScreen> {
       final f = File('${dir.path}${sep}self_healing_${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}.csv');
       final lines = ['time,level,symbol,what,done', for (final e in events) [e['time'], e['level'], e['symbol'], e['what'], e['done']].map(cell).join(',')];
       await f.writeAsString('${lines.join('\n')}\n');
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved the log to ${f.path}'), duration: const Duration(seconds: 8)));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Saved the log to ${f.path}'),
+          duration: const Duration(seconds: 8),
+          // on a phone the data folder is private to the app: share the file to keep it
+          action: Host.isAndroid ? SnackBarAction(label: 'Share', onPressed: () => Host.openFile(f.path, share: true)) : null,
+        ));
+      }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not save the log: $e')));
     }

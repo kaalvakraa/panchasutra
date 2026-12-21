@@ -2,6 +2,8 @@
 day's open, stop set before entry, exits checked day by day (a gap through the stop fills at the open),
 full delivery costs. Only trades in the trend's direction (longs in an uptrend: delivery cannot short)."""
 import multiprocessing as mp
+import os
+import sys
 
 import numpy as np
 import pandas as pd
@@ -300,11 +302,12 @@ def run_all(procs=7):
     _N["n"] = nifty_table()
     syms = [p.stem for p in sorted((B.ROOT / "1d").glob("*.pkl")) if p.stem not in SKIP]
     out = []
-    if "fork" in mp.get_all_start_methods():
+    on_android = hasattr(sys, "getandroidapilevel") or bool(os.environ.get("PANCHASUTRA_ANDROID"))
+    if "fork" in mp.get_all_start_methods() and not on_android:   # Android has no process pools
         with mp.get_context("fork").Pool(procs) as pool:
             for rows in pool.imap_unordered(_work, syms, chunksize=4):
                 out.extend(rows)
-    else:                                  # Windows: one process (slower, same result)
+    else:                                  # Windows and Android: one process (slower, same result)
         for s in syms:
             out.extend(_work(s))
     t = pd.DataFrame(out, columns=COLS)

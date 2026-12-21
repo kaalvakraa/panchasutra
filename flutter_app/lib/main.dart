@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'api.dart';
 import 'appearance.dart';
 import 'first_run.dart';
+import 'host.dart';
 import 'screens/connectors.dart';
 import 'screens/filters.dart';
 import 'screens/market_lab.dart';
@@ -24,7 +25,11 @@ import 'tray.dart';
 import 'ui_state.dart';
 import 'widgets.dart';
 
-void main() => runApp(const PanchasutraApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Host.init();          // Android: where the engine keeps its data (nothing to do on Windows)
+  runApp(const PanchasutraApp());
+}
 
 /// The app's navigator, so the tray can show its one-time notice over whatever screen is open.
 final navigatorKey = GlobalKey<NavigatorState>();
@@ -175,7 +180,29 @@ class Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> {
-  int tab = (UiState.get<int>('tab') ?? 0).clamp(0, 8);
+  // a phone opens on Top 10 the first time; a computer on Market Lab
+  int tab = (UiState.get<int>('tab') ?? (Host.isAndroid ? 1 : 0)).clamp(0, 8);
+  final _phoneKey = GlobalKey<ScaffoldState>();
+  final _stackKey = GlobalKey();   // keeps every section's state when a tablet turns between the two layouts
+
+  /// Narrower than this (a phone, or a narrow window) the sections move from the side bar to a bottom bar and a menu.
+  static const phoneWidth = 720.0;
+
+  static const _labels = ['Market Lab', 'Top 10', 'Intraday', 'End of day', 'Paper trading', '28 filters', 'Connectors', 'Health', 'Settings'];
+  static const _icons = [
+    (Icons.dashboard_outlined, Icons.dashboard),
+    (Icons.emoji_events_outlined, Icons.emoji_events),
+    (Icons.bolt_outlined, Icons.bolt),
+    (Icons.nights_stay_outlined, Icons.nights_stay),
+    (Icons.science_outlined, Icons.science),
+    (Icons.filter_alt_outlined, Icons.filter_alt),
+    (Icons.hub_outlined, Icons.hub),
+    (Icons.health_and_safety_outlined, Icons.health_and_safety),
+    (Icons.settings_outlined, Icons.settings),
+  ];
+
+  /// The phone's bottom bar: the four sections used most, then More (the menu with every section).
+  static const _bottom = [1, 2, 3, 4];
 
   static const _dests = [
     NavigationRailDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: Text('Market Lab')),
@@ -207,8 +234,101 @@ class _ShellState extends State<Shell> {
     }
   }
 
+  /// Every section, each built once and kept, so switching between them is instant.
+  Widget _sections() => IndexedStack(
+        key: _stackKey,
+        index: tab,
+        children: [
+          for (final (i, w) in const <Widget>[
+            MarketLabScreen(),
+            ScoreScreen(),
+            ScanScreen(kind: 'intraday'),
+            ScanScreen(kind: 'eod'),
+            PaperScreen(),
+            FiltersScreen(),
+            ConnectorsScreen(),
+            HealthScreen(),
+            SettingsScreen(),
+          ].indexed)
+            // a hidden section neither paints nor ticks its animations
+            TickerMode(
+              enabled: i == tab,
+              child: RepaintBoundary(child: w),
+            ),
+        ],
+      );
+
+  /// A phone: the section's name and stock search at the top, the main sections at the bottom, every section in
+  /// the menu.
+  Widget _phone(BuildContext context) {
+    final t = Theme.of(context);
+    final at = _bottom.indexOf(tab);
+    return Scaffold(
+      key: _phoneKey,
+      appBar: AppBar(
+        toolbarHeight: 52,
+        titleSpacing: 4,
+        title: Text(_labels[tab]),
+        actions: [
+          IconButton(tooltip: 'Find a stock', onPressed: () => showStockSearch(context), icon: const Icon(Icons.search)),
+        ],
+      ),
+      drawer: NavigationDrawer(
+        selectedIndex: tab,
+        onDestinationSelected: (i) {
+          Navigator.of(context).pop();
+          _go(i);
+        },
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.lg, Gap.lg, Gap.md),
+            child: Row(children: [
+              const _Brand(),
+              const SizedBox(width: Gap.md),
+              Text('Panchasutra', style: t.textTheme.titleLarge),
+            ]),
+          ),
+          for (final (i, l) in _labels.indexed)
+            NavigationDrawerDestination(icon: Icon(_icons[i].$1), selectedIcon: Icon(_icons[i].$2), label: Text(l)),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            BrokerBanner(onOpenSettings: () => _go(8)),
+            Expanded(child: _sections()),
+            StatusBar(onTap: () => _go(7)),
+          ],
+        ),
+      ),
+      bottomNavigationBar: NavigationBar(
+        height: 64,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        selectedIndex: at < 0 ? _bottom.length : at,
+        onDestinationSelected: (i) {
+          if (i == _bottom.length) {
+            _phoneKey.currentState?.openDrawer();
+          } else {
+            _go(_bottom[i]);
+          }
+        },
+        destinations: [
+          for (final i in _bottom)
+            NavigationDestination(
+              icon: Icon(_icons[i].$1),
+              selectedIcon: Icon(_icons[i].$2),
+              label: const {4: 'Paper', 3: 'EOD'}[i] ?? _labels[i],
+            ),
+          NavigationDestination(icon: const Icon(Icons.menu), label: at < 0 ? _labels[tab] : 'More', tooltip: 'Every section'),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (MediaQuery.sizeOf(context).width < phoneWidth) return _phone(context);
     // Each section is built once and kept, so switching between them is instant. Ctrl+1 to Ctrl+9 jump to a section.
     // Page Up, Page Down, Home, End and the arrows scroll the list under the mouse (or the section's main list)
     // when nothing that takes keys (a text box, the Top 10 list) has them.
@@ -262,29 +382,7 @@ class _ShellState extends State<Shell> {
                       child: Column(
                         children: [
                           BrokerBanner(onOpenSettings: () => _go(8)),
-                          Expanded(
-                            child: IndexedStack(
-                              index: tab,
-                              children: [
-                                for (final (i, w) in const <Widget>[
-                                  MarketLabScreen(),
-                                  ScoreScreen(),
-                                  ScanScreen(kind: 'intraday'),
-                                  ScanScreen(kind: 'eod'),
-                                  PaperScreen(),
-                                  FiltersScreen(),
-                                  ConnectorsScreen(),
-                                  HealthScreen(),
-                                  SettingsScreen(),
-                                ].indexed)
-                                  // a hidden section neither paints nor ticks its animations
-                                  TickerMode(
-                                    enabled: i == tab,
-                                    child: RepaintBoundary(child: w),
-                                  ),
-                              ],
-                            ),
-                          ),
+                          Expanded(child: _sections()),
                         ],
                       ),
                     ),

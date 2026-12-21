@@ -3,7 +3,9 @@
 // It wraps the chart's own functions (loadChart, bar, over, tload, tsel, tpanel, tmarks) rather than changing them.
 "use strict";
 const SQ = new URLSearchParams(location.search);
-const HOST = window.chrome && window.chrome.webview ? window.chrome.webview : null;
+// the app around this page: WebView2 on Windows; on Android a channel the app adds (it takes text, so send JSON)
+const HOST = window.chrome && window.chrome.webview ? window.chrome.webview
+  : (window.PanchasutraHost ? {postMessage: m => window.PanchasutraHost.postMessage(JSON.stringify(m))} : null);
 const jget = path => fetch(path).then(r => r.json());
 const jpost = (path, body) => fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Requested-With": "marketlab"},
   body: JSON.stringify(body || {})}).then(r => r.json());
@@ -593,6 +595,7 @@ async function exportPdf() {
     const r = await jpost("/api/ps/pdf", {symbol: MSYM, pages, open: SQ.get("noopen") !== "1"});
     if (!r.ok) throw new Error(r.error || "not saved");
     say(`Saved to ${r.path}${r.opened ? " and opened" : ""}.`, "up");
+    if (HOST && !r.opened) HOST.postMessage({type: "file", path: r.path});   // the phone app offers to open or share it
   } catch (e) { say("The PDF was not made: " + (e.message || e), "down"); }
   btns.forEach(b => { b.disabled = false; });
 }

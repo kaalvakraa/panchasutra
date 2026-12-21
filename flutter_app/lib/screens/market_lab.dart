@@ -7,8 +7,10 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_windows/webview_windows.dart';
 
+import '../android_web.dart';
 import '../api.dart';
 import '../appearance.dart';
+import '../host.dart';
 import '../state.dart';
 import '../ui_state.dart';
 import '../widgets.dart';
@@ -125,6 +127,7 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (Host.isAndroid) return AndroidLab(engine: app.engine, path: widget.path);   // Android's own WebView
     final t = Theme.of(context);
     final c = web;
     final bar = Material(

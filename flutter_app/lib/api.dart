@@ -7,6 +7,8 @@ import 'dart:isolate';
 
 import 'package:http/http.dart' as http;
 
+import 'host.dart';
+
 class ApiError implements Exception {
   ApiError(this.message);
   final String message;
@@ -35,6 +37,7 @@ class Engine {
 
   /// Where the engine keeps its data and writes engine.json (the same folder engine.py uses).
   static Directory dataDir() {
+    if (Host.dataDir != null) return Directory(Host.dataDir!);   // Android: inside the app's own storage
     final env = Platform.environment;
     if ((env['PANCHASUTRA_DATA'] ?? '').isNotEmpty) return Directory(env['PANCHASUTRA_DATA']!);
     if (Platform.isWindows && (env['LOCALAPPDATA'] ?? '').isNotEmpty) {
@@ -94,6 +97,7 @@ class Engine {
       if (await _answers(b)) return Engine._(b, null, null, _token());
       throw ApiError('No Panchasutra engine answers at $b.');
     }
+    if (Host.isAndroid) return _connectAndroid(progress);
     progress?.call('Looking for a running scanner', 0.05);
     final running = _info();
     if (running != null && running['port'] is num && running['token'] is String) {
@@ -139,6 +143,38 @@ class Engine {
       if (await _answers(b)) return Engine._(b, null, null, other['token'] as String);
     }
     p.kill();
+    throw ApiError('The scanner did not start. Its log is engine.log in ${dataDir().path}.');
+  }
+
+  /// Android: the engine runs inside this app (on its own thread), started through [Host]. It writes the same
+  /// engine.json as on Windows, with this app's process id, so the rest works the same way.
+  static Future<Engine> _connectAndroid(void Function(String step, double fraction)? progress) async {
+    progress?.call('Starting the scanner', 0.05);
+    final h = await Host.start();
+    final info = File('${dataDir().path}${Platform.pathSeparator}engine.json');
+    // The first start after an install unpacks the engine and loads its data: allow up to three minutes.
+    for (var i = 0; i < 360; i++) {
+      try {
+        final j = jsonDecode(info.readAsStringSync()) as Map<String, dynamic>;
+        if (j['pid'] == pid || j['pid'] == h['pid']) {
+          if (j['percent'] is num) {
+            progress?.call('${j['stage'] ?? 'Starting the scanner'}', ((j['percent'] as num) / 100).clamp(0.1, 0.99).toDouble());
+          }
+          final port = j['port'] is num ? (j['port'] as num).toInt() : null;
+          final key = j['token'] is String ? j['token'] as String : null;
+          if (port != null && key != null) {
+            final b = 'http://127.0.0.1:$port';
+            if (await _answers(b)) return Engine._(b, null, null, key);
+          }
+        }
+      } catch (_) {}
+      if (i % 4 == 3) {
+        final s = await Host.status();
+        if (s['error'] is String && (s['error'] as String).isNotEmpty) throw ApiError(s['error'] as String);
+        if (i < 8) progress?.call('Unpacking the scanner (first start after an update takes longer)', 0.08);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
     throw ApiError('The scanner did not start. Its log is engine.log in ${dataDir().path}.');
   }
 

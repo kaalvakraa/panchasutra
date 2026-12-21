@@ -4,6 +4,8 @@ followed bar by bar to its exit under several exit rules at once, and charged th
 cost (brokerage, STT, exchange, SEBI, stamp duty, GST, plus slippage). Results are in R (multiples of the
 risk taken), net of costs."""
 import multiprocessing as mp
+import os
+import sys
 
 import numpy as np
 import pandas as pd
@@ -11,6 +13,9 @@ import pandas as pd
 from . import bars as B
 from . import features as F
 from .strategies import STRATEGIES
+
+# Android (the phone app) has no process pools: no sem_open, so multiprocessing.Pool cannot start there
+ON_ANDROID = hasattr(sys, "getandroidapilevel") or bool(os.environ.get("PANCHASUTRA_ANDROID"))
 
 INDEX_SYMS = set(B.INDICES) - {"INDIAVIX"}
 MODES = ["rr1", "rr15", "rr2", "rr3", "be2", "trail", "scale", "eod"]
@@ -181,13 +186,24 @@ def _work(args):
 def run_all(syms, tf="5m", trends=("D", "I", "DI"), procs=7):
     syms = [s for s in syms if s != "INDIAVIX"]
     set_index(tf)
-    ctx = mp.get_context("fork" if "fork" in mp.get_all_start_methods() else "spawn")
+    jobs = [(s, tf, trends) for s in syms]
     out = []
-    with ctx.Pool(procs) as pool:
-        for i, rows in enumerate(pool.imap_unordered(_work, [(s, tf, trends) for s in syms], chunksize=2)):
+    if ON_ANDROID:                         # Android has no process pools (no sem_open): one at a time, same result
+        rows_iter = map(_work, jobs)
+        pool = None
+    else:
+        ctx = mp.get_context("fork" if "fork" in mp.get_all_start_methods() else "spawn")
+        pool = ctx.Pool(procs)
+        rows_iter = pool.imap_unordered(_work, jobs, chunksize=2)
+    try:
+        for i, rows in enumerate(rows_iter):
             out.extend(rows)
             if i % 50 == 0:
                 print(f"{i}/{len(syms)} symbols, {len(out)} trades", flush=True)
+    finally:
+        if pool is not None:
+            pool.close()
+            pool.join()
     t = pd.DataFrame(out)
     for c in t.columns:
         if t[c].dtype == "float64":

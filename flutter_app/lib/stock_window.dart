@@ -7,8 +7,10 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_windows/webview_windows.dart';
 
+import 'android_web.dart';
 import 'api.dart';
 import 'appearance.dart';
+import 'host.dart';
 import 'screens/market_lab.dart';
 import 'state.dart';
 import 'theme.dart';
@@ -20,6 +22,15 @@ import 'widgets.dart';
 Future<void> openStockWindow(BuildContext context, String symbol, {String? sub, String? strat, String? tf}) {
   final engine = AppScope.read(context).engine;   // dialogs sit above the app's scope, so the engine is handed over
   engine.post('/api/ps/live/focus', {'window': symbol}).catchError((_) => <String, dynamic>{});   // stream it first
+  if (Host.isAndroid) {
+    // a phone: the chart takes the whole screen, in Android's own WebView
+    return Navigator.of(context)
+        .push<void>(MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) => AndroidStockPage(engine: engine, symbol: symbol, sub: sub, path: stockWindowPath(symbol, sub: sub, strat: strat, tf: tf)),
+        ))
+        .whenComplete(() => engine.post('/api/ps/live/focus', {'window': null}).catchError((_) => <String, dynamic>{}));
+  }
   return showDialog<void>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.55),

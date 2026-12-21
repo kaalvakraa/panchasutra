@@ -8,9 +8,11 @@ import 'package:material_ui/material_ui.dart';
 import '../api.dart';
 import '../appearance.dart';
 import '../first_run.dart';
+import '../host.dart';
 import '../scroll.dart';
 import '../state.dart';
 import '../theme.dart';
+import '../ui_state.dart';
 import '../widgets.dart';
 import 'about.dart';
 import 'paper.dart';
@@ -234,6 +236,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const _Group('Scans'),
           _scanCard(context),
           const _ExplainerCard(),
+          if (Host.isAndroid) ...[
+            const _Group('This phone'),
+            const PhoneCard(),
+          ],
           const _Group('Appearance'),
           const _AppearanceCard(),
           const _Group('About'),
@@ -501,10 +507,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
-        title: const Text('Keep running for the evening scan'),
+        title: Text(Host.isAndroid ? 'Keep scanning with the app closed' : 'Keep running for the evening scan'),
         subtitle: Text(
-            'On a trading day, closing the window keeps Panchasutra in the system tray until the end-of-day scan has finished, '
-            'then it closes by itself. Right-click the tray icon to open it, run the end-of-day scan now, or quit.',
+            Host.isAndroid
+                ? 'On a trading day Panchasutra keeps running after you leave the app, until the end-of-day scan has finished, '
+                    'then it stops by itself. A notification shows while it runs; tap Quit there to stop now.'
+                : 'On a trading day, closing the window keeps Panchasutra in the system tray until the end-of-day scan has finished, '
+                    'then it closes by itself. Right-click the tray icon to open it, run the end-of-day scan now, or quit.',
             style: t.textTheme.bodySmall),
         value: trayEod,
         onChanged: (v) => setState(() => trayEod = v),
@@ -727,11 +736,107 @@ class _AppearanceCard extends StatelessWidget {
           const SizedBox(height: 8),
           Text('Applies to the whole app: the screens, the charts and Market Lab. Text contrast meets WCAG AA in both. Long is teal with ▲ and short is orange with ▼, so the two '
               'stay apart with red-green colour blindness. Prices use Indian grouping (₹1,23,456.50), large sums lakh and crore, '
-              'and times are IST. The layout follows Windows display scaling from 100% to 200%.', style: t.textTheme.bodySmall),
+              'and times are IST. ${Host.isAndroid ? 'The layout follows your phone\'s text size.' : 'The layout follows Windows display scaling from 100% to 200%.'}', style: t.textTheme.bodySmall),
           const SizedBox(height: 8),
-          Text('Press ? for the keyboard shortcuts, or Ctrl+K to search a stock from anywhere.', style: t.textTheme.bodySmall),
+          Text(Host.isAndroid ? 'Tap the search button at the top to find any stock.' : 'Press ? for the keyboard shortcuts, or Ctrl+K to search a stock from anywhere.',
+              style: t.textTheme.bodySmall),
           const SizedBox(height: 8),
           OutlinedButton(onPressed: () => showFirstRun(context), child: const Text('Show the setup steps again')),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Android only: what keeps the scanner running when you leave the app, and a way to stop it.
+class PhoneCard extends StatefulWidget {
+  const PhoneCard({super.key});
+  @override
+  State<PhoneCard> createState() => _PhoneCardState();
+}
+
+class _PhoneCardState extends State<PhoneCard> {
+  bool? notes, battery;
+  late final AppLifecycleListener _life = AppLifecycleListener(onResume: _read);   // back from Android's settings
+
+  @override
+  void initState() {
+    super.initState();
+    _life;
+    _read();
+  }
+
+  Future<void> _read() async {
+    final n = await Host.notificationsAllowed();
+    final b = await Host.batteryExempt();
+    if (mounted) setState(() => (notes = n, battery = b));
+  }
+
+  @override
+  void dispose() {
+    _life.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    Widget row(IconData icon, String title, String text, bool? ok, String action, Future<void> Function() onTap) => Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(icon, size: 20, color: ok == true ? bullColor : Palette.warn),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: t.textTheme.bodyLarge),
+                Text(text, style: t.textTheme.bodySmall),
+                if (ok == false) Align(alignment: Alignment.centerLeft, child: TextButton(onPressed: onTap, child: Text(action))),
+              ]),
+            ),
+          ]),
+        );
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Running in the background', style: t.textTheme.titleMedium),
+          const SizedBox(height: 4),
+          Text('The scanner runs on this phone, inside the app. While a trading day lasts it keeps going when you leave the app, '
+              'so live prices, the intraday scans and the evening scan still happen.', style: t.textTheme.bodySmall),
+          const SizedBox(height: 12),
+          row(Icons.notifications_outlined, 'Notification', notes == true ? 'Allowed: a quiet notification shows while the scanner runs.' : 'Not allowed yet: Android may stop the scanner sooner without it.',
+              notes, 'Allow', () async {
+            await Host.askNotifications();
+            await Future<void>.delayed(const Duration(seconds: 2));
+            await _read();
+          }),
+          row(Icons.battery_saver_outlined, 'Battery optimisation',
+              battery == true ? 'Off for Panchasutra: Android leaves it running.' : 'On: Android may pause the scanner while the screen is off. Turning it off uses more battery on trading days.',
+              battery, 'Turn it off for Panchasutra', () async {
+            await Host.askBatteryExempt();
+          }),
+          OutlinedButton.icon(
+            onPressed: () async {
+              final yes = await showDialog<bool>(
+                context: context,
+                builder: (c) => AlertDialog(
+                  title: const Text('Quit Panchasutra?'),
+                  content: const Text('The scanner stops and the app closes. Live prices and scans start again when you open it.'),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+                    FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Quit')),
+                  ],
+                ),
+              );
+              if (yes == true) {
+                UiState.flush();
+                await Host.quit();
+              }
+            },
+            icon: const Icon(Icons.power_settings_new, size: 18),
+            label: const Text('Quit Panchasutra'),
+          ),
         ]),
       ),
     );
