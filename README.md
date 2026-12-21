@@ -32,9 +32,31 @@ Panchasutra checks NSE stocks against the 28 "panchasutra" screeners from Charti
   tagged live, polled, delayed, last close or stale (see "Your broker" below). IIFL Capital is supported too.
 - **Paper trading only.** Nothing in this app places, changes or cancels real orders; a guard refuses every broker
   order, position and funds address.
+- **On Android too.** The same app runs on an Android phone (Android 8 or later, arm64), with the same engine inside
+  the app: see "Android" below.
 
 The full description of version 0.2.0 is in [docs/APP_DESCRIPTION.md](docs/APP_DESCRIPTION.md), and what changed in
 [CHANGELOG.md](CHANGELOG.md).
+
+## Android
+
+The Android app is the same Panchasutra: the same Flutter screens, laid out for a phone (a bottom bar with Top 10,
+Intraday, End of day and Paper trading, and a menu with every section), and the same Python engine, which runs
+inside the app on the phone ([Chaquopy](https://chaquo.com/chaquopy/) carries Python, numpy and pandas into the APK).
+Nothing runs on a server; prices come from Yahoo or your own broker's API, as on Windows.
+
+- **Install:** download `Panchasutra-<version>-arm64.apk` from the "Android app" workflow run on GitHub (artifact
+  `Panchasutra-Android-<version>`), open it on the phone and allow installing from that source once.
+  `-universal.apk` also runs on x86_64 (emulators and some Chromebooks).
+- **Running with the app closed:** on a trading day the scanner keeps running after you leave the app until the
+  end-of-day scan has finished (the Windows tray setting), with a quiet notification that has a Quit button.
+  Settings > This phone turns battery optimisation off for Panchasutra so Android does not pause it with the screen off.
+- **Market Lab and the stock chart** open in Android's own WebView. "Desktop layout" draws Market Lab at computer
+  width (pinch to zoom); off, the pages fit the phone.
+- **Exports** (trade-note PDFs, paper trades CSV, the self-healing log) are kept in the app's private storage and
+  offered to open or share.
+- **Broker logins** open in your phone's browser and come back to the app at `http://127.0.0.1:8810`, as on a computer.
+- Building, signing and the pieces: [flutter_app/android/README.md](flutter_app/android/README.md).
 
 Every scan is kept in a local SQLite file (`data/ps/panchasutra.db`), so any result can be looked at again.
 

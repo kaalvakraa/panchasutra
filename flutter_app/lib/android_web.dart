@@ -80,10 +80,12 @@ class EnginePage {
 
   /// Computer width (pinch to zoom) or the phone's own width.
   Future<void> _applyLayout() async {
-    final w = desktop ? 'width=1280' : 'width=device-width, initial-scale=1';
+    // Desktop: 1280 px wide, zoomed out to fit the screen at first (pinch to zoom in). Phone: the screen's width.
+    final w = desktop ? "'width=1280, initial-scale='+s+', minimum-scale='+s" : "'width=device-width, initial-scale=1'";
     try {
       await controller.runJavaScript(
-          "(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}m.setAttribute('content','$w');})()");
+          "(function(){var s=Math.min(1,(screen.width||400)/1280).toFixed(3);var m=document.querySelector('meta[name=viewport]');"
+          "if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}m.setAttribute('content',$w);})()");
     } catch (_) {}
   }
 

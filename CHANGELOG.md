@@ -1,5 +1,16 @@
 # Changelog
 
+## Android app (December 2026, branch panchasutra-android)
+- `flutter_app/android`: the Flutter app on Android, with the Python engine run inside the app by Chaquopy 17.2
+  (Python 3.12, numpy, pandas); `pboot` unpacks the engine into private storage and starts `engine.main`.
+- Phone layout: bottom bar and menu, two-line scan rows, paper trades as blocks, settings stacked; checked at 412
+  and 360 px wide (`test/phone_test.dart`).
+- Foreground service keeps scanning with the app closed until the end-of-day scan; notification with Quit.
+- Market Lab and the stock chart in Android WebView (desktop or phone width); PDF and CSV exports open or share.
+- Strategy and Swing labs run without process pools on Android; Top 10 answers at once before the first scan.
+- CI workflow "Android app": tests, arm64 and universal APKs, and a walk through every section on an Android 14
+  emulator.
+
 ## 0.2.0 (December 2026)
 
 ### Part 1: live, per-second broker data
