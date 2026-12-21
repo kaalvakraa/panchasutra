@@ -73,20 +73,25 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
       - name: Pack the engine
         run: python tools/android/pack_engine.py --version "${{ steps.ver.outputs.version }}" --commit "${GITHUB_SHA::7}"
-      - name: Build the APK for phones (arm64)
+      - name: Build the APK for every processor (arm64 phones and x86_64 emulators)
         working-directory: flutter_app
-        run: flutter build apk --release --build-name 0.2.0 --build-number ${{ github.run_number }} -Pps.abis=arm64-v8a
+        run: flutter build apk --release --build-name 0.2.0 --build-number ${{ github.run_number }} --target-platform android-arm64,android-x64 -Pps.abis=arm64-v8a,x86_64
       - name: Keep it
         run: |
           mkdir -p dist
-          cp flutter_app/build/app/outputs/flutter-apk/app-release.apk "dist/Panchasutra-${{ steps.ver.outputs.version }}-arm64.apk"
-      - name: Build the APK for every processor (arm64 phones and x86_64 emulators)
-        working-directory: flutter_app
-        run: flutter build apk --release --build-name 0.2.0 --build-number ${{ github.run_number }} -Pps.abis=arm64-v8a,x86_64
-      - name: Sizes and fingerprints
-        run: |
           cp flutter_app/build/app/outputs/flutter-apk/app-release.apk "dist/Panchasutra-${{ steps.ver.outputs.version }}-universal.apk"
+      - name: Build the APK for phones only (arm64, smaller)
+        working-directory: flutter_app
+        run: flutter build apk --release --build-name 0.2.0 --build-number ${{ github.run_number }} --target-platform android-arm64 -Pps.abis=arm64-v8a
+      - name: Check what each APK carries, sizes and fingerprints
+        run: |
+          cp flutter_app/build/app/outputs/flutter-apk/app-release.apk "dist/Panchasutra-${{ steps.ver.outputs.version }}-arm64.apk"
           cd dist
+          for f in *.apk; do
+            echo "== $f"; unzip -l "$f" | grep -oE "(lib/[^/]+/|assets/chaquopy/[^ ]*(arm64-v8a|x86_64)[^ ]*)" | sort -u
+          done
+          unzip -l *-universal.apk | grep -q "lib/x86_64/" || { echo "the universal APK has no x86_64 code"; exit 1; }
+          unzip -l *-arm64.apk | grep -q "lib/x86_64/" && { echo "the arm64 APK still has x86_64 code"; exit 1; } || true
           sha256sum *.apk | tee SHA256SUMS.txt
           {
             echo "### Panchasutra for Android ${{ steps.ver.outputs.version }}"
