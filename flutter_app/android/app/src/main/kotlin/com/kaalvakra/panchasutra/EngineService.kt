@@ -64,7 +64,7 @@ class EngineService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_QUIT) {
-            stopEverything()
+            stopEverything(force = true)          // Quit in the notification closes the app too
             return START_NOT_STICKY
         }
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
@@ -151,14 +151,14 @@ class EngineService : Service() {
         null
     }
 
-    private fun stopEverything() {
+    private fun stopEverything(force: Boolean = false) {
         stopAsked = true
         handler.removeCallbacks(check)
         try { wake?.release() } catch (_: Exception) {}
         wake = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
-        if (!appVisible) {
+        if (force || !appVisible) {
             // the engine lives in this process: with the app closed, end it too, so nothing runs on
             handler.postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 300)
         }

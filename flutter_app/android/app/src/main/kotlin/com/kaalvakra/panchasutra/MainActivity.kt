@@ -25,7 +25,11 @@ class MainActivity : FlutterActivity() {
             try {
                 when (call.method) {
                     // where the engine keeps its data; nothing starts yet
-                    "info" -> result.success(EngineHost.info(this))
+                    "info" -> result.success(EngineHost.info(this) + mapOf(
+                        // started by the automated walk-through: Flutter then always builds its accessibility tree,
+                        // which is how the test finds the buttons
+                        "semantics" to (intent?.getBooleanExtra("ps_semantics", false) == true),
+                    ))
                     // start the engine (once per app run) and the background service that keeps it running
                     "start" -> {
                         EngineHost.start(applicationContext)

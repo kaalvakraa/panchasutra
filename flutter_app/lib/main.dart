@@ -2,6 +2,7 @@
 // (the engine); this app only shows the results, so it stays smooth while a scan runs.
 import 'dart:ui';
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -25,9 +26,14 @@ import 'tray.dart';
 import 'ui_state.dart';
 import 'widgets.dart';
 
+/// Kept for the whole run when the walk-through asked for the accessibility tree.
+SemanticsHandle? semanticsHandle;
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Host.init();          // Android: where the engine keeps its data (nothing to do on Windows)
+  // the walk-through on an emulator finds buttons by their labels, from the accessibility tree
+  if (Host.semantics) semanticsHandle = SemanticsBinding.instance.ensureSemantics();
   runApp(const PanchasutraApp());
 }
 
@@ -263,7 +269,13 @@ class _ShellState extends State<Shell> {
   Widget _phone(BuildContext context) {
     final t = Theme.of(context);
     final at = _bottom.indexOf(tab);
-    return Scaffold(
+    // Back on a section other than Top 10 goes to Top 10 first (Market Lab's own pages handle Back themselves)
+    return PopScope(
+      canPop: tab == 0 || tab == 1,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && tab != 0 && tab != 1) _go(1);
+      },
+      child: Scaffold(
       key: _phoneKey,
       appBar: AppBar(
         toolbarHeight: 52,
@@ -323,7 +335,7 @@ class _ShellState extends State<Shell> {
           NavigationDestination(icon: const Icon(Icons.menu), label: at < 0 ? _labels[tab] : 'More', tooltip: 'Every section'),
         ],
       ),
-    );
+    ));
   }
 
   @override

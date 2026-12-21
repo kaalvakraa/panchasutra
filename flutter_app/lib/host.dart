@@ -16,6 +16,9 @@ class Host {
   /// The engine's data folder on the phone (inside the app's private storage), known after [init].
   static String? dataDir;
 
+  /// Started by the automated walk-through on an emulator (tools/android/emulator_walk.py).
+  static bool semantics = false;
+
   /// Asks the Android side where the data folder is. Call once before the app starts, so every screen that reads
   /// or saves a file uses it.
   static Future<void> init() async {
@@ -23,6 +26,7 @@ class Host {
     try {
       final i = await _ch.invokeMapMethod<String, dynamic>('info');
       dataDir = i?['dataDir'] as String?;
+      semantics = i?['semantics'] == true;
     } catch (_) {}
   }
 

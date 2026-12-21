@@ -108,7 +108,7 @@ def main(argv=None):
     adb("forward", "tcp:8810", "tcp:8810")
 
     t0 = time.time()
-    adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity")
+    adb("shell", "am", "start", "-W", "-n", f"{PKG}/.MainActivity", "--ez", "ps_semantics", "true")
     first = None
     while time.time() - t0 < a.wait:
         try:
@@ -148,8 +148,11 @@ def main(argv=None):
         shot(out, f"{i:02d}-{label.lower().replace(' ', '')}")
         step(f"bottom bar: {label}", ok)
 
+    prev = "Paper"
     for i, label in enumerate(["28 filters", "Connectors", "Health", "Settings", "Market Lab"], start=7):
-        opened = tap("More", exact=True, lowest=True) or tap("Every section")
+        # the bar's last button reads More, or the name of the section open from the menu
+        opened = tap("More", exact=True, lowest=True) or tap(prev, exact=True, lowest=True)
+        prev = label
         time.sleep(2)
         ok = opened and tap(label, exact=True)
         time.sleep(10 if label == "Market Lab" else 4)
@@ -193,6 +196,10 @@ def main(argv=None):
     log = adb("logcat", "-d", "-v", "time", check=False, timeout=120)
     mine = "\n".join(line for line in log.splitlines() if "python" in line.lower() or PKG in line or "Panchasutra" in line or "flutter" in line.lower())
     (out / "logcat.txt").write_text(mine)
+    py = [line for line in mine.splitlines() if "python.std" in line]
+    print(f"--- the engine's last {min(80, len(py))} log lines (of {len(py)})", flush=True)
+    for line in py[-80:]:
+        print("   ", line[:300], flush=True)
     tracebacks = mine.count("Traceback")
     report["tracebacks"] = tracebacks
     report["fatal"] = "FATAL EXCEPTION" in log and PKG in log

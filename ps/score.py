@@ -173,16 +173,16 @@ def _applicable(sym, kind, fl, u, members=None):
 def top(kind="eod", n=10, scan_id=None, why=False):
     """Top n stocks of the latest scan of `kind` ('eod' or 'intraday'), or 'combined' (latest EOD plus today's
     latest intraday scan, counted together). With `why`, each stock also gets its SHAP explanation (ps.xai)."""
-    fl = {f["id"]: f for f in SC.filters(all_=True)}
-    u = D.universe()
     kinds = ["eod", "intraday"] if kind == "combined" else [kind]
     scans = []
     for k in kinds:
         s = S.scans(k, 1)[0] if scan_id is None and S.scans(k, 1) else (next((x for x in S.scans(k, 500) if x["id"] == scan_id), None))
         if s and (k != "intraday" or kind != "combined" or s["as_of"].startswith(M.now_ist().date().isoformat())):
             scans.append(s)
-    if not scans:
+    if not scans:                      # nothing scanned yet: answer at once (the stock list may still be downloading)
         return {"kind": kind, "scans": [], "top": []}
+    fl = {f["id"]: f for f in SC.filters(all_=True)}
+    u = D.universe()
     agg = {}
     members = {}
     for s in scans:

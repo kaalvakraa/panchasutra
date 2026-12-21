@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../host.dart';
 import '../scroll.dart';
 import '../state.dart';
 import '../theme.dart';
@@ -148,6 +149,8 @@ class _PaperScreenState extends State<PaperScreen> {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text('Saved every paper trade to ${r['path']}'),
           duration: const Duration(seconds: 8),
+          // on a phone the data folder is private to the app: share the file to keep it or open it in a spreadsheet
+          action: Host.isAndroid ? SnackBarAction(label: 'Share', onPressed: () => Host.openFile('${r['path']}', share: true)) : null,
         ));
       }
     } on ApiError catch (e) {
