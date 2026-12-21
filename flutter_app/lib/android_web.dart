@@ -89,9 +89,10 @@ class EnginePage {
     } catch (_) {}
   }
 
+  /// Switch the layout: Android's WebView takes a new page width only when the page loads, so it reloads.
   Future<void> setDesktop(bool on) async {
     desktop = on;
-    await _applyLayout();
+    await controller.reload();
   }
 
   Future<void> load(String address) => controller.loadRequest(Uri.parse(address));

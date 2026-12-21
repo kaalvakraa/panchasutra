@@ -196,7 +196,9 @@ def main(argv=None):
         step("stock search opens the RELIANCE chart page", False, "the search button was not found on screen")
     else:
         time.sleep(2)
-        adb("shell", "input", "text", "RELIANCE")
+        for ch in "RELIANCE":                  # one letter at a time: the field drops letters typed all at once
+            adb("shell", "input", "text", ch)
+            time.sleep(0.4)
         time.sleep(3)
         shot(out, "12-search")
         hit = [n for n in nodes() if n[0].startswith("RELIANCE")]
