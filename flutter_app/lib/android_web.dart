@@ -3,7 +3,7 @@
 // suggestion, notes and Export PDF). On Windows the same pages show in Microsoft Edge WebView2 (market_lab.dart and
 // stock_window.dart); here Android's own WebView shows them.
 //
-// The pages were made for a computer screen. "Desktop layout" draws them at computer width and lets you pinch to
+// The pages were made for a computer screen. "Desktop layout" draws them at computer width (1024 px), zoomed out, and lets you pinch to
 // zoom; off, they fit the phone's width.
 import 'dart:async';
 import 'dart:convert';
@@ -80,11 +80,11 @@ class EnginePage {
 
   /// Computer width (pinch to zoom) or the phone's own width.
   Future<void> _applyLayout() async {
-    // Desktop: 1280 px wide, zoomed out to fit the screen at first (pinch to zoom in). Phone: the screen's width.
-    final w = desktop ? "'width=1280, initial-scale='+s+', minimum-scale='+s" : "'width=device-width, initial-scale=1'";
+    // Desktop: 1024 px wide, zoomed out to fit the screen at first (pinch to zoom in). Phone: the screen's width.
+    final w = desktop ? "'width=1024, initial-scale='+s+', minimum-scale='+s" : "'width=device-width, initial-scale=1'";
     try {
       await controller.runJavaScript(
-          "(function(){var s=Math.min(1,(screen.width||400)/1280).toFixed(3);var m=document.querySelector('meta[name=viewport]');"
+          "(function(){var s=Math.min(1,(screen.width||400)/1024).toFixed(3);var m=document.querySelector('meta[name=viewport]');"
           "if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}m.setAttribute('content',$w);})()");
     } catch (_) {}
   }
@@ -121,7 +121,7 @@ class _AndroidLabState extends State<AndroidLab> {
   EnginePage? page;
   bool canBack = false;
   bool _shown = false;
-  bool desktop = UiState.get<bool>('lab_desktop') ?? true;
+  bool desktop = UiState.get<bool>('lab_desktop') ?? false;
 
   @override
   void initState() {

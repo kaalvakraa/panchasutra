@@ -51,8 +51,8 @@ Nothing runs on a server; prices come from Yahoo or your own broker's API, as on
 - **Running with the app closed:** on a trading day the scanner keeps running after you leave the app until the
   end-of-day scan has finished (the Windows tray setting), with a quiet notification that has a Quit button.
   Settings > This phone turns battery optimisation off for Panchasutra so Android does not pause it with the screen off.
-- **Market Lab and the stock chart** open in Android's own WebView. "Desktop layout" draws Market Lab at computer
-  width (pinch to zoom); off, the pages fit the phone.
+- **Market Lab and the stock chart** open in Android's own WebView, at the phone's width. The desktop button above
+  each draws the page at computer width, zoomed out (pinch to zoom). Turning the phone sideways helps the chart.
 - **Exports** (trade-note PDFs, paper trades CSV, the self-healing log) are kept in the app's private storage and
   offered to open or share.
 - **Broker logins** open in your phone's browser and come back to the app at `http://127.0.0.1:8810`, as on a computer.

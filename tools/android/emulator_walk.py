@@ -159,6 +159,13 @@ def main(argv=None):
         shot(out, f"{i:02d}-{label.lower().replace(' ', '')}")
         step(f"menu: {label}", ok)
 
+    # Market Lab drawn at computer width, zoomed out
+    if tap("Desktop layout"):
+        time.sleep(6)
+        shot(out, "11b-marketlab-desktop")
+        tap("Fit the phone")
+        time.sleep(2)
+
     # a stock's chart from the search at the top
     if tap("Find a stock"):
         time.sleep(2)
