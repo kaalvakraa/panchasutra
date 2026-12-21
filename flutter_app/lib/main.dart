@@ -307,6 +307,7 @@ class BrokerBanner extends StatelessWidget {
     final name = '${b['name'] ?? 'Your broker'}';
     final state = '${b['state'] ?? ''}';
     final unreadable = (b['keys_unreadable'] as num? ?? 0) > 0;
+    final second = [for (final x in (b['second'] as List? ?? const [])) '$x'].join(' and ');
     final String? text;
     if (b['mode'] == null || b['mode'] == 'free') {
       text = null;
@@ -316,6 +317,8 @@ class BrokerBanner extends StatelessWidget {
       text = "$name needs today's login. Until then prices come from Yahoo, about 15 minutes late.";
     } else if (state == 'error') {
       text = "$name did not accept the connection${'${b['error'] ?? ''}'.isNotEmpty ? ': ${b['error']}' : ''}. Prices come from Yahoo for now.";
+    } else if (second.isNotEmpty) {
+      text = "$second can stream more stocks next to $name after today's login. Choose it in Settings and log in.";
     } else {
       text = null;
     }
@@ -331,7 +334,7 @@ class BrokerBanner extends StatelessWidget {
             const SizedBox(width: Gap.sm),
             Expanded(child: Text(text, style: t.textTheme.bodyMedium)),
             const SizedBox(width: Gap.sm),
-            TextButton(onPressed: onOpenSettings, child: Text(state == 'login' && !unreadable ? 'Log in' : 'Open Settings')),
+            TextButton(onPressed: onOpenSettings, child: Text((state == 'login' || second.isNotEmpty) && !unreadable ? 'Log in' : 'Open Settings')),
           ],
         ),
       ),

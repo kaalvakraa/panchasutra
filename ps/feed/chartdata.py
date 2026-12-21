@@ -1,5 +1,7 @@
 """The stock window's candles: from the connected broker's history (cached in SQLite) with today's 1-minute candles
-from the live ticks on top, so the last candle moves every second. Yahoo is the fallback only, labelled
+from the live ticks on top, so the last candle moves every second. A candle that had closed when the broker was last
+asked is the broker's own; the ticks only add what came after, so a gap in the stream (the app opened late, a dropped
+connection) leaves no hole and no half-built candle in the chart. Yahoo is the fallback only, labelled
 "Delayed · Yahoo · ~15 min", and the window asks it at most every 30 seconds.
 
 Broker history comes in the sizes the broker offers (1m, 5m, 60m, 1d); the other timeframes are built from them
@@ -23,6 +25,8 @@ LOOKBACK_DAYS = {"1m": 5, "5m": 30, "60m": 180, "1d": 3650}
 REFETCH_S = {"1m": 60, "5m": 120, "60m": 600, "1d": 3600}     # ask the broker again for a new tail at most this often
 YAHOO_EVERY = 30.0
 _LAST = {}               # (sym, base) -> time the broker was last asked
+_GOT = {}                # (sym, base) -> time up to which the broker's candles are in
+MINUTES = {"1m": 1, "5m": 5, "60m": 60}
 
 
 def _db():
@@ -76,9 +80,9 @@ def broker_history(sym, base, now=None, fetch=None):
         start = rows[-1][0] if rows else since
         b = AN.history_broker()
         span = (getattr(b, "history_span", {}) or {}).get(base, 30) * 86400 if b else 30 * 86400
-        got = []
+        got, whole = [], True
         t0 = start
-        with RT.kind("backfill"):                    # chart history waits behind live polling
+        with RT.kind("backfill", patience=6):        # chart history waits behind live polling, but never for long
             while t0 < now:
                 t1 = min(now, t0 + span)
                 try:
@@ -86,12 +90,40 @@ def broker_history(sym, base, now=None, fetch=None):
                 except LookupError:
                     raise
                 except Exception:
+                    whole = False
                     break
                 t0 = t1
         if got:
             store(sym, base, got, b.id if b else "broker")
             rows = cached(sym, base, since)
+            if whole:
+                _GOT[key] = now
     return rows
+
+
+def with_live(hist, live, base, got):
+    """The broker's candles (`hist`) with today's from the ticks (`live`), both of one base size. got: the time up to
+    which the broker's candles are in. A candle the broker had complete stays as the broker sent it."""
+    if not len(live):
+        return hist
+    if not len(hist):
+        return live
+    size = pd.Timedelta(minutes=MINUTES[base])
+    done = pd.Timestamp(got, unit="s", tz="UTC")
+    add = []
+    for t, r in live.iterrows():
+        if t not in hist.index:
+            add.append(r)
+            continue
+        if t + size <= done:
+            continue
+        h = hist.loc[t]                              # still forming when the broker was asked: both halves together
+        add.append(pd.Series({"open": h["open"], "high": max(h["high"], r["high"]), "low": min(h["low"], r["low"]),
+                              "close": r["close"], "volume": max(h["volume"], r["volume"])}, name=t))
+    if not add:
+        return hist
+    new = pd.DataFrame(add)
+    return pd.concat([hist[~hist.index.isin(new.index)], new]).sort_index()
 
 
 def live_today(sym):
@@ -111,13 +143,15 @@ def candles(sym, tf, now=None, fetch=None, yahoo=None):
     if b is not None and base in b.history_tfs and AN.STATUS.get("state") == "live":
         try:
             rows = broker_history(sym, base, now, fetch)
+            if not rows:
+                raise LookupError("the broker sent no candles")       # Yahoo's, with their label, beat an empty chart
             df = frame(rows)
             if tf in TF.INTRADAY:
                 lv = frame(live_today(sym))
                 if len(lv):
                     if base != "1m":
                         lv = TF.resample(lv, {"5m": "5min", "60m": "60min"}[base])
-                    df = pd.concat([df[df.index < lv.index[0]], lv])
+                    df = with_live(df, lv, base, _GOT.get((sym, base), 0))
             if tf in RULE:
                 df = TF.resample(df, RULE[tf])
             elif tf == "1wk":
@@ -127,7 +161,8 @@ def candles(sym, tf, now=None, fetch=None, yahoo=None):
             if len(df):
                 q = AN.HUB.get(sym) or {}
                 src = "stream" if q.get("src") == "stream" else "poll"
-                tag = FR.tag(src, q.get("t"), q.get("rt"), market_open=_open())
+                from . import runtime as RT
+                tag = FR.tag(src, q.get("t"), q.get("rt"), market_open=_open(), conn_healthy=src != "stream" or RT.stream_healthy(q.get("via")))
                 name = getattr(b, "name", "broker")
                 return df, {"tag": tag["tag"], "label": f"{tag['label']} · {name}", "broker": b.id, "every": 1, "history": name}
         except LookupError:

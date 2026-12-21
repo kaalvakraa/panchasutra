@@ -4,7 +4,7 @@
 
 ### Part 1: live, per-second broker data
 - One feed layer for every broker (`ps/feed/`) with a normalised tick, connection health and callbacks.
-- Broker limits in one file with sources and the date checked (`ps/feed/limits.py`); FYERS Standard streams 95 of its 100.
+- Broker limits in one file with sources and the date checked (`ps/feed/limits.py`); FYERS Standard fills 95 of its 100 (5 indices and 90 stocks).
 - Stream pool across all connected brokers: 95% fill, six priorities, top stocks doubled for failover, 30 s hysteresis.
 - Request budgets per broker at 80% of each limit, day planner with reserves, 429 backoff, budget meters in Health.
 - Candles built from ticks by exchange time, 2 s grace for late ticks, pre-open skipped, volume resets handled.
@@ -52,6 +52,35 @@
 - Health log search, filter and CSV export; broker "Check connection" that spends no request.
 - First-run setup in four steps; each filter's last hit time; Top 10 coverage line.
 - Stock window crosshair readout, PDF footer with source, time and "not investment advice"; no text under 12 px.
+
+### Review of 0.2.0: faults found and fixed
+Two brokers at once
+- Every broker keeps its own login. Before, one broker's login wiped another's, so two brokers never streamed together.
+- A second broker without a daily login page (Angel One, for example) logs in by itself with its saved keys; a refusal is not retried that day.
+- A stock on two brokers counts its volume once. Before, it came out about 2.5 times too high, also in the scans.
+- Failover recovers: a second broker that went silent rests (30 s, then longer) and is used again. Before, it was given up for the day.
+- The broker in use no longer asks for prices another broker streams, and opening a chart no longer reconnects the second one.
+- Two brokers that keep disagreeing mark the stock's signals suspect; the limit (0.5%) is a setting. Only prices from the same moment are compared.
+- Health and a banner say which second broker needs today's login or is resting, and why.
+
+Live data
+- Updating 520 stocks on screen took 2.8 s a pass on Windows and now takes 6 ms: the settings file was read and decrypted for every stock.
+- "Live" in the status bar counts stocks that stream now, not stocks planned to; outside market hours it says so. The indices' places are counted.
+- A polled answer no longer makes a dead stream look healthy; a price from an earlier day is "last close"; ages keep counting on quiet stocks.
+- 1-minute candles are closed on time (by the exchange's clock) and cleared each day; the chart has no hole after a gap in the stream.
+- The request allowance: kept across restarts, right for FYERS Prime, backfill really waits behind prices, the 15:20 close has its reserve, and a spent allowance answers at once instead of holding a screen for up to 10 minutes.
+- The AI intraday suggestion reads finished candles only.
+
+Paper trading
+- A refused change to a stop or target leaves the trade alone (it used to take effect and could close the trade at a made-up profit); targets are checked too; a stop may move past the entry to lock in a profit.
+- No fills while the market is shut, on yesterday's price, or from a stream that has ended.
+- An intraday trade left open because the app was closed at 15:20 is closed at that day's 15:20 price; a waiting intraday order lapses at the cutoff (15:15).
+
+Safety and the rest
+- The paper-only guard also refuses run-together names (PlaceOrderRequest, PositionBook, getRMS, fundlimit), order-update sockets and encoded paths.
+- The tray waits until the evening's results are recorded and models trained; the window no longer opens on an unplugged screen.
+- The chart's crosshair readout follows the live candle, is readable in the dark theme, and the window asks for each price once.
+- The live-feed soak runs on Windows.
 
 ### Part 5: docs
 - App description updated to 0.2.0 (`docs/APP_DESCRIPTION.md`), performance and soak reports, this changelog.

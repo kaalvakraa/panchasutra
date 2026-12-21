@@ -2,7 +2,8 @@
 
 - Candles start at 09:15 IST; pre-open ticks (09:00-09:15) and ticks after 15:30 never form intraday candles.
 - Volume is the change in the day's cumulative volume. A cumulative volume that goes down (after a reconnect or a
-  reset at the broker) starts a new count: it never makes negative volume.
+  reset at the broker) starts a new count: it never makes negative volume. A stock that two brokers stream is counted
+  once (volume.py).
 - A candle is finalised at its end plus a 2-second grace. Late ticks inside the grace are folded in; later ones are
   logged and ignored. Scans read finalised candles only.
 - After a disconnect, missing minutes are filled from the broker's history and marked as backfilled.
@@ -10,6 +11,8 @@
 import threading
 import time
 from dataclasses import dataclass, field
+
+from .volume import VolumeCounter
 
 IST = 19800
 OPEN_S = 9 * 3600 + 15 * 60
@@ -34,6 +37,7 @@ class Candle:
     close: float
     volume: float = 0.0
     ticks: int = 0
+    first_ts: float = 0.0
     last_ts: float = 0.0
     final: bool = False
     backfilled: bool = False
@@ -51,7 +55,7 @@ class CandleBuilder:
         self.on_final = on_final
         self.open_c = {}       # symbol -> {minute: Candle} still open (within the grace)
         self.done = {}         # symbol -> {minute: Candle} finalised
-        self.last_cum = {}     # symbol -> last cumulative volume seen (in time order)
+        self.volume = VolumeCounter()
         self.last_ts = {}      # symbol -> newest tick time seen
         self.seen = {}         # symbol -> (ts, ltp, cum) of the last tick, to drop exact duplicates
         self.stats = {"ticks": 0, "dupes": 0, "late_folded": 0, "late_dropped": 0, "preopen": 0, "resets": 0, "out_of_order": 0}
@@ -76,38 +80,34 @@ class CandleBuilder:
                 self.stats["preopen"] += 1
                 return "preopen"
             m = minute_of(ts)
-            if m in self.done.get(sym, {}):
+            over = now is not None and m + 60 + self.grace < now and m not in self.open_c.get(sym, {})
+            if over or m in self.done.get(sym, {}):     # also a first price whose last trade was minutes ago: no candle for it
                 self.stats["late_dropped"] += 1
                 self.log(f"{sym}: a tick for {time.strftime('%H:%M', time.gmtime(m + IST))} came after that candle closed; ignored")
                 return "dropped"
             older = ts < self.last_ts.get(sym, 0)
             dv = 0.0
             if tick.cum_volume is not None:
-                last = self.last_cum.get(sym)
                 if older:
                     self.stats["out_of_order"] += 1       # an older tick: its volume is already in the newer count
-                elif last is None:
-                    self.last_cum[sym] = tick.cum_volume
-                elif tick.cum_volume >= last:
-                    dv = tick.cum_volume - last
-                    self.last_cum[sym] = tick.cum_volume
                 else:
-                    self.stats["resets"] += 1             # the count went down: a reset, never negative volume
-                    self.log(f"{sym}: the day's volume went down ({last:.0f} -> {tick.cum_volume:.0f}); counting again from here")
-                    self.last_cum[sym] = tick.cum_volume
+                    dv, reset = self.volume.add(sym, tick.source, tick.cum_volume)
+                    if reset:
+                        self.stats["resets"] += 1         # the count went down: a reset, never negative volume
+                        self.log(f"{sym}: the day's volume went down (now {tick.cum_volume:.0f}); counting again from here")
             if not older:
                 self.last_ts[sym] = ts
             cs = self.open_c.setdefault(sym, {})
             c = cs.get(m)
             if c is None:
-                c = cs[m] = Candle(m, tick.ltp, tick.ltp, tick.ltp, tick.ltp, last_ts=ts)
+                c = cs[m] = Candle(m, tick.ltp, tick.ltp, tick.ltp, tick.ltp, first_ts=ts, last_ts=ts)
             else:
                 c.high = max(c.high, tick.ltp)
                 c.low = min(c.low, tick.ltp)
                 if ts >= c.last_ts:
                     c.close, c.last_ts = tick.ltp, ts
-                elif ts < c.last_ts and c.ticks == 0:
-                    c.open = tick.ltp
+                elif ts < c.first_ts:
+                    c.open, c.first_ts = tick.ltp, ts       # it came late, but it was the minute's first trade
             c.volume += dv
             c.ticks += 1
             if tick.source:
@@ -173,8 +173,9 @@ class CandleBuilder:
             if c is not None and not c.suspect:
                 c.suspect = reason
 
-    def rollup(self, sym, minutes):
-        """Finalised 1-minute candles -> `minutes` candles anchored at 09:15; a bucket is complete only when its last minute is final."""
+    def rollup(self, sym, minutes, now=None):
+        """Finalised 1-minute candles -> `minutes` candles anchored at 09:15. A bucket is complete when its last minute is
+        final, when a later bucket has started, or when `now` is past its end: a stock need not trade in the last minute."""
         rows = self.finalised(sym)
         out, cur = [], None
         for c in rows:
@@ -182,6 +183,7 @@ class CandleBuilder:
             b = c.start - (off % minutes) * 60
             if cur is None or cur.start != b:
                 if cur is not None:
+                    cur.final = True
                     out.append(cur)
                 cur = Candle(b, c.open, c.high, c.low, c.close, c.volume, final=False, backfilled=c.backfilled, suspect=c.suspect)
                 cur.ticks = 1
@@ -193,9 +195,11 @@ class CandleBuilder:
                 cur.ticks += 1
             cur.final = c.start == b + (minutes - 1) * 60
         if cur is not None:
+            close = (cur.start + IST) // 86400 * 86400 - IST + CLOSE_S          # the day's last bucket may be a short one
+            cur.final = cur.final or (now is not None and min(cur.start + minutes * 60, close) + self.grace <= now)
             out.append(cur)
         return [c for c in out if c.final]
 
     def reset_day(self):
         with self.lock:
-            self.open_c.clear(); self.done.clear(); self.last_cum.clear(); self.last_ts.clear(); self.seen.clear()
+            self.open_c.clear(); self.done.clear(); self.volume.clear(); self.last_ts.clear(); self.seen.clear()

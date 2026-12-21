@@ -442,7 +442,8 @@ void main() {
     await t.tap(find.text('Save scan settings'));
     await t.pumpAndSettle();
     expect(fake.posts['/api/ps/settings']!.keys.toSet(),
-        {'free_intraday_universe', 'eod_time', 'apply_fixes', 'record_ticks', 'early_forming', 'tray_until_eod', 'seal_grace', 'eod_fresh_pct'});
+        {'free_intraday_universe', 'eod_time', 'apply_fixes', 'record_ticks', 'early_forming', 'tray_until_eod', 'seal_grace', 'eod_fresh_pct',
+         'feed_apart_pct', 'stream_all_brokers'});
     expect(fake.posts['/api/ps/settings']!['seal_grace'], '20');
     expect(fake.posts['/api/ps/settings']!['tray_until_eod'], true);
     expect(find.text("Record today's prices for replay", skipOffstage: false), findsOneWidget);
@@ -490,6 +491,15 @@ void main() {
     await app.refresh();
     await t.pumpAndSettle();
     expect(find.textContaining('saved keys could not be read'), findsOneWidget);
+  });
+
+  testWidgets("a second broker that needs today's login is named, with the one in use", (t) async {
+    final (app, fake) = await pumpApp(t);
+    fake.broker = {'state': 'live', 'name': 'Angel One', 'mode': 'angel', 'error': null, 'keys_unreadable': 0, 'second': ['FYERS', 'Zerodha']};
+    await app.refresh();
+    await t.pumpAndSettle();
+    expect(find.textContaining("FYERS and Zerodha can stream more stocks next to Angel One after today's login"), findsOneWidget);
+    expect(find.text('Log in'), findsOneWidget);
   });
 
   testWidgets('a signal on doubtful prices carries a mark', (t) async {

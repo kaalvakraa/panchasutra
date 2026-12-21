@@ -28,7 +28,7 @@ USER_FILTERS = D.DIR / "filters.json"          # optional: your own edited copy,
 SETTINGS = D.DIR / "settings.json"
 DEFAULTS = {"apply_fixes": False, "disabled": [], "free_intraday_universe": "fno_stocks", "eod_time": "16:15", "record_ticks": False,
             "heal": True, "heal_hold": False, "early_forming": False, "seal_grace": 20, "eod_fresh_pct": 95.0,
-            "stream_all_brokers": True, "shap_expand_auc": 0.55,
+            "stream_all_brokers": True, "feed_apart_pct": 0.5, "shap_expand_auc": 0.55,
             "tray_until_eod": True, "tray_notice_seen": False, "min_daily_bars": 200}
 RUNNING = {"intraday": False, "eod": False}
 PROGRESS = {"intraday": {"done": 0, "total": 0}, "eod": {"done": 0, "total": 0}}
@@ -203,7 +203,9 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
     dropped = []
     if kind == "intraday" and real and save and hits:
         from . import verify as VER         # hits on polled stocks: checked against the broker's own candles
-        hits, dropped = VER.verify(hits, {f["id"]: f for f in fl}, today, closed_by=closed_by)
+        from .feed import runtime as RT
+        with RT.kind("verify"):
+            hits, dropped = VER.verify(hits, {f["id"]: f for f in fl}, today, closed_by=closed_by)
     from . import heal as HEAL
     hits, held = HEAL.guard_hits(hits, kind, now=pd.Timestamp(now).timestamp())
     filled = HEAL.take_filled()
@@ -355,7 +357,9 @@ def run_now(kind, log=print, refresh=True):
             res = scan("intraday", source=source, symbols=syms)
         else:
             if refresh:
-                D.refresh_eod(u, log=log)
+                from .feed import runtime as RT
+                with RT.kind("eod"):             # the evening work has its own part of the broker's request allowance
+                    D.refresh_eod(u, log=log)
                 from . import heal as HEAL
                 HEAL.check_eod(sorted(set(u["cash"])), M.now_ist().date())
             from . import nse

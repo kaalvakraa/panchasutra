@@ -5,7 +5,6 @@ reaching the engine to the push message that carries it (p50/p95).
     python -m ps.feed.soak [--symbols 520] [--minutes 375] [--out data/ps/feed_soak.json]"""
 import argparse
 import json
-import resource
 import sys
 import time
 
@@ -23,6 +22,23 @@ class Clock:
 
 
 def rss_mb():
+    """The most memory this process has used, in MB."""
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        class Counters(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+                (n, ctypes.c_size_t) for n in ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage",
+                                               "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
+        c = Counters()
+        c.cb = ctypes.sizeof(c)
+        get = ctypes.WinDLL("psapi").GetProcessMemoryInfo
+        get.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+        me = ctypes.WinDLL("kernel32").GetCurrentProcess
+        me.restype = wintypes.HANDLE
+        return c.PeakWorkingSetSize / 1048576 if get(me(), ctypes.byref(c), c.cb) else 0.0
+    import resource
     r = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return r / 1024 if sys.platform != "darwin" else r / 1048576
 

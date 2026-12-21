@@ -32,11 +32,14 @@ def status():
 
 
 def _today():
-    """Is today a trading day, and is today's end-of-day scan saved (the tray keeps the app running until it is)."""
+    """Is today a trading day, and is today's end-of-day work done (the tray keeps the app running until it is): the
+    scan saved, its results recorded, and no model still training on the new candles."""
     from sm import market as MK
     d = MK.now_ist().date()
     s = S.latest_scan("eod", d.isoformat())
-    return {"date": d.isoformat(), "trading_day": MK.is_trading_day(d), "eod_done": bool(s)}
+    from . import ai_intraday as AI
+    busy = SC.RUNNING["eod"] or bool(AI.STATE.get("training")) or bool(XAI.STATE.get("training"))
+    return {"date": d.isoformat(), "trading_day": MK.is_trading_day(d), "eod_done": bool(s) and not busy}
 
 
 def _live_line():
@@ -56,7 +59,20 @@ def _broker_line():
     from lab import secure as SEC
     pub = AN.public_status()
     return {"state": pub.get("state"), "name": pub.get("name"), "mode": pub.get("mode"), "error": pub.get("error"),
-            "keys_unreadable": int(SEC.STATE.get("unreadable", 0))}
+            "keys_unreadable": int(SEC.STATE.get("unreadable", 0)), "second": _second_login()}
+
+
+def _second_login(now=None):
+    """On a trading day from 07:00 to the close: the names of other brokers that would stream too after today's login."""
+    from sm import market as MK
+    now = now or MK.now_ist()
+    if not MK.is_trading_day(now.date()) or not 7 * 60 <= now.hour * 60 + now.minute < 15 * 60 + 30:
+        return []
+    try:
+        from .feed import runtime as RT
+        return [b["name"] for b in RT.second_brokers() if b["login"]]
+    except Exception:
+        return []
 
 
 def _nse_state():
@@ -302,7 +318,7 @@ def get(path, q):
         syms = [x for x in (q.get("symbols") or "").upper().split(",") if PAPER.SYMBOL.match(x)]
         from .feed import runtime as RT
         qs_ = PAPER.quotes(syms)
-        return {"quotes": {k: RT.tag_quote(k, v) for k, v in qs_.items()}, "feed": PAPER.feed_info(),
+        return {"quotes": RT.tag_quotes(qs_), "feed": PAPER.feed_info(),
                 "market": PAPER.M.market_status(), "live": RT.STATE["text"]}
     if path == "/api/ps/live":
         from .feed import runtime as RT
@@ -366,11 +382,7 @@ def post(path, body):
             raise ValueError(f"Could not ask api.ipify.org for your public IP ({type(e).__name__}).")
     if path == "/api/ps/live/focus":                   # what is on screen: the open stock window and the visible rows
         from .feed import runtime as RT
-        import time as _t
-        w = str(body.get("window") or "").upper()
-        RT.FOCUS.update(window=w if PAPER.SYMBOL.match(w or "-") else None,
-                        visible=[x for x in (str(v).upper() for v in (body.get("visible") or [])[:200]) if PAPER.SYMBOL.match(x)],
-                        t=_t.time())
+        RT.focus(body)
         return {"ok": True}
     if path.startswith("/api/ps/connectors"):
         return CONN.post(path, body)
@@ -407,7 +419,7 @@ def post(path, body):
     if path == "/api/ps/settings":
         ch = {k: body[k] for k in ("apply_fixes", "disabled", "free_intraday_universe", "eod_time", "record_ticks", "heal", "heal_hold",
                                    "early_forming", "seal_grace", "eod_fresh_pct", "stream_all_brokers", "tray_until_eod",
-                                   "tray_notice_seen", "shap_expand_auc") if k in body}
+                                   "tray_notice_seen", "shap_expand_auc", "feed_apart_pct") if k in body}
         for k in ("stream_all_brokers", "tray_until_eod", "tray_notice_seen"):
             if k in ch and not isinstance(ch[k], bool):
                 raise ValueError(f"{k} must be true or false")
@@ -418,6 +430,13 @@ def post(path, body):
                 raise ValueError("seal_grace must be a number of seconds from 5 to 55")
             if not 5 <= ch["seal_grace"] <= 55:
                 raise ValueError("seal_grace must be a number of seconds from 5 to 55")
+        if "feed_apart_pct" in ch:
+            try:
+                ch["feed_apart_pct"] = float(ch["feed_apart_pct"])
+            except (TypeError, ValueError):
+                raise ValueError("feed_apart_pct must be a percentage from 0.1 to 10")
+            if not 0.1 <= ch["feed_apart_pct"] <= 10:
+                raise ValueError("feed_apart_pct must be a percentage from 0.1 to 10")
         if "eod_fresh_pct" in ch:
             try:
                 ch["eod_fresh_pct"] = float(ch["eod_fresh_pct"])

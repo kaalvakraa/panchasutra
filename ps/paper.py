@@ -15,6 +15,8 @@ How fills are worked out (so the results are not better than a real account woul
 - A stop exits at the stop price (less slippage); a target exits at the target price.
 - At the first check of a day, a trade whose stop or target the opening price jumped past exits at the open.
   A waiting order the open jumped past fills at the open.
+- Intraday trades belong to one session. One that is still open after it (the app was closed or the PC asleep at 15:20)
+  is closed at that session's 15:20 price, and a waiting intraday order lapses at the cutoff (15:15 by default).
 - Charges (ps/costs.json) and slippage (ps/costs.py) are taken off every closed trade; open trades show the
   estimate if closed now. Both can be switched off in the paper trading settings.
 
@@ -333,15 +335,29 @@ def broker_quote(sym):
 
 def fresh(q, now=None):
     """Fills, stops and targets use fresh prices only: a live (streamed) price, or a polled one at most 60 s old.
-    Never a delayed (Yahoo) or last-close price."""
+    Never a delayed (Yahoo) or last-close price, nor a streamed price from an earlier day or a connection that has
+    gone silent: a stream's last price stays in memory after the stream has ended."""
     if not q:
         return False
     now = now or _now()
     if q.get("src") == "live":
-        return True
+        got = q.get("recv")
+        if not got:
+            return True
+        if int(float(got) + 19800) // 86400 != int(now + 19800) // 86400:
+            return False
+        return now - float(got) <= POLLED_MAX_AGE or _stream_ok(q.get("via"))
     if q.get("src") == "polled":
         return now - float(q.get("recv") or q.get("t") or 0) <= POLLED_MAX_AGE
     return False
+
+
+def _stream_ok(via):
+    """A stock may not trade for minutes; its last price still stands while its stream is healthy."""
+    if not via:
+        return False
+    from .feed import runtime as RT
+    return f"{via}#1" in RT.HUB.conns and RT.stream_healthy(via, within=15.0)
 
 
 def fresh_quote(sym, now=None):
@@ -551,12 +567,12 @@ def place(body):
         _event(t, "order", symbol=sym, side=side, qty=qty, product=product, price=price, stop=stop, target=target,
                source=source, origin=origin, quote=round(q["ltp"], 2), quote_src=q.get("src"))
         if price is None:
-            fq = fresh_quote(sym)
+            fq = fresh_quote(sym) if M.market_status() == "open" else None      # no fills while the market is shut
             if fq is not None:
                 _fill(t, fq["ltp"], fq, "market")
             else:
                 t["wait"] = WAIT_LIVE          # filled at the market once a live (or recent polled) price arrives
-        if fresh(q):
+        if fresh(q) and t["status"] in ("open", "pending"):
             _MARK[t["id"]] = _mark_of(q, _today())
         _save()
     watch(sym)
@@ -585,11 +601,29 @@ def _fill(t, px, q, kind):
     slipped = kind in ("market", "stop entry") or (kind == "at the open" and _stop_entry(t))
     if slipped and t.get("slippage_pct"):
         px = COST.worse(px, t["slippage_pct"], buying=t["side"] == "buy")
+    wrong = _wrong_side(t["side"], px, t.get("stop"), t.get("target"))
+    if kind == "market" and wrong:
+        # the order was checked against an older price, and the market has moved past its stop or target since
+        t.update(status="cancelled", exit_time=_iso(), note=f"Not filled: at {px:,.2f} the {wrong} was already passed.")
+        t.pop("wait", None)
+        _MARK.pop(t["id"], None)
+        _event(t, "cancelled", by=f"{wrong} already passed", price=round(px, 2))
+        return
     t.update(status="open", fill_price=round(px, 2), fill_time=_iso(), fill_src=q.get("src"), fill_kind=kind)
     t.pop("wait", None)
     if q.get("src") == "polled":
         t["note"] = "Polled fill: a price asked from your broker, at most a minute old."
     _event(t, "filled", price=t["fill_price"], how=kind, src=q.get("src"), slippage_pct=t.get("slippage_pct") if slipped else 0)
+
+
+def _wrong_side(side, ref, stop, target):
+    """'stop' or 'target' when that price is on the wrong side of `ref` for this side, else None."""
+    buy = side == "buy"
+    if stop is not None and (stop >= ref if buy else stop <= ref):
+        return "stop"
+    if target is not None and (target <= ref if buy else target >= ref):
+        return "target"
+    return None
 
 
 def preview_charges(side, product, qty, entry, stop=None, target=None):
@@ -665,13 +699,15 @@ def close(body):
 
 
 def modify(body):
-    """Change a trade's stop or target (or a waiting order's price)."""
+    """Change a trade's stop or target (or a waiting order's price). Everything is checked first; a change that is
+    refused leaves the trade as it was. An open trade's stop may move past its entry to lock in a profit, as long as
+    the price has not passed it."""
     tid = _id(body)
     with _LOCK:
         t = _find(tid)
         if t["status"] not in ("open", "pending"):
             raise ValueError("That trade is finished.")
-        ref = t.get("fill_price") or t.get("price")
+        new = {}
         for k in ("stop", "target", "price"):
             if k not in body:
                 continue
@@ -681,11 +717,27 @@ def modify(body):
             v = None if v in (None, "", 0, "0") else _num(v, k)
             if k == "price" and v is None:
                 raise ValueError("A waiting order needs a price.")
-            t[k] = v
-        _event(t, "changed", **{k: t.get(k) for k in ("stop", "target", "price") if k in body})
-        ref = t.get("fill_price") or t.get("price") or ref
-        if ref and t.get("stop") is not None and ((t["side"] == "buy" and t["stop"] >= ref) or (t["side"] == "sell" and t["stop"] <= ref)):
-            raise ValueError("The stop must be below the entry for a buy, and above it for a sell.")
+            if v is not None and v <= 0:
+                raise ValueError(f"The {k} must be above zero.")
+            if v != t.get(k):                        # the edit box always sends both levels: only a changed one is checked
+                new[k] = v
+        if not new:
+            return trade_view(t)
+        at = {**{k: t.get(k) for k in ("stop", "target", "price")}, **new}
+        q = quote(t["symbol"]) or {}
+        is_open = t["status"] == "open"
+        ref = (q.get("ltp") if fresh(q) else None) or t.get("fill_price") if is_open else at["price"] or q.get("ltp")
+        word = "price now" if is_open else "entry"
+        wrong = _wrong_side(t["side"], ref, at["stop"] if "stop" in new or "price" in new else None,
+                            at["target"] if "target" in new or "price" in new else None) if ref else None
+        if wrong == "stop":
+            raise ValueError(f"The stop must be below the {word} for a buy, and above it for a sell.")
+        if wrong == "target":
+            raise ValueError(f"The target must be above the {word} for a buy, and below it for a sell.")
+        t.update(new)
+        if "price" in new and q.get("ltp"):           # which way the price must now go to reach the order
+            t["dir"] = "up" if new["price"] > q["ltp"] else "down"
+        _event(t, "changed", **new)
         _save()
         return trade_view(t)
 
@@ -745,16 +797,90 @@ def _range(t, q, today):
     return lo, hi, (float(open_q) if open_q else None)
 
 
+def _session_of(stamp):
+    """The session an intraday order placed or filled at `stamp` ("YYYY-MM-DD HH:MM:SS" IST) belongs to: that day's, or
+    the next trading day's when the market had already shut (or was shut all day)."""
+    import datetime as _dt
+    try:
+        t = _dt.datetime.strptime(str(stamp)[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+    day = t.date()
+    if t.hour * 60 + t.minute >= 15 * 60 + 30 or not M.is_trading_day(day):
+        for _ in range(15):
+            day += _dt.timedelta(days=1)
+            if M.is_trading_day(day):
+                break
+    return day.isoformat()
+
+
+def _over(t, now_ist):
+    """True when the session this intraday trade belongs to has ended."""
+    s = _session_of(t.get("fill_time") if t["status"] == "open" else t.get("created"))
+    today = _today(now_ist)
+    return bool(s) and (s < today or (s == today and now_ist.hour * 60 + now_ist.minute >= 15 * 60 + 30))
+
+
+def _price_at_square_off(t):
+    """The stored 5-minute candle that opened at 15:20 on the trade's own day: (price, where from), or None."""
+    import datetime as _dt
+    import pandas as _pd
+    day = _session_of(t.get("fill_time"))
+    try:
+        df = D._load(t["symbol"], "5m")
+        cut = _pd.Timestamp(_dt.datetime.fromisoformat(day)).tz_localize(M.IST) + _pd.Timedelta(hours=SQUARE_OFF[0], minutes=SQUARE_OFF[1])
+        x = df[(df.index >= cut.normalize()) & (df.index <= cut)]
+        if len(x):
+            last = x.iloc[-1]
+            return float(last["open"] if x.index[-1] == cut else last["close"]), "stored candle"
+    except Exception:
+        pass
+    return None
+
+
+def _close_late(t, now_ist):
+    """The app was closed (or the PC asleep) at 15:20: close the intraday trade at that day's 15:20 price."""
+    m = _MARK.get(t["id"])
+    found = _price_at_square_off(t)
+    if found is None and m and m.get("day") == _session_of(t.get("fill_time")):
+        found = (m["ltp"], "last live price seen")
+    if found is None:
+        q = _last_close(t["symbol"])
+        found = (q["ltp"], q["src"]) if q else (t["fill_price"], "entry")
+    _close(t, found[0], "intraday square-off at 15:20", found[1],
+           note="Closed late: the app was not running at 15:20, so the price is from the stored candles of that day.")
+
+
 def step(now_ist=None):
     """One check of every waiting and open trade against the latest prices. Returns True when something changed."""
     now_ist = now_ist or M.now_ist()
     today = _today(now_ist)
     changed = False
     is_open = M.market_status(now_ist) == "open"
-    late = now_ist.hour * 60 + now_ist.minute >= SQUARE_OFF[0] * 60 + SQUARE_OFF[1]
+    mins = now_ist.hour * 60 + now_ist.minute
+    late = mins >= SQUARE_OFF[0] * 60 + SQUARE_OFF[1]
+    cut = cutoff_minutes()
     with _LOCK:
         for t in _doc()["trades"]:
             if t["status"] not in ("pending", "open"):
+                continue
+            if t["product"] == "intraday" and _over(t, now_ist):       # its session ended without the app
+                if t["status"] == "pending":
+                    t.update(status="cancelled", exit_time=_iso(), note="Not filled in its session.")
+                    t.pop("wait", None)
+                    _MARK.pop(t["id"], None)
+                    _event(t, "cancelled", by="end of its session")
+                else:
+                    _close_late(t, now_ist)
+                changed = True
+                continue
+            if t["product"] == "intraday" and is_open and t["status"] == "pending" and cut <= mins and not late:
+                t.update(status="cancelled", exit_time=_iso(),
+                         note=f"Not filled by {cut // 60:02d}:{cut % 60:02d}, the last time for a new intraday trade.")
+                t.pop("wait", None)
+                _MARK.pop(t["id"], None)
+                _event(t, "cancelled", by="the intraday cutoff")
+                changed = True
                 continue
             if t["product"] == "intraday" and is_open and late:
                 if t["status"] == "pending":
@@ -781,7 +907,8 @@ def step(now_ist=None):
                 continue
             if t["status"] == "pending" and t.get("price") is None:      # a market order that waited for a live price
                 _fill(t, q["ltp"], q, "market")
-                _MARK[t["id"]] = _mark_of(q, today)
+                if t["status"] == "open":
+                    _MARK[t["id"]] = _mark_of(q, today)
                 changed = True
                 continue
             if t.get("wait"):
@@ -939,7 +1066,7 @@ def view():
                        "free": round(s["capital"] + real - used, 2), "closed": closed_n,
                        "win_rate": round(100 * len(wins) / closed_n) if closed_n else None, "costs": round(costs, 2)},
             "costs_as_of": COST.rates().get("as_of"),
-            "settings": dict(s), "feed": feed_info(), "market": M.market_status(), "time": _now()}
+            "settings": settings(), "feed": feed_info(), "market": M.market_status(), "time": _now()}
 
 
 def search(q, limit=20):

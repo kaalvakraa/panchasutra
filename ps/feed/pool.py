@@ -23,10 +23,11 @@ class Conn:
     broker: str
     cap: int                # the broker's cap for this connection (before the 95% fill)
     healthy: bool = True
+    reserved: int = 0       # places the connection gives to symbols outside the pool (the indices)
 
     @property
     def room(self):
-        return int(self.cap * FILL)
+        return max(0, int(self.cap * FILL) - self.reserved)
 
 
 @dataclass
@@ -124,16 +125,19 @@ class StreamPool:
     def capacity(self):
         return sum(c.room for c in self.conns.values() if c.healthy)
 
-    def status_text(self, poll_every=None):
+    def status_text(self, poll_every=None, live=None, brokers=None):
+        """The status bar's line. `live`: the symbols that stream at this moment; without it, the ones planned to."""
         p = self.plan
         total = len(self.prio)
-        names = " + ".join(NAMES.get(b, b) for b in p.brokers)
-        if not p.streamed:
-            return f"Polled {len(p.polled)}" + (f" (every {poll_every} s)" if poll_every else "") if p.polled else "No broker stream"
-        if not p.polled:
-            return f"Live {len(p.streamed)}/{total} · {names}"
+        n = len(p.streamed) if live is None else len(set(live) & set(self.prio))
+        rest = total - n
+        names = " + ".join(NAMES.get(b, b) for b in (p.brokers if brokers is None else brokers))
         tail = f" (every {poll_every} s)" if poll_every else ""
-        return f"Live {len(p.streamed)} · polled {len(p.polled)}{tail} · {names}"
+        if not n:
+            return f"Polled {rest}{tail}" if rest else "No broker stream"
+        if not rest:
+            return f"Live {n}/{total} · {names}"
+        return f"Live {n} · polled {rest}{tail} · {names}"
 
     def short_of_room(self):
         return bool(self.plan.polled)

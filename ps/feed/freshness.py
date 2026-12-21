@@ -1,6 +1,6 @@
 """Freshness tags: where each number on screen came from and how fresh it is.
 
-live       subscribed on a broker stream whose connection is healthy (any message in the last 5 s)
+live       subscribed on a broker stream whose connection is healthy (any message in the last 5 s) and traded today
 polled     a REST quote snapshot, with its age
 delayed    Yahoo Finance (about 15 minutes late)
 last close outside market hours, or no data for today
@@ -10,6 +10,7 @@ import time
 HEALTHY_S = 5.0
 SILENT_S = 60.0
 UNIVERSE_FRAC = 0.80
+IST = 19800
 ICONS = {"live": "●", "polled": "◷", "delayed": "◔", "last_close": "■", "stale": "▲"}
 WORDS = {"live": "Live", "polled": "Polled", "delayed": "Delayed", "last_close": "Last close", "stale": "Stale"}
 
@@ -26,8 +27,9 @@ def age_text(sec):
 def tag(src, t=None, recv=None, now=None, market_open=True, conn_healthy=True, ticked_frac=0.0):
     """src: 'stream', 'poll', 'yahoo'/'delayed', 'close'/'last close'. t: last-trade time; recv: when it reached us."""
     now = now or time.time()
+    day = lambda x: int(x + IST) // 86400
     src = {"delayed": "yahoo", "last close": "close", "live": "stream", "polled": "poll"}.get(src, src)
-    if src == "close" or (not market_open and src in ("stream", "poll")):
+    if src == "close" or (src in ("stream", "poll") and (not market_open or ((t or recv) and day(t or recv) < day(now)))):
         k = "last_close"
     elif src == "yahoo":
         k = "delayed"

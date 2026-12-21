@@ -15,12 +15,15 @@ from lab import prices as AN
 from sm import market as M
 
 from .data import DIR
+from .feed.volume import VolumeCounter
 
 LIVE = DIR / "live"
 LIVE.mkdir(parents=True, exist_ok=True)
 BARS = {}          # symbol -> {minute_epoch: [o, h, l, c, v]}
-_LAST_VOL = {}     # symbol -> last cumulative volume seen
+_LAST_VOL = VolumeCounter()     # the day's volume per stock, counted once however many brokers stream it
 _LAST_T = {}       # symbol -> time of the newest price seen
+_FEED = {"t": 0.0}  # time of the newest price of any stock
+GAP = 300.0        # no price of any stock for this long: the feed was out, or the app was closed, for more than a candle
 _DAY = {"d": None}
 _LOCK = threading.Lock()
 _SEEN, _SEEN_P = {}, {}   # the newest price time and price passed on per symbol (the snapshot repeats ticks)
@@ -34,12 +37,14 @@ def _load_day(day):
     BARS.clear()
     _LAST_VOL.clear()
     _LAST_T.clear()
+    _FEED["t"] = 0.0
     p = _file(day)
     if p.exists():
         try:
             d = pickle.loads(p.read_bytes())
             BARS.update(d.get("bars", {}))
-            _LAST_VOL.update(d.get("vol", {}))
+            _LAST_VOL.load(d.get("vol"))
+            _FEED["t"] = float(d.get("t") or 0.0)
         except Exception:
             pass
     _DAY["d"] = day
@@ -47,7 +52,7 @@ def _load_day(day):
 
 def _save():
     with _LOCK:
-        blob = pickle.dumps({"bars": BARS, "vol": _LAST_VOL})
+        blob = pickle.dumps({"bars": BARS, "vol": _LAST_VOL.state(), "t": _FEED["t"]})
     tmp = _file(_DAY["d"]).with_suffix(".tmp")
     tmp.write_bytes(blob)
     tmp.replace(_file(_DAY["d"]))
@@ -63,12 +68,14 @@ def in_session(t):
     return OPEN_S <= s < CLOSE_S
 
 
-def take(sym, ltp, cumvol, t, session_only=False):
+def take(sym, ltp, cumvol, t, session_only=False, source=""):
     """One price sample -> today's 1-minute bar for `sym`.
 
     A price that arrives late (older than one already taken) only widens its own minute's high and low: it does
     not become the close, and its day volume is ignored (the newer prices already count it), so a late or repeated
-    price never adds volume twice. A day volume that drops (the broker restarted its count) starts counting again."""
+    price never adds volume twice. A day volume that drops (the broker restarted its count) starts counting again, and
+    so does every stock after the whole feed was out for a while: what traded meanwhile is not one minute's volume. A stock
+    that two brokers stream (`source`) is counted once."""
     if not ltp or ltp != ltp:
         return
     if session_only and not in_session(t):
@@ -84,12 +91,10 @@ def take(sym, ltp, cumvol, t, session_only=False):
                 row[2] = min(row[2], ltp)
             return
         _LAST_T[sym] = t
-        dv = 0.0
-        if cumvol:
-            last = _LAST_VOL.get(sym)
-            if last is not None and cumvol >= last:
-                dv = cumvol - last
-            _LAST_VOL[sym] = cumvol
+        if t - _FEED["t"] > GAP:
+            _LAST_VOL.clear()
+        _FEED["t"] = max(_FEED["t"], t)
+        dv = _LAST_VOL.add(sym, source, cumvol)[0] if cumvol else 0.0
         if row is None:
             bars[m] = [ltp, ltp, ltp, ltp, dv]
         else:
@@ -179,7 +184,7 @@ def run(log=print, every=0.5):
                     continue                  # the same price again
                 _SEEN[k.symbol], _SEEN_P[k.symbol] = t, k.ltp
                 for tt, p, v in HEAL.guard(k.symbol, k.ltp, k.cum_volume, t):
-                    take(k.symbol, p, v, tt, session_only=True)
+                    take(k.symbol, p, v, tt, session_only=True, source=k.source)
                 unsaved = True
             if M.market_status(now) == "open" and AN.enabled():
                 if time.time() - last_watch > 3:

@@ -383,6 +383,11 @@ class LiveDataCard extends StatelessWidget {
                 style: t.textTheme.bodySmall,
               ),
             ),
+          for (final s in (d['second'] as List? ?? const []))
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('${(s as Map)['text']}', style: t.textTheme.bodySmall?.copyWith(color: Palette.warn)),
+            ),
           for (final b in budgets) ...[const SizedBox(height: Gap.sm), BudgetMeter(b)],
         ]),
       ),

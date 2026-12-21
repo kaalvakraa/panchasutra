@@ -11,7 +11,9 @@ from . import freshness as FR
 from .candles import CandleBuilder
 from .coalesce import Coalescer
 
-SUSPECT_PCT = 0.5          # two live sources more than 0.5% apart: the candle is marked suspect
+SUSPECT_PCT = 0.5          # two live sources more than this many percent apart: the candle is marked suspect (a setting)
+SAME_TIME_S = 2.0          # only prices from about the same moment are compared: a fast stock moves 0.5% in a few seconds
+APART_TIMES, APART_WITHIN = 3, 60.0     # this many disagreements in this many seconds: the stock itself is in doubt
 SILENT_FAILOVER_S = 5.0
 
 
@@ -46,6 +48,9 @@ class FeedHub:
         self.lock = threading.Lock()
         self.suspects = deque(maxlen=200)
         self.listeners = []
+        self._apart = {}               # symbol -> times its two sources disagreed lately
+        self.on_suspect = None         # fn(symbol, why): its two live sources keep disagreeing
+        self._lag = {}                 # minute -> the smallest delay seen between the exchange's time and this computer's
 
     # connections
     def conn(self, cid, broker):
@@ -60,6 +65,8 @@ class FeedHub:
             c.connected = connected
             if connected:
                 c.last_msg = self.clock()
+            else:
+                c.subscribed = 0
         if subscribed is not None:
             c.subscribed = subscribed
         if reconnect:
@@ -68,21 +75,23 @@ class FeedHub:
     def heard(self, cid, broker):
         """Any message (a heartbeat too) on a connection."""
         c = self.conn(cid, broker)
-        c.last_msg = self.clock()
+        c.last_msg, c.connected = self.clock(), True
 
     # ticks
     def on_tick(self, tick):
         now = self.clock()
-        c = self.conn(tick.connection_id or tick.source, tick.source)
-        c.last_msg, c.ticks = now, c.ticks + 1
-        if tick.kind == "stream":
-            c.connected = True
+        c = None
+        if tick.kind == "stream":          # a polled answer says nothing about the health of a stream connection
+            c = self.conn(tick.connection_id or tick.source, tick.source)
+            c.last_msg, c.ticks, c.connected = now, c.ticks + 1, True
+            self._note_lag(tick)
         with self.lock:
             per = self.by_source.setdefault(tick.symbol, {})
             per[tick.source] = tick
-            others = [t for s, t in per.items() if s != tick.source and t.kind == "stream" and now - t.recv_ts < 10]
+            others = [t for s, t in per.items() if s != tick.source and t.kind == tick.kind == "stream" and abs(tick.ts - t.ts) <= SAME_TIME_S]
             cur = self.latest.get(tick.symbol)
-            if cur is None or tick.recv_ts >= cur.recv_ts or (cur.kind == "poll" and tick.kind == "stream"):
+            streamed = cur is not None and cur.kind == "stream" and tick.kind == "poll" and self._healthy(cur, now)
+            if not streamed and (cur is None or tick.recv_ts >= cur.recv_ts or (cur.kind == "poll" and tick.kind == "stream")):
                 self.latest[tick.symbol] = tick
         for o in others:
             gap = abs(tick.ltp - o.ltp) / o.ltp * 100 if o.ltp else 0
@@ -90,14 +99,46 @@ class FeedHub:
                 why = f"{tick.source} {tick.ltp:g} vs {o.source} {o.ltp:g} ({gap:.2f}% apart)"
                 self.candles.mark_suspect(tick.symbol, tick.ts, why)
                 self.suspects.append((now, tick.symbol, why))
+                self._disagree(tick.symbol, why, now)
         if tick.kind == "stream":
-            self.candles.add(tick, now=now)
+            self.candles.add(tick, now=self.market_now())
         self.push.put(tick.symbol, tick)
         for fn in self.listeners:
             try:
                 fn(tick)
             except Exception:
                 pass
+
+    def _disagree(self, sym, why, now):
+        times = [t for t in self._apart.get(sym, ()) if now - t <= APART_WITHIN] + [now]
+        if len(times) >= APART_TIMES and self.on_suspect:
+            times = []                     # said once; it has to happen again this often to be said again
+            try:
+                self.on_suspect(sym, why)
+            except Exception:
+                pass
+        self._apart[sym] = times
+
+    # the exchange's clock
+    def _note_lag(self, tick):
+        if tick.exchange_ts is None:
+            return
+        m = int(tick.recv_ts) // 60
+        d = tick.recv_ts - tick.exchange_ts
+        if d < self._lag.get(m, float("inf")):
+            self._lag[m] = d
+            for k in [k for k in self._lag if k < m - 1]:
+                self._lag.pop(k, None)
+
+    def market_now(self):
+        """The time at the exchange: this computer's clock, corrected by the quickest price of the last two minutes. A
+        PC clock that is a minute fast or slow then closes no candle early and drops no price as late."""
+        off = min(list(self._lag.values()), default=0.0)
+        return self.clock() - (off if abs(off) < 600 else 0.0)
+
+    def _healthy(self, tick, now):
+        c = self.conns.get(tick.connection_id or tick.source)
+        return bool(c and c.healthy(now))
 
     # health and failover
     def silent(self, market_open=True):

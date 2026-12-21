@@ -355,6 +355,16 @@ def _why(model, x, top=4):
             for j in order]
 
 
+def closed_only(df, now=None):
+    """Without the candle still forming: the model learned from finished candles, and a suggestion read from an
+    unfinished one would come and go with every tick."""
+    if df is None or not len(df) or df.index.tz is None:
+        return df
+    t = pd.Timestamp(now if now is not None else M.now_ist())
+    t = t.tz_convert(df.index.tz) if t.tzinfo else t.tz_localize(M.IST).tz_convert(df.index.tz)
+    return df[df.index + pd.Timedelta(minutes=5) <= t]
+
+
 def trades_for(sym, df=None, now=None):
     """What the stock window's trade panel shows for "AI intraday": this stock's trades on the days the model never
     trained on, and a suggestion for the next 5-minute candle (or why there is none)."""
@@ -366,7 +376,7 @@ def trades_for(sym, df=None, now=None):
         return {**base, "trades": [], "training": True,
                 "note": ("Training the AI intraday model on your stored 5-minute candles. This takes a few minutes the first time."
                          if started or STATE["training"] else "The AI intraday model is not trained yet.") + (f" {STATE['error']}" if STATE.get("error") else "")}
-    df = df if df is not None else D.intraday_5m(sym)
+    df = closed_only(df if df is not None else D.intraday_5m(sym), now)
     r = stock_rows(df)
     if r is None:
         return {**base, "trades": [], "note": f"Not enough 5-minute candles for {sym} yet."}

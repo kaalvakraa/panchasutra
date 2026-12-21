@@ -9,6 +9,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 import struct
 import urllib.parse
 
@@ -58,7 +59,7 @@ def explain(status, body):
     """A sentence for an IIFL refusal: a static-IP rejection, an account still on XTS, or IIFL's own words."""
     text = body if isinstance(body, str) else json.dumps(body or {})
     low = text.lower()
-    if status in (401, 403) and ("ip" in low.split() or "whitelist" in low or "white list" in low or "static" in low or "not allowed from" in low):
+    if status in (401, 403) and (re.search(r"\bip\b", low) or "whitelist" in low or "white list" in low or "static" in low or "not allowed from" in low):
         return STATIC_IP_MESSAGE
     if "xts" in low or "blaze" in low:
         return XTS_MESSAGE

@@ -6,6 +6,7 @@
 The keys are saved only on this computer, in data/settings.json (the data/ folder is never uploaded to GitHub: see
 .gitignore). They are sent to one place only: that broker's own servers. They are never printed, logged, or sent
 back to the page. Market data only: this module never places orders."""
+import copy
 import datetime as dt
 import json
 import os
@@ -34,7 +35,7 @@ STATUS = {"state": "free", "since": None, "ticks": 0, "error": None, "subscribed
           "stream_state": None, "stream_error": None, "streamed": 0, "stream_limit": 0, "polled": 0}
 STREAM_FIRST = {"fn": None}      # fn() -> symbols streamed right after the indices (the app's paper trades)
 STREAM_PRIORITY = {"fn": None}   # an app may set fn() -> symbols to stream first, after the indices and the user's own list
-_SESSION = {}       # {"broker", "day", "s"}: today's login of the broker in use, in memory
+_SESSIONS = {}      # broker id -> (day, login): today's login of every broker, in memory (several can be logged in at once)
 _PENDING = {}       # broker -> (state, time): a login page we opened and are waiting for
 _LOCK = threading.Lock()
 _SAVE = threading.RLock()
@@ -42,18 +43,53 @@ _WAKE = threading.Event()
 _CUR = {"feed": None}
 TICK_HOOKS = []     # fn(symbol, tick dict, src, broker id): every stored tick (Panchasutra's feed layer listens here)
 MSG_HOOKS = []      # fn(broker id): any message on a broker connection (heartbeats too), for connection health
+CLOSED_HOOKS = []   # fn(broker id): a broker's stream connection ended
+POLL_SKIP = {"fn": None}     # fn() -> symbols another broker streams right now: the broker in use need not ask for them
 
 
 # ----------------------------------------------------------------------------- settings (kept on this computer only)
-def _read():
+_CACHE = {"key": None, "d": {}, "looked": 0.0}
+LOOK_EVERY = 0.5      # seconds between two looks at the settings file for a change made outside the app
+
+
+def _file_key():
+    out = []
     for p in (SETTINGS, OLD_SECRETS):
         try:
-            d = json.loads(p.read_text())
-            if isinstance(d, dict):
-                return _unseal(d)
-        except Exception:
-            pass
-    return {}
+            st = p.stat()
+            out.append((str(p), st.st_mtime_ns, st.st_size, st.st_ino))
+        except OSError:
+            out.append((str(p), None))
+    return tuple(out)
+
+
+def _peek():
+    """The saved settings, read (and decrypted) again only when the file has changed. Do not change what this returns.
+    The screens ask "is a broker on?" for hundreds of stocks several times a second, so this must cost nothing."""
+    now = time.monotonic()
+    known = _CACHE["key"]                    # one look: another thread may be saving right now
+    if known is not None and known[0][0] == str(SETTINGS) and now - _CACHE["looked"] < LOOK_EVERY:
+        return _CACHE["d"]
+    key = _file_key()
+    if key != known:
+        d = {}
+        for p in (SETTINGS, OLD_SECRETS):
+            try:
+                x = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(x, dict):
+                    d = _unseal(x)
+                    break
+            except Exception:
+                pass
+        _CACHE.update(key=key, d=d)
+    _CACHE["looked"] = now
+    return _CACHE["d"]
+
+
+def _read():
+    """A copy of the saved settings, free to change and hand to _write. Always looks at the file."""
+    _CACHE["looked"] = 0.0
+    return copy.deepcopy(_peek())
 
 
 def _secret_keys(bid):
@@ -107,7 +143,7 @@ def protect_saved():
 
 
 def _keys(bid, d=None):
-    a = (d if d is not None else _read()).get(bid)
+    a = (d if d is not None else _peek()).get(bid)
     a = a if isinstance(a, dict) else {}
     return {f["key"]: str(a.get(f["key"], "")).strip() for f in B.ALL[bid].fields}
 
@@ -117,7 +153,7 @@ def saved(bid, d=None):
 
 
 def mode():
-    d = _read()
+    d = _peek()
     m = d.get("mode")
     if m == "free" or m in B.ALL:
         return m
@@ -136,6 +172,7 @@ def _write(d):
     with os.fdopen(fd, "w") as f:
         f.write(json.dumps(_seal(d), indent=1))
     os.replace(tmp, SETTINGS)
+    _CACHE.update(key=None)                  # read it again at the next question
     if OLD_SECRETS.exists():                 # one place for the keys from now on
         try:
             old = json.loads(OLD_SECRETS.read_text())
@@ -153,7 +190,7 @@ def _clean(msg, bid=None):
     """An error sentence with every saved key blotted out, in case a broker repeats one back."""
     msg = str(msg)[:400]
     vals = [v for v in (_keys(bid).values() if bid in B.ALL else []) if len(v) >= 4]
-    vals += [str(v) for v in (_SESSION.get("s") or {}).values() if len(str(v)) >= 4]
+    vals += [str(v) for _d, s in list(_SESSIONS.values()) for v in (s or {}).values() if len(str(v)) >= 4]
     for v in vals:
         msg = msg.replace(v, "•••")
     return msg[:200]
@@ -167,12 +204,15 @@ def _day(b):
 
 
 def _session(bid):
+    """Today's login of one broker, or None. Each broker keeps its own, so one login never replaces another's."""
     b = B.ALL[bid]
-    if _SESSION.get("broker") == bid and _SESSION.get("day") == _day(b):
-        return _SESSION["s"]
-    x = (_read().get("sessions") or {}).get(bid) or {}
-    if b.daily and x.get("day") == _day(b):
-        _SESSION.update(broker=bid, day=x["day"], s=x["s"])
+    day = _day(b)
+    got = _SESSIONS.get(bid)
+    if got and got[0] == day:
+        return got[1]
+    x = (_peek().get("sessions") or {}).get(bid) or {}
+    if b.daily and x.get("day") == day:
+        _SESSIONS[bid] = (day, x["s"])
         return x["s"]
     return None
 
@@ -180,9 +220,9 @@ def _session(bid):
 def _keep(bid, s):
     """Remember today's login. Only the daily brokers' is written down, so a restart does not ask again."""
     b = B.ALL[bid]
-    _SESSION.clear()
-    _SESSION.update(broker=bid, day=_day(b), s=s)
-    STATUS["login"] = int(time.time())
+    _SESSIONS[bid] = (_day(b), s)
+    if mode() == bid:
+        STATUS["login"] = int(time.time())
     if b.daily:
         with _SAVE:
             d = _read()
@@ -191,7 +231,7 @@ def _keep(bid, s):
 
 
 def _drop(bid):
-    _SESSION.clear()
+    _SESSIONS.pop(bid, None)
     with _SAVE:
         d = _read()
         if (d.get("sessions") or {}).pop(bid, None):
@@ -259,6 +299,7 @@ def save_keys(body):
         (d.get("sessions") or {}).pop(bid, None)
         d["mode"] = bid
         _write(d)
+    _SESSIONS.pop(bid, None)               # the old keys' login does not count for the new ones
     restart(bid, s)
     return None if s is not None else login_url(bid)
 
@@ -301,6 +342,7 @@ def forget_keys(bid=None):
         d = _read()
         for i in ([bid] if bid in B.ALL else list(B.ALL)):
             d.pop(i, None)
+            _SESSIONS.pop(i, None)
             (d.get("sessions") or {}).pop(i, None)
             if d.get("mode") == i:
                 d["mode"] = "free"
@@ -311,9 +353,10 @@ def forget_keys(bid=None):
 
 
 # ----------------------------------------------------------------------------- ticks in
-def _store(sym, k, src=None, via=None):
+def _store(sym, k, src=None, via=None, asked=False):
     """Take one tick (`src`: "stream" or "poll", where it came from). `t` is the exchange's time when the broker sends it; otherwise a price counts as new only
-    when something changed, so a closed market never writes fake candles."""
+    when something changed, so a closed market never writes fake candles. `asked`: the values came from a request, even
+    though the stock is also streamed, so they say nothing about the health of the stream connection."""
     k = {a: v for a, v in k.items() if v or a == "ltp"}
     if "ltp" in k and not k["ltp"]:
         k.pop("ltp")
@@ -323,6 +366,13 @@ def _store(sym, k, src=None, via=None):
     with _LOCK:
         cur = HUB.get(sym)
         timed = "t" in k
+        # two brokers stream this stock and this one is behind: its older trade must not replace the newer price
+        behind = (timed and cur is not None and via and cur.get("via") not in (None, via) and k["t"] < (cur.get("t") or 0)
+                  and now - (cur.get("rt") or 0) < 10)
+    if behind:
+        return _hand_on(sym, k, src, via)
+    with _LOCK:
+        cur = HUB.get(sym)
         moved = timed or (cur is not None and any(cur.get(a) != k[a] for a in ("ltp", "vol") if a in k and cur.get(a)))
         if cur is not None and not timed and all(cur.get(a) == v for a, v in k.items()):
             return                           # nothing new: do not wake the page
@@ -345,6 +395,10 @@ def _store(sym, k, src=None, via=None):
             if 555 <= ist.hour * 60 + ist.minute <= 930 and ist.weekday() < 5:
                 MIN.setdefault(sym, {})[int(cur["t"]) // 60 * 60] = k["ltp"]
         STATUS["ticks"] += 1
+    _hand_on(sym, k, "poll" if asked else src, via)
+
+
+def _hand_on(sym, k, src, via):
     for fn in TICK_HOOKS:
         try:
             fn(sym, k, src, via)
@@ -360,6 +414,15 @@ def _guard_url(url):
 
 def _heard(via):
     for fn in MSG_HOOKS:
+        try:
+            fn(via)
+        except Exception:
+            pass
+
+
+def _ended(via):
+    """A stream connection is gone: its stocks are not live any more."""
+    for fn in CLOSED_HOOKS:
         try:
             fn(via)
         except Exception:
@@ -459,6 +522,7 @@ class Feed:
         self.status.update(stream_state="all", streamed=len(self.names), stream_limit=len(self.names), polled=0, stream_error=None)
         self.ws = websocket.WebSocketApp(url, header=headers, on_open=on_open, on_message=on_message, on_error=on_error)
         self.ws.run_forever(ping_interval=0)
+        _ended(self.b.id)
         if self.off.is_set():
             return
         if isinstance(self.fail, B.Refused) or not self.got:
@@ -472,6 +536,10 @@ class Feed:
         while not self.off.is_set():
             t0 = time.time()
             live = set(self.live_stream) if not b.stream_also_poll else set()
+            try:
+                live |= set(POLL_SKIP["fn"]() or ()) if POLL_SKIP["fn"] else set()     # another broker streams these
+            except Exception:
+                pass
             w = {x: v for x, v in self.names.items() if x not in live}
             self.status["polled"] = len(w)
             try:
@@ -480,17 +548,23 @@ class Feed:
                         return
                     for sym, k in batch:
                         self.got += 1
-                        _store(sym, k, "stream" if sym in self.live_stream else "poll", self.b.id)
+                        _store(sym, k, "stream" if sym in self.live_stream else "poll", self.b.id, asked=True)
                     if batch and self.status.get("state") != "live":
                         self._live()
                     if self.off.wait(b.gap):
                         return
                 misses = 0
-                if b.stream and (websocket is not None or getattr(b, "stream_mqtt", False)) and self.stream_thread is None:
-                    self.stream_thread = threading.Thread(target=self._stream_loop, args=(s,), daemon=True)
-                    self.stream_thread.start()
+                if not w and self.status.get("state") != "live":
+                    self._live()                 # nothing left to ask for: other brokers stream every stock
+                self._start_stream(s)
             except B.Refused:
                 raise
+            except B.Later as e:             # the app's own request allowance, not the broker: the stream carries on alone
+                self._start_stream(s)
+                if self.live_stream and self.status.get("state") != "live":
+                    self._live()
+                self.off.wait(min(60.0, max(5.0, e.wait)))
+                continue
             except ValueError as e:          # a hiccup: wait a little longer each time, keep the last prices
                 misses += 1
                 if misses >= 5 or not self.got:
@@ -499,6 +573,12 @@ class Feed:
             rest = b.every - (time.time() - t0)
             self.off.wait(max(0.0, rest) if _open_hours() else b.closed_every)   # market closed: look in now and then
 
+
+    def _start_stream(self, s):
+        b = self.b
+        if b.stream and (websocket is not None or getattr(b, "stream_mqtt", False)) and self.stream_thread is None:
+            self.stream_thread = threading.Thread(target=self._stream_loop, args=(s,), daemon=True)
+            self.stream_thread.start()
 
     # a live stream next to the polling, for as many symbols as the broker allows on this account
     def _stream_loop(self, s):
@@ -598,6 +678,7 @@ class Feed:
                 err["e"] = err["e"] or ValueError(f"{b.name} live stream: {str(e)[:120]}")
             gone.set()
             self.live_stream.clear()             # those symbols go back to the polling at once
+            _ended(b.id)
             if self.off.is_set():
                 return
             e = err["e"]
@@ -671,8 +752,8 @@ def _clear():
 
 def restart(bid=None, s=None):
     """Apply a new choice at once: drop the current connection; the loop picks up the new mode and keys.
-    With `s`, the login that was just made is used, so the broker is not asked twice."""
-    _SESSION.clear()
+    With `s`, the login that was just made is used, so the broker is not asked twice. The other brokers' logins stay."""
+    _SESSIONS.pop(mode(), None)            # log in again (a daily broker's login is read back from the settings file)
     if s is not None:
         _keep(bid, s)
     f = _CUR.get("feed")
@@ -748,7 +829,9 @@ def run(symbols_fn, log=print):
                 STATUS.update(state="error", error=msg)
                 log(f"live prices: {msg}")
         finally:
-            _CUR["feed"] = None
+            f, _CUR["feed"] = _CUR["feed"], None
+            if f is not None:
+                f.close()                    # its stream thread too: a second connection beside the next one is refused
         if _WAKE.wait(wait):
             wait = 2
             continue

@@ -25,6 +25,7 @@ from sm import market as M
 from .data import DIR
 
 USAGE = DIR / "broker_usage.json"
+B_LATER = AN.B.Later
 STATE = {"today": None, "filled": 0, "wanted": 0, "running": False, "error": None, "broker": None}
 _LOCK = threading.Lock()
 _STAMPS = []        # request times in the last minute
@@ -82,13 +83,22 @@ def _get(sym, tf, start, end, budget, history=None):
         if not _take(*budget):
             raise BudgetSpent()
         try:
-            return to_frame(history(sym, tf, start, end))
+            with _kind():
+                return to_frame(history(sym, tf, start, end))
+        except B_LATER:
+            raise BudgetSpent()                  # the broker's own request allowance for the day is used up
         except ValueError as e:
             if "slow down" in str(e):
                 time.sleep(65)
                 continue
             raise
     return None
+
+
+def _kind():
+    """Downloads of past candles wait behind live prices (ps/feed/budget.py), unless the caller marked them otherwise."""
+    from .feed import runtime as RT
+    return RT.kind("backfill", default=True)
 
 
 class BudgetSpent(Exception):

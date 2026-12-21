@@ -61,6 +61,15 @@ def _message(body):
     return ""
 
 
+class Later(ValueError):
+    """The app itself holds a request back to stay inside the broker's limit. `wait`: seconds until it may go
+    (infinity: not any more today)."""
+
+    def __init__(self, msg, wait=60.0):
+        super().__init__(msg)
+        self.wait = wait
+
+
 BEFORE_CALL = []      # fn(who, url) before every request: the feed layer's request budget
 ON_429 = []           # fn(who) after a "too many requests" answer
 

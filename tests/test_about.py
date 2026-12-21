@@ -45,8 +45,9 @@ def test_generator_runs_and_finds_no_copyleft(tmp_path):
     assert "Python packages in the engine" in text and "Flutter packages in the app" in text
     sys.path.insert(0, str(ROOT / "packaging"))
     import third_party_notices as T
-    if any(c.exists() for c in T._pub_caches()):
-        assert "leak_tracker" not in text   # test-only packages are not listed as shipped
+    lock = T._lock_packages(ROOT / "flutter_app" / "pubspec.lock")
+    if all(T._package_dir(n, v) for n, (v, k) in lock.items() if k != "direct dev" and not v.startswith("0.0.0")):
+        assert "leak_tracker" not in text   # test-only packages are not listed as shipped (when every package can be read)
 
 
 def test_installer_ships_the_notices():

@@ -83,13 +83,14 @@ class LiveQuotes extends ChangeNotifier {
         _timer = null;
       }
       final q = {for (final e in ((m['quotes'] as Map?) ?? const {}).entries) '${e.key}': Map<String, dynamic>.from(e.value as Map)};
+      final fresh = justIn(quotes, q);
       if (m['_event'] == 'snapshot') {
         quotes = q;
       } else {
         quotes = {...quotes, ...q};
       }
       live = '${m['live'] ?? live}';
-      _measure(q.values);
+      _measure(fresh);
       notifyListeners();
     }, onError: (_) => _fallback(), onDone: _fallback, cancelOnError: true);
   }
@@ -109,6 +110,13 @@ class LiveQuotes extends ChangeNotifier {
       if (_on && mode == 'polling') _openPush();
     });
   }
+
+  /// The prices in [now] that came in since [before]: only these say anything about the delay to the screen. A price
+  /// seen for the first time may be minutes old, and one that came again is no new price.
+  static Iterable<Map<String, dynamic>> justIn(Map<String, Map<String, dynamic>> before, Map<String, Map<String, dynamic>> now) => [
+        for (final e in now.entries)
+          if (before[e.key] != null && e.value['recv'] is num && e.value['recv'] != before[e.key]!['recv'] && e.value['ltp'] != before[e.key]!['ltp']) e.value,
+      ];
 
   /// Tick received by the engine -> value drawn on screen, measured after the next frame.
   void _measure(Iterable<Map<String, dynamic>> qs) {
@@ -138,11 +146,12 @@ class LiveQuotes extends ChangeNotifier {
       final q = {for (final e in ((d['quotes'] as Map?) ?? const {}).entries) '${e.key}': Map<String, dynamic>.from(e.value as Map)};
       final f = Map<String, dynamic>.from((d['feed'] as Map?) ?? const {});
       if (!_same(q, quotes) || '${f['text']}' != '${feed['text']}' || d['market'] != market) {
+        final fresh = justIn(quotes, q);
         quotes = q;
         feed = f;
         market = '${d['market'] ?? ''}';
         live = '${d['live'] ?? live}';
-        _measure(q.values);
+        _measure(fresh);
         notifyListeners();
       }
     } catch (_) {

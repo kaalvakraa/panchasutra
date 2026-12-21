@@ -2,7 +2,10 @@
 
 The app must never be blocked by a broker for asking too often (FYERS blocks a user for the day after the third
 per-minute breach). So it plans below every limit, treats an HTTP 429 as a bug (halves its own rate for 10 minutes
-and logs it in Health), and after two 429s in one day keeps only the reserved work (closing paper trades) going."""
+and logs it in Health), and after two 429s in one day keeps only the reserved work (closing paper trades) going.
+
+The counts are kept on disk (use_store), so closing and opening the app does not start the day's allowance again."""
+import json
 import math
 import threading
 import time
@@ -30,18 +33,20 @@ class Window:
         return len(self.hits)
 
     def room(self, now, scale=1.0):
-        return int(self.cap * scale) - self.used(now)
+        return self.most(scale) - self.used(now)
 
     def take(self, now, n):
         self.hits.extend([now] * n)
 
-    def wait(self, now, scale=1.0):
-        """Seconds until one more request fits."""
+    def most(self, scale=1.0):
+        """The cap at this rate, never below one (a broker that allows one request a second cannot be asked half a time)."""
+        return max(1, int(self.cap * scale))
+
+    def wait(self, now, below):
+        """Seconds until fewer than `below` requests are left in the window."""
         self._trim(now)
-        if self.used(now) < int(self.cap * scale):
-            return 0.0
-        k = len(self.hits) - int(self.cap * scale)
-        return max(0.0, self.hits[k] + self.seconds - now) if 0 <= k < len(self.hits) else self.seconds
+        k = len(self.hits) - below
+        return max(0.0, self.hits[k] + self.seconds - now) if 0 <= k < len(self.hits) else 0.0
 
 
 class Budget:
@@ -80,6 +85,18 @@ class Budget:
     def _reserved_left(self):
         return sum(max(0, self.reserve[k] - self.spent[k]) for k in self.reserve)
 
+    def _day_ok(self, kind, n, now):
+        """Does the day's allowance still cover this? Polling never eats the reserve; reserved work may use its own part."""
+        day_room = self.win["day"].room(now)
+        if kind in self.reserve and n <= max(0, self.reserve[kind] - self.spent[kind]):
+            return day_room >= n
+        return day_room - self._reserved_left() >= n
+
+    def _minute_cap(self, kind, scale):
+        """Backfill and candle checks wait behind polling: they may start only while half the minute is still free."""
+        w = self.win["min"]
+        return max(1, int(w.cap * scale * 0.5) + 1) if kind in ("backfill", "verify") else w.most(scale)
+
     def take(self, kind="poll", n=1):
         now = self.clock()
         with self.lock:
@@ -87,26 +104,49 @@ class Budget:
             sc = self.scale(now)
             if self.frozen() and kind != "close":
                 return False
-            if any(w.room(now, sc if k != "day" else 1.0) < n for k, w in self.win.items()):
+            if not self._day_ok(kind, n, now) or self.win["s"].room(now, sc) < n or self.win["min"].room(now, sc) < n:
                 return False
-            day_room = self.win["day"].room(now)
-            if kind in self.reserve:
-                own = max(0, self.reserve[kind] - self.spent[kind])
-                if n > own and day_room - self._reserved_left() < n:
-                    return False
-            elif day_room - self._reserved_left() < n:
-                return False                          # polling never eats the reserve
-            if kind in ("backfill", "verify") and self.win["min"].used(now) > self.win["min"].cap * sc * 0.5:
-                return False                          # backfill and checks wait behind polling
+            if self.win["min"].used(now) >= self._minute_cap(kind, sc):
+                return False
             for w in self.win.values():
                 w.take(now, n)
             self.spent[kind] = self.spent.get(kind, 0) + n
             return True
 
-    def wait(self, kind="poll"):
+    def wait(self, kind="poll", n=1):
+        """Seconds until a request of this kind may go; infinity when today's allowance for it is gone."""
         now = self.clock()
-        sc = self.scale(now)
-        return max(w.wait(now, sc if k != "day" else 1.0) for k, w in self.win.items())
+        with self.lock:
+            self._newday(now)
+            if (self.frozen() and kind != "close") or not self._day_ok(kind, n, now):
+                return math.inf
+            sc = self.scale(now)
+            return max(self.win["s"].wait(now, self.win["s"].most(sc)), self.win["min"].wait(now, self._minute_cap(kind, sc)))
+
+    # kept on disk, so a restart does not hand the day's allowance out twice
+    def state(self):
+        now = self.clock()
+        with self.lock:
+            self._newday(now)
+            return {"day": self.day, "plan": self.plan, "used": self.win["day"].used(now), "minute": list(self.win["min"].hits),
+                    "spent": dict(self.spent), "e429": list(self.e429), "slow_until": self.slow_until}
+
+    def load(self, d):
+        """Take over the counts of an earlier run today (or of this broker's other plan)."""
+        now = self.clock()
+        with self.lock:
+            self._newday(now)
+            if not isinstance(d, dict) or d.get("day") != self.day:
+                return
+            used = min(int(d.get("used") or 0), 2_000_000)
+            w = self.win["day"]
+            w.hits.extendleft([now] * max(0, used - w.used(now)))
+            m = self.win["min"]
+            m.hits = deque(sorted([float(t) for t in d.get("minute") or [] if now - 60 < float(t) <= now] + list(m.hits)))
+            for k, v in (d.get("spent") or {}).items():
+                self.spent[k] = max(self.spent.get(k, 0), int(v))
+            self.e429 = sorted(set(self.e429) | {float(t) for t in d.get("e429") or []})
+            self.slow_until = max(self.slow_until, float(d.get("slow_until") or 0))
 
     def on_429(self):
         now = self.clock()
@@ -114,6 +154,7 @@ class Budget:
             self._newday(now)
             self.e429.append(now)
             self.slow_until = now + 600
+        save(force=True)
         self.log(f"{self.broker} answered 429 (too many requests): the app halves its rate for 10 minutes"
                  + (" and keeps only the paper close going today" if self.frozen() else ""))
 
@@ -148,17 +189,55 @@ class Budget:
 
 
 BUDGETS = {}
+STORE = {"path": None, "saved": 0.0, "d": {}}
+SAVE_EVERY = 5.0
 
 
 def get(broker, plan=None, log=None):
+    """The budget of a broker on this plan. When the plan changes (FYERS Standard found to be Prime, say), the new one
+    replaces the old one and takes over what was already used today."""
     key = (broker, plan)
     if key not in BUDGETS:
-        BUDGETS[key] = Budget(broker, plan, log=log)
+        old = for_broker(broker)
+        b = Budget(broker, plan, log=log)
+        b.load(old.state() if old is not None else STORE["d"].get(broker))
+        for k in [k for k in BUDGETS if k[0] == broker]:
+            BUDGETS.pop(k, None)
+        BUDGETS[key] = b
     return BUDGETS[key]
 
 
+def use_store(path):
+    """Keep every broker's counts in this file from now on, and take over today's counts already in it."""
+    STORE["path"] = path
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        STORE["d"] = d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        STORE["d"] = {}
+    for b in list(BUDGETS.values()):
+        b.load(STORE["d"].get(b.broker))
+
+
+def save(force=False):
+    if STORE["path"] is None or (not force and time.time() - STORE["saved"] < SAVE_EVERY):
+        return
+    STORE["saved"] = time.time()
+    now = {b.broker: b.state() for b in list(BUDGETS.values())}
+    used = {k: v for k, v in now.items() if v["used"] or v["e429"]}
+    if not used and not STORE["d"]:
+        return
+    STORE["d"].update(used)
+    try:
+        tmp = STORE["path"].with_suffix(".tmp")
+        tmp.write_text(json.dumps(STORE["d"]), encoding="utf-8")
+        tmp.replace(STORE["path"])
+    except OSError:
+        pass
+
+
 def for_broker(broker):
-    for (b, _), v in BUDGETS.items():
+    for (b, _), v in list(BUDGETS.items()):
         if b == broker:
             return v
     return None

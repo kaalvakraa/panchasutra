@@ -50,6 +50,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool trayEod = true;
   final grace = TextEditingController();
   final freshPct = TextEditingController();
+  final apartPct = TextEditingController();
+  bool allBrokers = true;
   String? brokerMsg, brokerErr, saveMsg, streamMsg;
   bool busy = false;
   Timer? _rtTimer;
@@ -67,6 +69,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       trayEod = st['tray_until_eod'] != false;
       grace.text = '${st['seal_grace'] ?? 20}';
       freshPct.text = '${st['eod_fresh_pct'] ?? 95}'.replaceFirst(RegExp(r'\.0$'), '');
+      apartPct.text = '${st['feed_apart_pct'] ?? 0.5}'.replaceFirst(RegExp(r'\.0$'), '');
+      allBrokers = st['stream_all_brokers'] != false;
       await loadBrokers();
       _rtTimer = Timer.periodic(const Duration(seconds: 4), (_) => loadRt());
     });
@@ -75,7 +79,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void dispose() {
     _rtTimer?.cancel();
-    for (final c in [...fields.values, pasted, streamList, eodTime, grace, freshPct]) {
+    for (final c in [...fields.values, pasted, streamList, eodTime, grace, freshPct, apartPct]) {
       c.dispose();
     }
     super.dispose();
@@ -203,6 +207,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         'tray_until_eod': trayEod,
         'seal_grace': grace.text.trim(),
         'eod_fresh_pct': freshPct.text.trim(),
+        'feed_apart_pct': apartPct.text.trim(),
+        'stream_all_brokers': allBrokers,
       });
       await app.refresh();
       setState(() => saveMsg = 'Saved.');
@@ -508,9 +514,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ]),
       Row(children: [
         const SizedBox(width: 260, child: Text('End-of-day scan waits for (%)')),
-        SizedBox(width: 100, child: TextField(controller: freshPct, decoration: const InputDecoration(isDense: true, hintText: '98'))),
+        SizedBox(width: 100, child: TextField(controller: freshPct, decoration: const InputDecoration(isDense: true, hintText: '95'))),
         const SizedBox(width: 12),
         Flexible(child: Text("50 to 100. The share of stocks that must have today's closing price before the scan runs.", style: t.textTheme.bodySmall)),
+      ]),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Stream from every broker that is logged in'),
+        subtitle: Text(
+            'Spreads the stocks over all your brokers: more of them live, and another broker takes over when one goes silent. '
+            'Brokers without a daily login page are logged in by themselves with the keys you saved.',
+            style: t.textTheme.bodySmall),
+        value: allBrokers,
+        onChanged: (v) => setState(() => allBrokers = v),
+      ),
+      Row(children: [
+        const SizedBox(width: 260, child: Text('Two brokers disagree from (%)')),
+        SizedBox(width: 100, child: TextField(controller: apartPct, decoration: const InputDecoration(isDense: true, hintText: '0.5'))),
+        const SizedBox(width: 12),
+        Flexible(child: Text('0.1 to 10. When two live prices of a stock stay this far apart, its signals are marked suspect.', style: t.textTheme.bodySmall)),
       ]),
       Row(children: [
         FilledButton(onPressed: saveScan, child: const Text('Save scan settings')),

@@ -344,7 +344,11 @@ def quote(sym):
         k = AN.HUB.get(sym) if AN.STATUS.get("state") == "live" else None
         if k and k.get("ltp"):
             from ps.feed import freshness as FR
-            tg = FR.tag("stream" if k.get("src") == "stream" else "poll", k.get("t"), k.get("rt"))
+            from ps.feed import runtime as RT
+            RT.window_seen(sym)
+            src = "stream" if k.get("src") == "stream" else "poll"
+            tg = FR.tag(src, k.get("t"), k.get("rt"), market_open=M.market_status() == "open",
+                        conn_healthy=src != "stream" or RT.stream_healthy(k.get("via")))
             return {"ltp": k["ltp"], "time": int(k.get("t") or time.time()), "prev": k.get("prev"), "live": True,
                     "tag": tg["tag"], "label": tg["label"]}
     except Exception:

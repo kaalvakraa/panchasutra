@@ -44,6 +44,7 @@ TOKEN_HEADER = "X-Panchasutra-Token"
 OPEN_ROUTES = ("/api/ps/status",)     # answers "is an engine here?" with nothing private
 CODES = {}                            # one-time sign-in codes for pages: code -> expiry time
 CODE_TTL = 30.0
+LABEL_EVERY = 10.0                    # seconds after which an unchanged price is sent again, for its age
 
 
 def new_code():
@@ -426,7 +427,10 @@ def ai_on_chart_feed(sym):
         for k in ("p_in", "stop", "target"):
             st.pop(k, None)
         if st.get("state") == "SIGNAL":
-            st["reason"] = "delayed: this reading is from candles about 15 minutes old, so no entry level is shown"
+            why = {"delayed": "delayed: this reading is from candles about 15 minutes old",
+                   "stale": "the live stream is not healthy right now: this reading is from the last prices it sent",
+                   "last_close": "the market is closed: this reading is from the last candle"}[src.get("tag")]
+            st["reason"] = why + ", so no entry level is shown"
     return out
 
 
@@ -582,24 +586,29 @@ class Handler(SimpleHTTPRequestHandler):
         RT.STATE["push"]["clients"] += 1
         last_ping, sent = time.time(), {}
         try:
-            first = {s: RT.tag_quote(s, v) for s, v in PAPER.quotes(syms).items()}
-            self.wfile.write(b"event: snapshot\ndata: " + json.dumps({"quotes": first, "live": RT.STATE["text"], "server_t": time.time()},
+            # "recv" (when a price reached this computer) goes only with a price that has just come in: the app measures
+            # the delay to the screen from it, and the first answer, or a new label on an old price, is no new price
+            quiet = lambda q: {k: x for k, x in q.items() if k != "recv"}
+            first = RT.tag_quotes(PAPER.quotes(syms))
+            self.wfile.write(b"event: snapshot\ndata: " + json.dumps({"quotes": {s: quiet(v) for s, v in first.items()},
+                                                                       "live": RT.STATE["text"], "server_t": time.time()},
                                                                       default=str).encode() + b"\n\n")
             self.wfile.flush()
-            sent.update({s: (v["ltp"], v.get("tag")) for s, v in first.items()})
+            now = time.time()
+            sent.update({s: (v["ltp"], v.get("tag"), v.get("recv"), v.get("label"), now) for s, v in first.items()})
             while True:
                 time.sleep(0.25)
-                cur = PAPER.quotes(syms)
-                latest = {}
-                for s, v in cur.items():
-                    tv = RT.tag_quote(s, v)
-                    key = (tv["ltp"], tv.get("tag"))
-                    if sent.get(s) != key:
-                        latest[s] = tv
-                out = sub.pick({s: v for s, v in latest.items()})
+                now, latest = time.time(), {}
+                for s, v in RT.tag_quotes(PAPER.quotes(syms)).items():
+                    was = sent.get(s)
+                    if was is None or (v["ltp"], v.get("tag")) != was[:2]:
+                        latest[s] = v if was is None or v.get("recv") != was[2] else quiet(v)
+                    elif v.get("label") != was[3] and now - was[4] >= LABEL_EVERY:
+                        latest[s] = quiet(v)                # the same price, older: "traded 3 s ago" must not stay on show
+                out = sub.pick(latest)
                 if out:
                     for s, v in out.items():
-                        sent[s] = (v["ltp"], v.get("tag"))
+                        sent[s] = (v["ltp"], v.get("tag"), v.get("recv") or (sent.get(s) or (0, 0, None))[2], v.get("label"), now)
                     self.wfile.write(b"data: " + json.dumps({"quotes": out, "live": RT.STATE["text"], "server_t": time.time()},
                                                             default=str).encode() + b"\n\n")
                     self.wfile.flush()

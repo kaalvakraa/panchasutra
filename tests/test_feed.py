@@ -295,7 +295,7 @@ def test_candles_use_the_exchange_time_and_skip_pre_open():
     cb = CandleBuilder()
     assert cb.add(tk("A", 100, at(9, 10), 10)) == "preopen"
     assert cb.add(tk("A", 101, at(9, 14, 59), 20)) == "preopen"
-    cb.add(Tick("A", 102, exchange_ts=at(9, 15, 1), recv_ts=at(9, 16, 30), cum_volume=30))   # arrived late, counted by exchange time
+    cb.add(Tick("A", 102, exchange_ts=at(9, 15, 1), recv_ts=at(9, 16, 30), cum_volume=30, source="fyers"))   # arrived late, counted by exchange time
     cb.add(tk("A", 104, at(9, 15, 30), 50))
     cb.add(tk("A", 103, at(9, 15, 59), 60))
     cb.advance(at(9, 16, 2))

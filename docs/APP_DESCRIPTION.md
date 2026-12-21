@@ -96,16 +96,22 @@ at most. Priority: (1) stocks with open paper trades or waiting orders, (2) the 
 priority 1 to 3 stream on two brokers at once for instant failover and a price cross-check. A stock moves at most
 once every 30 seconds. When the brokers can stream everything, the status bar reads, for example,
 "Live 520/520 · Angel One + FYERS". When they cannot, the top stocks stream and the rest are polled within the
-request budget ("Live 95 · polled 425 (every 60 s)"), and Connectors says which broker would stream every stock.
+request budget ("Live 90 · polled 430 (every 60 s)" on FYERS Standard, whose other 5 places go to the indices), and
+Health says which broker would stream every stock. "Live" counts only stocks that stream on a healthy connection at that
+moment. Each broker keeps its own login. A second broker with a daily login page has to be logged in on that page each
+day (a banner says so); one without logs in by itself with its saved keys, and a refusal is not tried again that day. A
+setting turns the second brokers off.
 
 **Request budgets.** Each broker has token buckets for its per-second, per-minute and per-day limits, planned at
 80% of each. FYERS Standard: at most 4 requests a second, 40 a minute and 4,500 a day, with reserves for the late-open
-backfill, the 15:20 paper close and end-of-day work. Polling stretches from 60 to 90 to 120 seconds to stay inside
+backfill, the 15:20 paper close and end-of-day work. The counts are kept across restarts. Polling stretches from 60 to 90 to 120 seconds to stay inside
 the day's budget, backfill waits behind polling, and an HTTP 429 halves the rate for 10 minutes and is logged in
 Health (two of them freeze everything but the 15:20 close). Health shows a live budget meter per broker.
 
 **Failover.** A connection with no message for 5 seconds is unhealthy; its stocks move to another broker's stream
-or to polling, and come back when it recovers. Prices from two brokers more than 0.5% apart mark the stock suspect.
+or to polling. A second broker that failed rests for 30 seconds, longer each time it fails again, and then takes its
+stocks back. Prices from two brokers at the same moment that are more than 0.5% apart (a setting) mark the candle
+suspect; when that happens three times in a minute, the stock's signals are marked suspect too.
 
 ### 4.3 IIFL Capital
 
@@ -122,7 +128,7 @@ made-up data only: untested on a real account.
 - **NSE:** official end-of-day prices through NSE's data servers when added under Connectors (experimental, untested).
 - **Candles:** built from ticks by exchange time (5m, 15m, 1h, rolled up from 1-minute bars anchored at 09:15). A
   candle closes 2 seconds after its end to catch late ticks; pre-open ticks are left out; cumulative-volume resets
-  are handled. Intraday signals use closed candles only. Missed morning candles are filled from the broker.
+  are handled, and a stock that two brokers stream counts its volume once. Intraday signals use closed candles only. Missed morning candles are filled from the broker.
 - **Intraday scan:** every 5 minutes, 09:20 to 15:30 IST. 15-minute filters say "waiting for the first 15-minute
   candle (09:30)" until then.
 - **End-of-day scan:** 16:15 IST, once at least 95% of the universe (configurable) has today's daily candle. Stocks
@@ -131,10 +137,10 @@ made-up data only: untested on a real account.
 - **History:** at least 250 daily bars stored per stock (from the broker first, else Yahoo); daily filters need 200
   and mark a stock "not enough history" below that.
 - **Stock window chart:** broker history (cached on the PC) plus live ticks when a broker is connected, so the last
-  candle moves every second; Yahoo, labelled delayed, otherwise. The AI suggestion's entry, stop and target are
-  hidden on delayed prices.
-- **Universe:** Nifty 500 plus F&O stocks (about 520), refreshed daily; holidays and special sessions from
-  `data/special_sessions.json`.
+  candle moves every second; Yahoo, labelled delayed, otherwise. Candles that had closed are the broker's own, so a gap
+  in the stream leaves no hole. The AI suggestion reads finished candles only; its entry, stop and target are hidden on
+  delayed prices.
+- **Universe:** Nifty 500 plus F&O stocks (about 520), refreshed daily; NSE's holiday list, refreshed weekly.
 
 ## 5. The 28 built-in screeners
 
@@ -230,7 +236,7 @@ and what the freshness tags mean. Again from Settings > Appearance.
   timeframe), live price and tag, rank value, new, forming, checked/streamed, buy above or sell below, stop loss,
   T1, T2, quantity, Paper trade, "suspect prices" with its reason. The coverage note and "next scan" when nothing
   matched. After 15:15 intraday signals are "info only" with the reason.
-- **Stock window:** ten timeframes, smart-money layers, trade systems and the AI suggestion, Pine indicators, the
+- **Stock window:** eleven timeframes (1 minute to 1 month), smart-money layers, trade systems and the AI suggestion, Pine indicators, the
   research note, a crosshair readout of open, high, low, close and volume, the source tag, notes saved automatically
   ("Saved"), Export PDF (each page names the price source and freshness, the time and "not investment advice"), and
   a button to fill the app or sit in a frame.
@@ -239,7 +245,9 @@ and what the freshness tags mean. Again from Settings > Appearance.
   and the stop before the fill (brokerage, STT, exchange, SEBI, stamp duty and GST); open trades, waiting orders,
   finished trades; today's, open and booked P&L after charges, every second; a summary of the day; export to CSV.
   Market orders and fills need a live or recent polled price ("waiting for a live price" otherwise); stops and
-  targets checked every second; intraday trades close at 15:20.
+  targets checked every second. Nothing fills while the market is shut. Intraday trades close at 15:20, and one left
+  open because the app was not running is closed later at that day's 15:20 price and marked so; a waiting intraday
+  order lapses at 15:15. An open trade's stop can be moved past its entry to lock in a profit.
 - **28 filters:** every filter with conditions, timeframe, universe, family, Chartink match (recall and precision,
   with the reason on hover), last hit time and an on/off switch; Add screener (rows or a pasted Chartink clause),
   try on today's stocks, save.
@@ -253,7 +261,7 @@ and what the freshness tags mean. Again from Settings > Appearance.
 - **Status bar:** for example "Live 520/520 · Angel One + FYERS · 0.4 s · next scan 10:25", plus progress bars;
   clicking it opens Health.
 - **System tray:** on a trading day, closing the window keeps the app in the tray until the end-of-day scan is
-  saved (a setting turns this off); the tray menu has Open, Run end-of-day now and Quit.
+  saved, its results recorded and any model training done (a setting turns this off); the tray menu has Open, Run end-of-day now and Quit.
 
 ## 8. Self-healing (data only, never rewrites code)
 
@@ -271,11 +279,13 @@ On made-up data (`docs/reports/performance_520.md`, `docs/reports/feed_soak.md`)
 - **Simulated live feed, 520 stocks, a full 375-minute session:** 22.3 million ticks (about 990 a second) in 161 s of
   processor time (0.7% of real time), 234 MB peak memory, tick-to-push delay p50 0.15 s and p95 0.71 s, 194,480
   candles built.
+- **Screen updates, 520 stocks:** one pass of the push channel takes 6 ms on a Windows 11 PC (it runs four times a
+  second); it took 2.8 s before the settings were kept in memory.
 - **Full-day soak, 120 stocks with scans:** memory about 350 to 375 MB, scans about 1.6 s.
 
 ## 10. Testing
 
-- 397 engine tests and 33 app tests, analyzer clean. Tests never reach the network; a test that tries fails the run.
+- 475 engine tests and 36 app tests, analyzer clean. Tests never reach the network; a test that tries fails the run.
 - Market replay, Chartink match (both directions), full-day soak, simulated live feed soak, look-ahead check, fault
   injection, self-healing benchmark, paper-only guard, clean install (Windows Server 2022 and 2025: install, first
   start, update, uninstall), automated clicks through every screen and the in-app stock window.
@@ -300,6 +310,8 @@ On made-up data (`docs/reports/performance_520.md`, `docs/reports/feed_soak.md`)
 - Chartink paste reader: no Parabolic SAR, no fundamentals, no sums between indicators.
 - The 5-day model is weak (AUC about 0.54).
 - Ledger-based filter weights are computed but not applied to the score.
+- Special sessions (Muhurat trading, a Saturday session): only the freshness tags follow `data/special_sessions.json`,
+  which is filled in by hand. Streams, scans and paper trading keep to the regular hours.
 - No Groww or Paytm stream; no Kotak history. Stream caps for Kotak, 5paisa, mStock, Shoonya and Flattrade are not
   published and are set conservatively. Dhan and IIFL limits could not be read from their pages and are unverified.
 - The installer is unsigned, so SmartScreen warns on every build. No public release on GitHub yet.

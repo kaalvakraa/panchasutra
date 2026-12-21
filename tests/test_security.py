@@ -93,4 +93,4 @@ def test_status_tells_the_app_when_the_broker_needs_a_login_or_keys_cannot_be_re
     monkeypatch.setitem(AN.STATUS, "state", "login")
     b = API._broker_line()
     assert b["state"] == "login" and b["keys_unreadable"] == 2
-    assert set(b) == {"state", "name", "mode", "error", "keys_unreadable"}
+    assert set(b) == {"state", "name", "mode", "error", "keys_unreadable", "second"}

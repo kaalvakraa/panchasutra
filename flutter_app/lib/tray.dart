@@ -5,11 +5,19 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:screen_retriever/screen_retriever.dart' show screenRetriever;
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'state.dart';
 import 'ui_state.dart';
+
+/// Can the user reach this window? At least a hand's width of its title bar must be on one of the screens (a second
+/// monitor may have been unplugged since the place was saved).
+bool onSomeScreen(Rect window, List<Rect> screens) => screens.any((s) {
+      final bar = Rect.fromLTWH(window.left, window.top, window.width, 32).intersect(s);
+      return bar.width >= 120 && bar.height >= 16;
+    });
 
 class AppTray with WindowListener, TrayListener {
   AppTray(this.app, this.navigator);
@@ -48,7 +56,16 @@ class AppTray with WindowListener, TrayListener {
     final x = (b['x'] as num?)?.toDouble(), y = (b['y'] as num?)?.toDouble();
     if (w == null || h == null || w < 800 || h < 560) return;
     await windowManager.setSize(Size(w, h));
-    if (x != null && y != null && x > -100 && y > -50) await windowManager.setPosition(Offset(x, y));
+    if (x != null && y != null) {
+      final screens = [
+        for (final d in await screenRetriever.getAllDisplays()) (d.visiblePosition ?? Offset.zero) & (d.visibleSize ?? d.size),
+      ];
+      if (onSomeScreen(Rect.fromLTWH(x, y, w, h), screens)) {
+        await windowManager.setPosition(Offset(x, y));
+      } else {
+        await windowManager.center();
+      }
+    }
     if (b['max'] == true) await windowManager.maximize();
   }
 

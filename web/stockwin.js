@@ -48,14 +48,14 @@ loadChart = async function () {
 };
 
 // The crosshair readout: open, high, low, close and volume of the candle under the mouse (the latest when off it).
-let XH = false;
+let XH = null;                            // redraws the readout; a candle under the mouse stays on show
 function crosshairReadout() {
-  if (XH || typeof MC === "undefined" || !MC || !MS) return;
-  XH = true;
+  if (XH) { XH(); return; }
+  if (typeof MC === "undefined" || !MC || !MS) return;
   const box = document.createElement("div");
   box.id = "xhair";
-  box.style.cssText = "position:absolute;left:8px;top:6px;z-index:3;font:12px 'JetBrains Mono',Consolas,monospace;color:var(--muted);" +
-    "background:color-mix(in srgb, var(--panel, #fff) 85%, transparent);padding:2px 6px;border-radius:4px;pointer-events:none";
+  box.style.cssText = "position:absolute;left:8px;top:6px;z-index:3;font:12px 'JetBrains Mono',Consolas,monospace;color:var(--ink);" +
+    "background:color-mix(in srgb, var(--card) 85%, transparent);padding:2px 6px;border-radius:4px;pointer-events:none";
   const host = $("mcw"); if (getComputedStyle(host).position === "static") host.style.position = "relative";
   host.appendChild(box);
   const vol = v => v == null ? "–" : Number(v).toLocaleString("en-IN");
@@ -65,12 +65,10 @@ function crosshairReadout() {
     box.innerHTML = `O <b>${money(c.open)}</b> H <b>${money(c.high)}</b> L <b>${money(c.low)}</b> C <b class="${up ? "up" : "down"}">${up ? "▲" : "▼"} ${money(c.close)}</b> V <b>${vol(c.volume)}</b>`;
   };
   const last = () => (MD && MD.candles && MD.candles.length ? MD.candles[MD.candles.length - 1] : null);
-  MC.subscribeCrosshairMove(p => {
-    if (!p || !p.time || !MD || !MD.candles) { show(last()); return; }
-    const c = MD.candles.find(k => k.time === p.time);
-    show(c || last());
-  });
-  show(last());
+  let under = null;
+  XH = () => show((under != null && MD && MD.candles && MD.candles.find(k => k.time === under)) || last());
+  MC.subscribeCrosshairMove(p => { under = p && p.time ? p.time : null; XH(); });
+  XH();
 }
 
 // ---------------------------------------------------------------------------------------------- Pine Script boxes
@@ -195,10 +193,15 @@ function srcTag(src) {
 }
 const _liveCandle = liveCandle;
 liveCandle = async function (given) {
-  await _liveCandle(given);
-  if (MD && MD.source && MD.source.broker) {
-    try { const q = await (await fetch(`/api/sm/quote?sym=${encodeURIComponent(MSYM)}`)).json(); if (q.tag) srcTag({tag: q.tag, label: `${q.label} · ${MD.source.history}`}); } catch (e) {}
+  let q = given;                          // one question a second gives both the candle's price and its freshness
+  if (!q && MD && MD.candles.length && !(window.RT && RT[MSYM])) {
+    const sym = MSYM;
+    try { q = await jget(`/api/sm/quote?sym=${encodeURIComponent(sym)}`); } catch (e) { return; }
+    if (!q || !q.ltp || sym !== MSYM) return;
   }
+  await _liveCandle(q);
+  if (XH) XH();                           // the last candle just moved
+  if (q && q.tag && MD && MD.source && MD.source.broker) srcTag({tag: q.tag, label: `${q.label} · ${MD.source.history}`});
   if (MD && PINE.on.size && MD.candles.length !== PINE.lastN) pineRefresh();      // a new candle: run the scripts again
 };
 

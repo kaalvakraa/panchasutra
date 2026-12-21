@@ -90,6 +90,7 @@ def paper(monkeypatch, tmp_path):
     monkeypatch.setattr(P, "_make_live", lambda s: None)
     monkeypatch.setattr(M, "market_status", lambda t=None: "open")
     monkeypatch.setattr(M, "is_open", lambda: True)
+    monkeypatch.setattr(M, "holidays", lambda: set())
     monkeypatch.setattr(M, "now_ist", lambda: OPEN_DAY)
     P.set_settings({"costs": False, "slippage": "off"})       # these tests check prices; costs have their own tests
     return prices

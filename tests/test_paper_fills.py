@@ -36,6 +36,7 @@ def book(monkeypatch, tmp_path):
     monkeypatch.setattr(P, "_make_live", lambda s: None)
     monkeypatch.setattr(M, "market_status", lambda t=None: "open")
     monkeypatch.setattr(M, "is_open", lambda: True)
+    monkeypatch.setattr(M, "holidays", lambda: set())
     monkeypatch.setattr(M, "now_ist", lambda: DAY)
     P.set_settings({"costs": False, "slippage": "off"})
     return quotes
@@ -69,7 +70,7 @@ def test_an_old_day_high_does_not_trigger_after_a_restart(book):
 
 def test_a_gap_past_the_stop_exits_at_the_open(book):
     book["AAA"] = {"ltp": 100.0}
-    t = P.place({"symbol": "AAA", "side": "buy", "qty": 10, "stop": 95, "target": 110})
+    t = P.place({"symbol": "AAA", "side": "buy", "qty": 10, "stop": 95, "target": 110, "product": "delivery"})
     tr = P._find(t["id"])
     tr["fill_time"] = YESTERDAY                      # bought yesterday; today opened at 90
     P._MARK.clear()
@@ -80,7 +81,7 @@ def test_a_gap_past_the_stop_exits_at_the_open(book):
 
 def test_a_gap_past_a_waiting_buy_above_fills_at_the_open(book):
     book["AAA"] = {"ltp": 100.0}
-    t = P.place({"symbol": "AAA", "side": "buy", "qty": 10, "price": 105})
+    t = P.place({"symbol": "AAA", "side": "buy", "qty": 10, "price": 105, "product": "delivery"})
     tr = P._find(t["id"])
     tr["created"] = YESTERDAY
     P._MARK.clear()
