@@ -175,9 +175,14 @@ def main(argv=None):
         hit = [n for n in nodes() if n[0].startswith("RELIANCE")]
         if hit:
             adb("shell", "input", "tap", str(hit[-1][1]), str(hit[-1][2]))
-            time.sleep(15)
+            # the chart page loads from the engine, which may be busy with the first scans: allow a minute
+            t2, page = time.time(), None
+            while time.time() - t2 < 60 and page is None:
+                time.sleep(5)
+                page = find("Export PDF")
             shot(out, "13-chart")
-            step("stock search opens the RELIANCE chart", find("RELIANCE chart") is not None)
+            step("stock search opens the RELIANCE chart page", find("RELIANCE chart") is not None and page is not None,
+                 f"page drawn after {time.time() - t2:.0f} s" if page else "the page had not drawn after 60 s")
             adb("shell", "input", "keyevent", "BACK")
             time.sleep(2)
         else:
