@@ -71,8 +71,24 @@ def find(label, exact=False, lowest=False):
     return max(hits, key=lambda n: n[3]) if lowest else hits[0]
 
 
+def dismiss_system_dialogs():
+    """The emulator's own apps (the launcher, for one) sometimes stop answering on a slow machine; Android then puts
+    "... isn't responding" over every app. Press Wait so the walk can go on."""
+    for n in nodes():
+        if "isn't responding" in n[0] or "isn\u2019t responding" in n[0]:
+            w = [m for m in nodes() if m[0].strip() == "Wait"]
+            if w:
+                adb("shell", "input", "tap", str(w[0][1]), str(w[0][2]))
+                print("  (pressed Wait on an Android system dialog)", flush=True)
+                time.sleep(2)
+            return
+
+
 def tap(label, **kw):
     n = find(label, **kw)
+    if not n:
+        dismiss_system_dialogs()
+        n = find(label, **kw)
     if not n:
         return False
     adb("shell", "input", "tap", str(n[1]), str(n[2]))
@@ -129,7 +145,8 @@ def main(argv=None):
     t1 = time.time()
     seen = None
     while time.time() - t1 < 120:
-        for label in ("Skip setup", "Skip", "Not now", "Close"):
+        dismiss_system_dialogs()
+        for label in ("Skip setup", "Skip", "Not now"):
             if find(label, exact=True):
                 tap(label, exact=True)
                 time.sleep(2)
