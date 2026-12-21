@@ -38,6 +38,9 @@ object EngineHost {
         // engine.json from an earlier run (the process has ended since) would point at an engine that is gone
         File(dataDir(app), "engine.json").delete()
         val t = Thread({
+            // below the screens: the engine's threads (Python makes them from this one, and they keep its priority)
+            // never take the processor from the app's buttons and scrolling, even during a scan or model training
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
             try {
                 if (!Python.isStarted()) Python.start(AndroidPlatform(app))
                 val version = try {

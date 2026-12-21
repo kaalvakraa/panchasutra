@@ -71,11 +71,16 @@ def find(label, exact=False, lowest=False):
     return max(hits, key=lambda n: n[3]) if lowest else hits[0]
 
 
+ANR = {"ours": 0}
+
+
 def dismiss_system_dialogs():
     """The emulator's own apps (the launcher, for one) sometimes stop answering on a slow machine; Android then puts
     "... isn't responding" over every app. Press Wait so the walk can go on."""
     for n in nodes():
         if "isn't responding" in n[0] or "isn\u2019t responding" in n[0]:
+            if "Panchasutra" in n[0]:
+                ANR["ours"] += 1
             w = [m for m in nodes() if m[0].strip() == "Wait"]
             if w:
                 adb("shell", "input", "tap", str(w[0][1]), str(w[0][2]))
@@ -178,7 +183,7 @@ def main(argv=None):
 
     # Market Lab drawn at computer width, zoomed out
     if tap("Desktop layout"):
-        time.sleep(6)
+        time.sleep(15)                         # the page loads again at computer width
         shot(out, "11b-marketlab-desktop")
         tap("Fit the phone")
         time.sleep(2)
@@ -245,6 +250,7 @@ def main(argv=None):
     report["tracebacks"] = tracebacks
     report["fatal"] = "FATAL EXCEPTION" in log and PKG in log
     step("no crash of the app", not report["fatal"])
+    step("the app never stopped answering (no 'Panchasutra isn't responding')", ANR["ours"] == 0 and "ANR in " + PKG not in log)
     (out / "report.json").write_text(json.dumps(report, indent=2))
     lines = ["| Step | Result | Detail |", "|---|---|---|"] + [
         f"| {r['step']} | {'pass' if r['ok'] else '**fail**'} | {r['detail']} |" for r in report["steps"]]

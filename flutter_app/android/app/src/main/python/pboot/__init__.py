@@ -83,6 +83,9 @@ def run(files_dir, port, version="dev"):
     os.environ["PANCHASUTRA_ANDROID"] = "1"
     os.environ.setdefault("HOME", str(files_dir))          # ~ means the app's own storage
     os.environ.setdefault("TZ", "Asia/Kolkata")
+    # numpy's maths library would otherwise use every core at once and leave none for the screens
+    for k in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+        os.environ.setdefault(k, "2")
     log = open(data / "engine.log", "a", buffering=1, encoding="utf-8")
     sys.stdout = _Tee(log, sys.__stdout__)
     sys.stderr = _Tee(log, sys.__stderr__)
