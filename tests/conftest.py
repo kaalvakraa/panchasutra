@@ -16,15 +16,17 @@ _real_connect = _socket.socket.connect
 
 
 BLOCKED = []
+STACKS = []
 
 
 def _note(h):
+    import traceback
+    where = "".join(traceback.format_stack(limit=12)[:-2])
     BLOCKED.append(str(h))
+    STACKS.append(f"== {h} during {os.environ.get('PYTEST_CURRENT_TEST')}\n{where}")
     if os.environ.get("PS_NET_TRACE"):
-        import traceback
         with open(os.environ["PS_NET_TRACE"], "a") as f:
-            f.write(f"== {h} {os.environ.get('PYTEST_CURRENT_TEST')}\n")
-            traceback.print_stack(file=f, limit=14)
+            f.write(STACKS[-1])
 
 
 def _no_network(self, addr):
@@ -56,6 +58,15 @@ def _block_network(monkeypatch):
         _note(h)
         raise RuntimeError(f"test tried to reach the network: {h}")
     monkeypatch.setattr(_socket, "create_connection", cc)
+    real_gai = _socket.getaddrinfo
+
+    def gai(host, *a, **k):
+        h = host.decode() if isinstance(host, bytes) else host
+        if h is None or h in ("localhost", "::1", "") or str(h).startswith("127."):
+            return real_gai(host, *a, **k)
+        _note(h)
+        raise _socket.gaierror(f"test tried to reach the network: {h}")
+    monkeypatch.setattr(_socket, "getaddrinfo", gai)
     yield
 
 
@@ -63,4 +74,5 @@ def pytest_sessionfinish(session, exitstatus):
     # a test that swallowed the error still counts as touching the network
     if BLOCKED and exitstatus == 0:
         print(f"\nTests tried to reach the network: {sorted(set(BLOCKED))}")
+        print("\n".join(STACKS[:3]))
         session.exitstatus = 1
