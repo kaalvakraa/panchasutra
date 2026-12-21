@@ -9,7 +9,7 @@ import json
 import math
 import threading
 import time
-from collections import deque
+from collections import deque, Counter
 
 from .limits import limit
 
@@ -145,7 +145,9 @@ class Budget:
             m.hits = deque(sorted([float(t) for t in d.get("minute") or [] if now - 60 < float(t) <= now] + list(m.hits)))
             for k, v in (d.get("spent") or {}).items():
                 self.spent[k] = max(self.spent.get(k, 0), int(v))
-            self.e429 = sorted(set(self.e429) | {float(t) for t in d.get("e429") or []})
+            # merge without losing two 429s that share a timestamp (Windows' clock ticks about every 15 ms)
+            mine, theirs = Counter(self.e429), Counter(float(t) for t in d.get("e429") or [])
+            self.e429 = sorted((mine | theirs).elements())
             self.slow_until = max(self.slow_until, float(d.get("slow_until") or 0))
 
     def on_429(self):

@@ -772,3 +772,24 @@ def test_an_order_placed_in_the_evening_is_for_the_next_session(book):
     book.q["AAA"] = {"ltp": 106.0}
     P.step(book.now)
     assert P._find(i)["status"] == "open"
+
+
+def test_two_429s_at_the_same_instant_both_survive_a_restart(monkeypatch, tmp_path):
+    # Windows' clock can give two calls the same time; a restart must still see both and stay frozen
+    monkeypatch.setattr(BG, "BUDGETS", {})
+    monkeypatch.setattr(BG, "STORE", {"path": None, "saved": 0.0, "d": {}})
+    monkeypatch.setattr(BG.time, "time", lambda: 1797400000.0)
+    f = tmp_path / "b.json"
+    BG.use_store(f)
+    a = BG.get("fyers", "standard")
+    a.clock = lambda: 1797400000.0
+    a.on_429()
+    a.on_429()
+    assert a.frozen()
+    BG.BUDGETS.clear()
+    BG.STORE["d"] = {}
+    BG.use_store(f)
+    b = BG.get("fyers", "standard")
+    b.clock, b.day = (lambda: 1797400000.0), None          # the same moment, as on a fast restart
+    b.load(BG.STORE["d"].get("fyers"))
+    assert len(b.e429) == 2 and b.frozen()
