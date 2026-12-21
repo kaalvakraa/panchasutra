@@ -12,6 +12,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 # Tests must not touch the network. Any connection to a non-local address fails the test that made it.
 import socket as _socket
 
+# NSE's holiday list comes from its website and is asked for only on weekdays, so without this the suite passed at the
+# weekend and failed on Monday. Here the list is already in memory, with no holidays, for the whole run (background
+# threads too). Tests about holidays set their own.
+from sm import market as _sm_market
+from sx import market as _sx_market
+for _mod in (_sm_market, _sx_market):
+    _mod._HOLI_MEM.update(days=set(), until=float("inf"))
+
 _real_connect = _socket.socket.connect
 
 
