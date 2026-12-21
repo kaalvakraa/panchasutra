@@ -236,6 +236,55 @@ class Message extends StatelessWidget {
 }
 
 /// The bar at the top of each screen: a title, a line of facts and optional buttons.
+/// The market's condition at the last close, in one line: Nifty's trend and India VIX, and what that does to the
+/// suggested quantities. Nothing is drawn until the engine knows it (or says why it does not).
+class MarketLine extends StatelessWidget {
+  const MarketLine({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final m = AppScope.of(context).status['market_check'];
+    if (m is! Map || '${m['text'] ?? ''}'.isEmpty) return const SizedBox.shrink();
+    final t = Theme.of(context);
+    String? why(String side) => (m[side] as Map?)?['why'] as String?;
+    final cut = m['sizing'] == true ? 'half quantity' : 'against the market';
+    final notes = [
+      if (why('long') != null) 'buys: $cut',
+      if (why('short') != null) 'shorts: $cut',
+    ];
+    final (icon, color) = switch (m['trend']) {
+      'up' => (Icons.trending_up, Palette.bull),
+      'down' => (Icons.trending_down, Palette.bear),
+      'mixed' => (Icons.trending_flat, Palette.text2),
+      _ => (Icons.help_outline, Palette.muted),
+    };
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, Gap.sm),
+      child: Tooltip(
+        message: "Nifty's trend and India VIX at the last close. Buys get half the quantity while Nifty is in a downtrend, and "
+            'shorts while VIX is in the top fifth of its past year. The scans and their order do not change. Settings turns the smaller quantities off.',
+        child: Row(children: [
+          Icon(icon, size: 16, color: color),
+          const SizedBox(width: Gap.sm),
+          Flexible(
+            child: Text.rich(
+              TextSpan(children: [
+                TextSpan(text: m['known'] == true ? 'Market: ${m['text']}' : '${m['text']}'),
+                if (notes.isNotEmpty)
+                  TextSpan(text: ' · ${notes.join(' · ')}', style: const TextStyle(color: Palette.warn, fontWeight: FontWeight.w600)),
+                if (m['as_of_text'] != null) TextSpan(text: ' · at the close of ${m['as_of_text']}'),
+              ]),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: t.textTheme.bodySmall,
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
 class ScreenHeader extends StatelessWidget {
   const ScreenHeader({super.key, required this.title, this.info, this.actions = const [], this.icon});
   final String title;

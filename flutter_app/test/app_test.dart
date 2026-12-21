@@ -15,6 +15,7 @@ import 'package:panchasutra/screens/settings.dart';
 import 'package:panchasutra/scroll.dart';
 import 'package:panchasutra/state.dart';
 import 'package:panchasutra/ui_state.dart';
+import 'package:panchasutra/widgets.dart';
 
 Map<String, dynamic> fixture(String name) => jsonDecode(File('test/fixtures/$name.json').readAsStringSync()) as Map<String, dynamic>;
 
@@ -151,6 +152,9 @@ class Fake {
         'nse': {'error': null},
       };
   Map<String, dynamic>? broker;
+
+  /// The market's condition in /api/ps/status (null: an engine that does not send it).
+  Map<String, dynamic>? market;
   late final client = MockClient((r) async {
     final p = r.url.path;
     Map<String, dynamic> body;
@@ -204,6 +208,7 @@ class Fake {
             ...fixture('ps_status'),
             'sources': {'RELIANCE': 'stream', 'TCS': 'poll'},
             'broker': ?broker,
+            'market_check': ?market,
             'jobs': [
               {'id': 'download', 'label': 'Downloading price history (first run)', 'done': 50, 'total': 200, 'percent': 25}
             ],
@@ -443,7 +448,7 @@ void main() {
     await t.pumpAndSettle();
     expect(fake.posts['/api/ps/settings']!.keys.toSet(),
         {'free_intraday_universe', 'eod_time', 'apply_fixes', 'record_ticks', 'early_forming', 'tray_until_eod', 'seal_grace', 'eod_fresh_pct',
-         'feed_apart_pct', 'stream_all_brokers'});
+         'feed_apart_pct', 'stream_all_brokers', 'market_sizing'});
     expect(fake.posts['/api/ps/settings']!['seal_grace'], '20');
     expect(fake.posts['/api/ps/settings']!['tray_until_eod'], true);
     expect(find.text("Record today's prices for replay", skipOffstage: false), findsOneWidget);
@@ -500,6 +505,26 @@ void main() {
     await t.pumpAndSettle();
     expect(find.textContaining("FYERS and Zerodha can stream more stocks next to Angel One after today's login"), findsOneWidget);
     expect(find.text('Log in'), findsOneWidget);
+  });
+
+  testWidgets("the market's condition shows over the lists, with what it does to the quantities", (t) async {
+    final (app, fake) = await pumpApp(t);
+    await t.tap(find.text('End of day').first);
+    await t.pumpAndSettle();
+    expect(find.textContaining('Market:'), findsNothing);
+    fake.market = {
+      'known': true, 'text': 'Nifty falling, below its 200-day average · VIX 24.1 (high)', 'trend': 'down', 'as_of_text': '18 Dec', 'sizing': true,
+      'long': {'factor': 0.5, 'why': 'Nifty is in a downtrend'}, 'short': {'factor': 0.5, 'why': 'VIX is high'},
+    };
+    await app.refresh();
+    await t.pumpAndSettle();
+    final line = find.textContaining('Market: Nifty falling, below its 200-day average · VIX 24.1 (high) · buys: half quantity · shorts: half quantity · at the close of 18 Dec');
+    expect(line, findsOneWidget);
+    expect(find.descendant(of: find.byType(MarketLine), matching: find.byIcon(Icons.trending_down)), findsOneWidget);
+    fake.market = {'known': false, 'text': "Market condition not known: Nifty's prices are from 01 Dec 2026", 'long': {'why': null}, 'short': {'why': null}};
+    await app.refresh();
+    await t.pumpAndSettle();
+    expect(find.textContaining('Market condition not known'), findsOneWidget);
   });
 
   testWidgets('a signal on doubtful prices carries a mark', (t) async {

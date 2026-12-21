@@ -6,7 +6,7 @@ signal   one row per filter, stock and day (an intraday hit seen at 10:05 and ag
          written when the scan first finds it and never changed afterwards (database triggers refuse it):
          first-seen time, bar time and bar-close time, filter id and a hash of its definition, ISIN where known,
          family, direction, the price at the signal, the suggested plan (entry, stop, target, quantity) and
-         data quality (how the candles were checked, forming candle, prices in doubt).
+         data quality (how the candles were checked, forming candle, prices in doubt) and the market's condition.
 outcome  one row per signal and horizon, added once the bars for it exist, also never changed:
          plan  the suggested plan played out on the stored bars: it starts only if the price reaches the entry;
                the stop counts first when one bar touches both; an opening gap past the stop exits at the open;
@@ -104,6 +104,11 @@ def record(kind, hits, filters, day, settings=None, plan_fn=None):
     plan_fn = plan_fn or PLAN.for_symbol
     by_id = {f["id"]: f for f in filters}
     isin = _isin_of()
+    try:                               # the plan is kept at full size; the market's condition is kept next to it
+        from . import marketcheck as MC
+        market = MC.brief(MC.state())
+    except Exception:
+        market = None
     rows = []
     for h in hits:
         f = by_id.get(h["filter_id"])
@@ -116,6 +121,8 @@ def record(kind, hits, filters, day, settings=None, plan_fn=None):
         except Exception:
             p = {}
         q = {k: det[k] for k in ("verified", "forming", "suspect") if det.get(k)}
+        if market:
+            q["market"] = market
         rows.append((kind, str(day), f["id"], version(f), h["symbol"], isin.get(h["symbol"]), fam, _direction(f["bias"], fam),
                      det.get("first_seen") or M.now_ist().isoformat(timespec="seconds"), det.get("bar_time"), det.get("bar_close"),
                      det.get("close"), p.get("entry"), p.get("stop"), p.get("target1"), p.get("qty"),

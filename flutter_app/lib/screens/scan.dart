@@ -192,6 +192,7 @@ class _ScanScreenState extends State<ScanScreen> {
             _RunButton(kind: widget.kind, onRun: runNow),
           ],
         ),
+        const MarketLine(),
         if (s != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, Gap.md),

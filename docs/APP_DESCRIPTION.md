@@ -227,6 +227,11 @@ and what the freshness tags mean. Again from Settings > Appearance.
 
 - **Market Lab:** the full Market Lab dashboard; Back, Forward, Home, Reload and "Open in browser" (through the
   one-time sign-in code). Opens on the last page used; paused while another section is open.
+- **Market condition:** one line over the Top 10, Intraday and End of day lists: Nifty's trend, whether it is above its
+  200-day average, and India VIX, at the last close. Buys get half the suggested quantity while Nifty is in a
+  downtrend, shorts while VIX is in the top fifth of its past year, and the plan says so; a setting turns this off. It
+  never changes the scans or the Top 10's order. Without fresh Nifty prices it says "not known" and changes nothing.
+  The rules limit risk; they do not make a filter profitable (`docs/reports/market_check.md`).
 - **Top 10:** coverage and time ("End of day · 16 Dec, 4:15 PM · 515/520 stocks"), a ranked list with price, tag,
   families and conflict flag; the selected stock's matched filters with values, the tie-break reason, the 5-day
   model panel, the trade plan, Paper trade and Chart. End of day / Today's intraday / Both picks the scan.
@@ -285,7 +290,7 @@ On made-up data (`docs/reports/performance_520.md`, `docs/reports/feed_soak.md`)
 
 ## 10. Testing
 
-- 475 engine tests and 36 app tests, analyzer clean. Tests never reach the network; a test that tries fails the run.
+- 488 engine tests and 37 app tests, analyzer clean. Tests never reach the network; a test that tries fails the run.
 - Market replay, Chartink match (both directions), full-day soak, simulated live feed soak, look-ahead check, fault
   injection, self-healing benchmark, paper-only guard, clean install (Windows Server 2022 and 2025: install, first
   start, update, uninstall), automated clicks through every screen and the in-app stock window.
@@ -309,6 +314,9 @@ On made-up data (`docs/reports/performance_520.md`, `docs/reports/feed_soak.md`)
 - Pine Script: no request.security, no strategies, no drawings; unsupported lines are listed together.
 - Chartink paste reader: no Parabolic SAR, no fundamentals, no sums between indicators.
 - The 5-day model is weak (AUC about 0.54).
+- Over four years of stored daily prices, the end-of-day filters' suggested plans lost about 0.09R a trade on average
+  after charges, about 0.03R before them (`docs/reports/market_check.md`). The intraday filters have too
+  little history to say.
 - Ledger-based filter weights are computed but not applied to the score.
 - Special sessions (Muhurat trading, a Saturday session): only the freshness tags follow `data/special_sessions.json`,
   which is filled in by hand. Streams, scans and paper trading keep to the regular hours.
@@ -317,7 +325,7 @@ On made-up data (`docs/reports/performance_520.md`, `docs/reports/feed_soak.md`)
 - The installer is unsigned, so SmartScreen warns on every build. No public release on GitHub yet.
 
 **Not built (by decision):** real orders, a chatbot or language model, a Mac build, news and RAG memory, Telegram
-alerts, model v2 with champion and challenger, Today and Ideas screens, the market regime banner.
+alerts, model v2 with champion and challenger, Today and Ideas screens.
 
 **Owner's steps:** a full live day on each broker; registering a static IP with IIFL; SEBI legal advice before
 sharing signals with others; a code-signing certificate; checking Yahoo Finance's and Chartink's terms for use in a

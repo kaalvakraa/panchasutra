@@ -51,7 +51,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final grace = TextEditingController();
   final freshPct = TextEditingController();
   final apartPct = TextEditingController();
-  bool allBrokers = true;
+  bool allBrokers = true, marketSizing = true;
   String? brokerMsg, brokerErr, saveMsg, streamMsg;
   bool busy = false;
   Timer? _rtTimer;
@@ -71,6 +71,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       freshPct.text = '${st['eod_fresh_pct'] ?? 95}'.replaceFirst(RegExp(r'\.0$'), '');
       apartPct.text = '${st['feed_apart_pct'] ?? 0.5}'.replaceFirst(RegExp(r'\.0$'), '');
       allBrokers = st['stream_all_brokers'] != false;
+      marketSizing = st['market_sizing'] != false;
       await loadBrokers();
       _rtTimer = Timer.periodic(const Duration(seconds: 4), (_) => loadRt());
     });
@@ -209,6 +210,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         'eod_fresh_pct': freshPct.text.trim(),
         'feed_apart_pct': apartPct.text.trim(),
         'stream_all_brokers': allBrokers,
+        'market_sizing': marketSizing,
       });
       await app.refresh();
       setState(() => saveMsg = 'Saved.');
@@ -518,6 +520,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const SizedBox(width: 12),
         Flexible(child: Text("50 to 100. The share of stocks that must have today's closing price before the scan runs.", style: t.textTheme.bodySmall)),
       ]),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Smaller quantities against the market'),
+        subtitle: Text(
+            'Halves the suggested quantity of a buy while Nifty is in a downtrend, and of a short while India VIX is high. '
+            'The scans and the Top 10 stay as they are. Off: the plans only say so.',
+            style: t.textTheme.bodySmall),
+        value: marketSizing,
+        onChanged: (v) => setState(() => marketSizing = v),
+      ),
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
         title: const Text('Stream from every broker that is logged in'),

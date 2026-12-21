@@ -506,7 +506,7 @@ class _PaperTicketState extends State<PaperTicket> {
               }),
             ),
             if (plan != null && suggested)
-              Padding(padding: const EdgeInsets.only(top: Gap.sm), child: Text('${plan!['basis'] ?? ''}', style: t.textTheme.bodySmall)),
+              Padding(padding: const EdgeInsets.only(top: Gap.sm), child: Text([plan!['basis'] ?? '', if (plan!['market_note'] != null) '${plan!['market_note']}.'].join(' '), style: t.textTheme.bodySmall)),
             const SizedBox(height: Gap.md),
             Row(children: [
               Expanded(
@@ -679,6 +679,7 @@ class PlanCard extends StatelessWidget {
                     : '₹${fmtNum(plan['risk_rupees'], 0)} at risk'),
         ]),
         const SizedBox(height: Gap.sm),
+        if (plan['market_note'] != null) Text('${plan['market_note']}', style: t.textTheme.bodySmall?.copyWith(color: Palette.warn)),
         Text('${plan['basis'] ?? ''} Not advice; for paper trading.', style: t.textTheme.bodySmall),
       ]),
     );

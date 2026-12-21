@@ -114,6 +114,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
         ),
         IconButton(tooltip: 'Reload', onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
       ]),
+      const MarketLine(),
       if (loading) const LinearProgressIndicator(minHeight: 2) else const SizedBox(height: 2),
       Expanded(
         child: error != null

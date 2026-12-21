@@ -10,6 +10,7 @@ from . import connectors as CONN
 from . import data as D
 from . import engine as E
 from . import live as LIVE
+from . import marketcheck as MC
 from . import paper as PAPER
 from . import plan as PLAN
 from . import scanner as SC
@@ -28,7 +29,16 @@ def status():
     return {"data": {**D.STATE}, "source": src, "broker_history": {**BD.STATE},
             "broker_state": AN.STATUS.get("state"), "broker": _broker_line(), "running": dict(SC.RUNNING), "next_intraday": SCH.STATE["next_intraday"],
             "last": {k: S.latest_scan(k) for k in ("intraday", "eod")}, "settings": st, "explainer": XAI.status(),
-            "error": SC.ERRORS["eod"] or SC.ERRORS["intraday"] or SCH.STATE["last_error"], "nse": _nse_state(), "jobs": jobs(), "stream": AN.public_status().get("stream"), "sources": AN.sources(), "live": _live_line(), "today": _today()}
+            "error": SC.ERRORS["eod"] or SC.ERRORS["intraday"] or SCH.STATE["last_error"], "nse": _nse_state(), "jobs": jobs(), "stream": AN.public_status().get("stream"), "sources": AN.sources(), "live": _live_line(), "today": _today(),
+            "market_check": _market()}
+
+
+def _market():
+    """The market's condition at the last close (ps/marketcheck.py), or None when it cannot be worked out."""
+    try:
+        return MC.state()
+    except Exception:
+        return None
 
 
 def _today():
@@ -66,7 +76,7 @@ def _second_login(now=None):
     """On a trading day from 07:00 to the close: the names of other brokers that would stream too after today's login."""
     from sm import market as MK
     now = now or MK.now_ist()
-    if not MK.is_trading_day(now.date()) or not 7 * 60 <= now.hour * 60 + now.minute < 15 * 60 + 30:
+    if not 7 * 60 <= now.hour * 60 + now.minute < 15 * 60 + 30 or not MK.is_trading_day(now.date()):
         return []
     try:
         from .feed import runtime as RT
@@ -162,6 +172,7 @@ def scan_view(kind, scan_id=None):
     groups = []
     ps = PAPER.settings()
     fno = set(D.universe().get("fno") or [])
+    mk = _market()
     extra = {st["symbol"]: st.get("extra") or {} for st in S.stats(s["id"])}
     from . import adjust as ADJ
     for f in SC.filters(all_=True):
@@ -179,7 +190,7 @@ def scan_view(kind, scan_id=None):
                                                              "verified": h["details"].get("verified"),
                                                              "trade": TR.tag(h["symbol"], TR.side_of_bias(f["bias"]), kind, fno, extra.get(h["symbol"]),
                                                                              ADJ.recent(h["symbol"])),
-                                                             "plan": PLAN.for_symbol(h["symbol"], kind, f["bias"], ps)} for h in hs]})
+                                                             "plan": MC.sized(PLAN.for_symbol(h["symbol"], kind, f["bias"], ps), mk)} for h in hs]})
     s = dict(s)
     if s.get("finished") and s.get("started"):
         s["took"] = round(s["finished"] - s["started"], 1)          # how long the scan ran, in seconds
@@ -226,10 +237,10 @@ def _lean_side(e):
 def score_view(kind, n, why=True):
     """The Top 10 with a trade plan and a one-line summary for each stock."""
     d = SCORE.top(kind, n, why=why)
-    ps = PAPER.settings()
+    ps, mk = PAPER.settings(), _market()
     plan_kind = "intraday" if kind == "intraday" or (kind == "combined" and any(x["kind"] == "intraday" for x in d.get("scans", []))) else "eod"
     for e in d.get("top", []):
-        e["plan"] = PLAN.for_symbol(e["symbol"], plan_kind, "bear" if _lean_side(e) == "sell" else "bull", ps)
+        e["plan"] = MC.sized(PLAN.for_symbol(e["symbol"], plan_kind, "bear" if _lean_side(e) == "sell" else "bull", ps), mk)
         if e.get("direction") == "conflict":
             bits = [f"conflict: long {e['long_score']:g}, short {e['short_score']:g} of {e['families_of']} families"]
         elif e.get("direction") in ("long", "short"):
@@ -313,7 +324,7 @@ def get(path, q):
             raise ValueError("kind must be intraday or eod")
         side = q.get("side", "buy")
         return {"symbol": sym, "quote": PAPER._public_quote(qq), "feed": PAPER.feed_info(),
-                "plan": PLAN.for_symbol(sym, kind, "bear" if side == "sell" else "bull", PAPER.settings())}
+                "plan": MC.sized(PLAN.for_symbol(sym, kind, "bear" if side == "sell" else "bull", PAPER.settings()), _market())}
     if path == "/api/ps/quotes":
         syms = [x for x in (q.get("symbols") or "").upper().split(",") if PAPER.SYMBOL.match(x)]
         from .feed import runtime as RT
@@ -419,8 +430,9 @@ def post(path, body):
     if path == "/api/ps/settings":
         ch = {k: body[k] for k in ("apply_fixes", "disabled", "free_intraday_universe", "eod_time", "record_ticks", "heal", "heal_hold",
                                    "early_forming", "seal_grace", "eod_fresh_pct", "stream_all_brokers", "tray_until_eod",
-                                   "tray_notice_seen", "shap_expand_auc", "feed_apart_pct") if k in body}
-        for k in ("stream_all_brokers", "tray_until_eod", "tray_notice_seen"):
+                                   "tray_notice_seen", "shap_expand_auc", "feed_apart_pct",
+                                   "market_sizing") if k in body}
+        for k in ("stream_all_brokers", "tray_until_eod", "tray_notice_seen", "market_sizing"):
             if k in ch and not isinstance(ch[k], bool):
                 raise ValueError(f"{k} must be true or false")
         if "seal_grace" in ch:

@@ -128,6 +128,8 @@ def run(log=print):
     _start_feed(log)
     PAPER.start()                                # paper trades fill and close while the app is open
     _bg(LIVE.run, log=log)
+    from . import marketcheck as MC
+    _bg(MC.run, log=log)                         # Nifty's and VIX's daily candles, for the market condition
     u = D.universe()
     if D.need_bootstrap(u):
         log("panchasutra: first run, downloading price history for the filters (keep the app open, about 20-40 minutes)")

@@ -82,5 +82,11 @@ Safety and the rest
 - The chart's crosshair readout follows the live candle, is readable in the dark theme, and the window asks for each price once.
 - The live-feed soak runs on Windows.
 
+### Market condition
+- One line over the Top 10, Intraday and End of day: Nifty's trend and India VIX at the last close, from daily candles the app now keeps fresh.
+- Half the suggested quantity for a buy while Nifty is in a downtrend, and for a short while VIX is high; a setting turns it off. The scans and the Top 10's order do not change.
+- The rules come from four years of the end-of-day filters' own signals (`docs/reports/market_check.md`). The signal ledger notes the condition with every new signal.
+- Tests no longer ask NSE for its holiday list: they passed at the weekend and failed on weekdays.
+
 ### Part 5: docs
 - App description updated to 0.2.0 (`docs/APP_DESCRIPTION.md`), performance and soak reports, this changelog.
