@@ -75,7 +75,7 @@ jobs:
         run: python tools/android/pack_engine.py --version "${{ steps.ver.outputs.version }}" --commit "${GITHUB_SHA::7}"
       - name: Build the APK for every processor (arm64 phones and x86_64 emulators)
         working-directory: flutter_app
-        run: flutter build apk --release --build-name 0.2.0 --build-number ${{ github.run_number }} --target-platform android-arm64,android-x64 -Pps.abis=arm64-v8a,x86_64
+        run: flutter build apk --release --build-name 0.2.0 --build-number ${{ github.run_number }} --target-platform android-arm64,android-x64 -Pps.abis=arm64-v8a+x86_64
       - name: Keep it
         run: |
           mkdir -p dist

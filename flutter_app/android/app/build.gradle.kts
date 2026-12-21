@@ -13,9 +13,10 @@ plugins {
 }
 
 // Which processor types the APK carries: phones are arm64-v8a, the Android emulator on a PC is x86_64.
-// -Pps.abis=arm64-v8a builds a smaller APK for phones only.
+// -Pps.abis=arm64-v8a builds a smaller APK for phones only. Separate several with + (flutter build splits its -P
+// values at commas): -Pps.abis=arm64-v8a+x86_64
 val psAbis: List<String> =
-    ((project.findProperty("ps.abis") as String?) ?: "arm64-v8a,x86_64").split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    ((project.findProperty("ps.abis") as String?) ?: "arm64-v8a+x86_64").split(Regex("[+,; ]")).map { it.trim() }.filter { it.isNotEmpty() }
 
 // Signing: your own key when android/key.properties is present (see android/README.md); otherwise the sideload key
 // kept in this folder, so every build installs over the last one.
