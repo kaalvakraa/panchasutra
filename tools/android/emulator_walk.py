@@ -166,8 +166,18 @@ def main(argv=None):
         tap("Fit the phone")
         time.sleep(2)
 
-    # a stock's chart from the search at the top
-    if tap("Find a stock"):
+    # a stock's chart from the search at the top (from Top 10, so the screen reader is not busy with a web page)
+    tap("Top 10", exact=True, lowest=True)
+    time.sleep(3)
+    found_search = False
+    for _ in range(4):
+        if tap("Find a stock"):
+            found_search = True
+            break
+        time.sleep(3)
+    if not found_search:
+        step("stock search opens the RELIANCE chart page", False, "the search button was not found on screen")
+    else:
         time.sleep(2)
         adb("shell", "input", "text", "RELIANCE")
         time.sleep(3)
