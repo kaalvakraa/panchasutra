@@ -74,7 +74,7 @@ void main() {
     await js("document.querySelector('#psave').click()");
     await until("document.querySelector('#pmsg').textContent.startsWith('Saved')");
     await js("document.querySelector('#pclose').click()");
-    await until('PINE.series.length >= 2');
+    await until("PINE.drawn >= 2 && KC.studies('pine_').length >= 1");
     await js("for (const [id, v] of [['pbuy', '100'], ['ptgt', '120'], ['pstop', '95'], ['pnote', 'In-app check: breakout, out below 95.']]) "
         "{ const e = document.getElementById(id); e.value = v; e.dispatchEvent(new Event('input', {bubbles: true})); }");
     await pumpFor(tester, const Duration(seconds: 2));

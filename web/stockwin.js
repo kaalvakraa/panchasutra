@@ -23,7 +23,8 @@ let PINE_OPEN = false;
 addEventListener("keydown", e => {             // Escape closes the editor first, and never the window while you type
   if (e.key !== "Escape") return;
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || "");
-  if (MENU_OPEN) { e.stopImmediatePropagation(); pineMenu(false); return; }
+  if (KC.drawing()) { e.stopImmediatePropagation(); KC.stop(); toolbar(); return; }
+  if (MENU_OPEN || IND_OPEN || NOTE_OPEN) { e.stopImmediatePropagation(); pineMenu(false); indMenu(false); noteBox(false); return; }
   if (PINE_OPEN || typing) { e.stopImmediatePropagation(); if (PINE_OPEN) pineClose(); }
 }, true);
 
@@ -45,36 +46,13 @@ loadChart = async function () {
   planLoad();
   planLines();
   pineRefresh();
-  crosshairReadout();
+  indApply();
+  if (DRAWN_FOR !== MSYM) { DRAWN_FOR = MSYM; drawingsLoad(MSYM); }
 };
-
-// The crosshair readout: open, high, low, close and volume of the candle under the mouse (the latest when off it).
-let XH = null;                            // redraws the readout; a candle under the mouse stays on show
-function crosshairReadout() {
-  if (XH) { XH(); return; }
-  if (typeof MC === "undefined" || !MC || !MS) return;
-  const box = document.createElement("div");
-  box.id = "xhair";
-  box.style.cssText = "position:absolute;left:8px;top:6px;z-index:3;font:12px 'JetBrains Mono',Consolas,monospace;color:var(--ink);" +
-    "background:color-mix(in srgb, var(--card) 85%, transparent);padding:2px 6px;border-radius:4px;pointer-events:none";
-  const host = $("mcw"); if (getComputedStyle(host).position === "static") host.style.position = "relative";
-  host.appendChild(box);
-  const vol = v => v == null ? "–" : Number(v).toLocaleString("en-IN");
-  const show = c => {
-    if (!c) { box.textContent = ""; return; }
-    const up = c.close >= c.open;
-    box.innerHTML = `O <b>${money(c.open)}</b> H <b>${money(c.high)}</b> L <b>${money(c.low)}</b> C <b class="${up ? "up" : "down"}">${up ? "▲" : "▼"} ${money(c.close)}</b> V <b>${vol(c.volume)}</b>`;
-  };
-  const last = () => (MD && MD.candles && MD.candles.length ? MD.candles[MD.candles.length - 1] : null);
-  let under = null;
-  XH = () => show((under != null && MD && MD.candles && MD.candles.find(k => k.time === under)) || last());
-  MC.subscribeCrosshairMove(p => { under = p && p.time ? p.time : null; XH(); });
-  XH();
-}
 
 // ---------------------------------------------------------------------------------------------- what every chart shows
 // The layers and indicators that are on, kept by the engine: the same for every stock, and there again next time.
-let PREFS = {layers: [], pine: []};
+let PREFS = {layers: [], pine: [], ind: {}, type: "candle_solid"};
 const prefSave = part => { Object.assign(PREFS, part); jpost("/api/ps/chart/prefs", part).catch(() => {}); };
 async function prefLoad() {
   try { PREFS = await jget("/api/ps/chart/prefs"); } catch (e) {}
@@ -83,6 +61,8 @@ async function prefLoad() {
   }
   (PREFS.layers || []).forEach(k => { LAY[k] = true; });
   (PREFS.pine || []).forEach(id => PINE.on.add(id));
+  PREFS.ind = PREFS.ind || {};
+  KC.setType(PREFS.type || "candle_solid");
 }
 $("mlay").addEventListener("click", e => {
   const k = e.target.dataset.l; if (!k) return;                    // the page has already switched the layer
@@ -104,7 +84,7 @@ function eventStrip() {
 }
 
 // ---------------------------------------------------------------------------------------------- the Pine menu
-const PINE = {list: [], on: new Set(), res: {}, series: [], lines: [], panes: new Map(), seq: 0, lastN: 0, synced: false};
+const PINE = {list: [], on: new Set(), res: {}, drawn: 0, seq: 0, lastN: 0};
 const pineSaveOn = () => prefSave({pine: [...PINE.on]});
 
 async function pineList() {
@@ -122,7 +102,14 @@ bar = function () {
   const n = PINE.on.size, names = PINE.list.filter(s => PINE.on.has(s.id)).map(s => s.name).join(", ");
   $("mlay").insertAdjacentHTML("beforeend", ` <button data-pinemenu="1" class="${n ? "on" : ""}" aria-haspopup="menu" aria-expanded="${MENU_OPEN}" title="${n ? "On: " + esc(names) : "Your own Pine Script indicators"}">ƒ Pine${n ? ` (${n})` : ""} ▾</button>`);
 };
-let MENU_OPEN = false;
+let MENU_OPEN = false, IND_OPEN = false, NOTE_OPEN = false;
+function place(el, b) {                                              // a menu under its button, inside the window
+  el.style.display = "block";
+  if (!b) return;
+  const r = b.getBoundingClientRect();
+  el.style.top = Math.max(8, Math.min(r.bottom + 6, innerHeight - Math.min(el.offsetHeight, innerHeight * .6) - 8)) + "px";
+  el.style.left = Math.max(12, Math.min(r.left, innerWidth - el.offsetWidth - 12)) + "px";
+}
 function pineMenu(open) {
   if (open !== undefined) MENU_OPEN = open;
   const el = $("pmenu"), b = document.querySelector("#mlay button[data-pinemenu]");
@@ -136,12 +123,7 @@ function pineMenu(open) {
         + `<button type="button" data-edit="${s.id}" title="Edit ${esc(s.name)}">Edit</button></div>`;
     }).join("") || '<div class="muted" style="padding:4px 6px 8px;font-size:12px">None yet. Add one and it is kept here for every stock.</div>')
     + `<div class="pf"><button type="button" data-pineedit="1">＋ Add new</button>${PINE.on.size ? '<button type="button" data-alloff="1">Switch all off</button>' : ""}</div>`;
-  el.style.display = "block";
-  if (b) {
-    const r = b.getBoundingClientRect();
-    el.style.top = Math.min(r.bottom + 6, innerHeight - Math.min(el.offsetHeight, innerHeight * .6) - 8) + "px";
-    el.style.left = Math.max(12, Math.min(r.left, innerWidth - el.offsetWidth - 12)) + "px";
-  }
+  place(el, b);
   el.scrollTop = keep;
 }
 $("mlay").addEventListener("click", e => { if (e.target.closest("button[data-pinemenu]")) pineMenu(!MENU_OPEN); });
@@ -158,8 +140,89 @@ $("pmenu").addEventListener("click", e => {
   if (b.dataset.pineedit) pineOpen(null);
   else if (b.dataset.edit) pineOpen(PINE.list.find(s => s.id === +b.dataset.edit) || null);
 });
-addEventListener("mousedown", e => { if (MENU_OPEN && !e.target.closest("#pmenu, button[data-pinemenu]")) pineMenu(false); });
-addEventListener("resize", () => pineMenu());
+addEventListener("mousedown", e => {
+  if (MENU_OPEN && !e.target.closest("#pmenu, button[data-pinemenu]")) pineMenu(false);
+  if (IND_OPEN && !e.target.closest("#imenu, button[data-indmenu]")) indMenu(false);
+  if (NOTE_OPEN && !e.target.closest("#tnote, button[data-tool=psText]")) noteBox(false);
+});
+addEventListener("resize", () => { pineMenu(); indMenu(); });
+
+// ---------------------------------------------------------------------------------------------- built-in indicators, kind of candles
+const INDS = () => PREFS.ind || (PREFS.ind = {});
+function indButton() {
+  const on = Object.keys(INDS()), names = KC.LIST.filter(l => on.includes(l[0])).map(l => l[1]).join(", ");
+  const types = [["candle_solid", "Candles"], ["candle_stroke", "Hollow candles"], ["ohlc", "Bars"], ["area", "Line"]];
+  $("mind").innerHTML = `<button data-indmenu="1" class="${on.length ? "on" : ""}" aria-haspopup="menu" aria-expanded="${IND_OPEN}" title="${on.length ? "On: " + esc(names) : "Moving averages, RSI, MACD and more"}">Indicators${on.length ? ` (${on.length})` : ""} ▾</button>`
+    + ` <span class="tctl" style="margin-left:0"><select id="ctype" title="Kind of candles">${types.map(([k, l]) => `<option value="${k}" ${k === (PREFS.type || "candle_solid") ? "selected" : ""}>${l}</option>`).join("")}</select></span>`;
+}
+function indMenu(open) {
+  if (open !== undefined) IND_OPEN = open;
+  const el = $("imenu"), b = document.querySelector("#mind button[data-indmenu]");
+  if (b) b.setAttribute("aria-expanded", IND_OPEN);
+  if (!IND_OPEN) { el.style.display = "none"; return; }
+  const keep = el.scrollTop, on = INDS();
+  el.innerHTML = '<div class="ph"><b>Indicators</b><span class="muted">shown on every chart</span></div>'
+    + KC.LIST.map(([k, name, , def]) => `<div class="pi"><label><input type="checkbox" data-ind="${k}" ${on[k] ? "checked" : ""}><span>${esc(name)}</span></label>`
+      + `<input type="text" data-set="${k}" value="${(on[k] || def).join(", ")}" title="Settings of ${esc(name)}, usually ${def.join(", ")}" aria-label="Settings of ${esc(name)}"></div>`).join("")
+    + (Object.keys(on).length ? '<div class="pf"><span></span><button type="button" data-indoff="1">Switch all off</button></div>' : "");
+  place(el, b); el.scrollTop = keep;
+}
+const indSet = text => { const v = String(text).split(/[,\s]+/).filter(Boolean).map(Number); return v.length && v.length <= 8 && v.every(x => isFinite(x) && x > 0 && x <= 1000) ? v : null; };
+function indApply() { if (KC.ready) KC.LIST.forEach(([k]) => KC.builtin(k, INDS()[k] || null)); }
+function indSave() { prefSave({ind: INDS()}); indButton(); indApply(); }
+$("mind").addEventListener("click", e => { if (e.target.closest("button[data-indmenu]")) indMenu(!IND_OPEN); });
+$("mind").addEventListener("change", e => { if (e.target.id === "ctype") { prefSave({type: e.target.value}); KC.setType(e.target.value); } });
+$("imenu").addEventListener("change", e => {
+  const box = e.target, k = box.dataset.ind || box.dataset.set; if (!k) return;
+  const text = document.querySelector(`#imenu input[data-set="${k}"]`), it = KC.LIST.find(l => l[0] === k), v = indSet(text.value);
+  if (box.dataset.set && !v) { text.value = (INDS()[k] || it[3]).join(", "); return; }        // not numbers: as it was
+  if (box.dataset.ind && !box.checked) delete INDS()[k];
+  else if (box.dataset.ind || INDS()[k]) INDS()[k] = v || it[3];
+  indSave(); indMenu();
+});
+$("imenu").addEventListener("click", e => { if (e.target.closest("[data-indoff]")) { PREFS.ind = {}; indSave(); indMenu(); } });
+
+// ---------------------------------------------------------------------------------------------- drawing tools, kept per stock
+let DRAWN_FOR = null, DSAVE = 0, MAGNET = false, HIDDEN = false, TOOL = null;
+const ICON = {
+  segment: ['Trend line', '<path d="M4 18 20 6"/><circle cx="4" cy="18" r="1.6"/><circle cx="20" cy="6" r="1.6"/>'], rayLine: ['Ray', '<path d="M4 18 21 5"/><circle cx="4" cy="18" r="1.6"/><path d="M17 5h4v4"/>'],
+  straightLine: ['Extended line', '<path d="M2 20 22 4"/><circle cx="9" cy="14.4" r="1.6"/><circle cx="15" cy="9.6" r="1.6"/>'], horizontalStraightLine: ['Horizontal line', '<path d="M2 12h20"/><circle cx="12" cy="12" r="1.6"/>'],
+  verticalStraightLine: ['Vertical line', '<path d="M12 2v20"/><circle cx="12" cy="12" r="1.6"/>'], parallelStraightLine: ['Parallel channel', '<path d="M3 15 17 4M7 20 21 9"/>'], psRect: ['Rectangle', '<rect x="4" y="6" width="16" height="12" rx="1"/>'],
+  fibonacciLine: ['Fibonacci levels', '<path d="M3 4h18M3 9.5h18M3 13.5h18M3 20h18"/>'], psRisk: ['Risk and reward: click entry, stop, target', '<rect x="5" y="3" width="14" height="10"/><rect x="5" y="13" width="14" height="7" fill="currentColor" fill-opacity=".25"/>'],
+  brush: ['Brush', '<path d="M4 20c4 0 3-5 7-7l7-8 2 2-8 7c-2 4-7 3-8 6z"/>'], psText: ['Text', '<path d="M5 5h14M12 5v15M9 20h6"/>']};
+const EXTRA = {magnet: ['Magnet: snap to a candle\'s open, high, low or close', '<path d="M6 3v9a6 6 0 0 0 12 0V3M6 7h4M14 7h4M10 3v9a2 2 0 0 0 4 0V3"/>'], hide: ['Hide or show your drawings', '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'],
+  bin: ['Delete the chosen drawing, or all of them on this stock', '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>']};
+function toolbar() {
+  if (!KC.drawing()) TOOL = null;
+  const btn = (k, [t, p], on) => `<button type="button" data-tool="${k}" class="${on ? "on" : ""}" title="${t}" aria-label="${t}" aria-pressed="${!!on}"><svg viewBox="0 0 24 24">${p}</svg></button>`;
+  $("mtools").innerHTML = KC.TOOLS.map(k => btn(k, ICON[k], TOOL === k)).join("") + "<i></i>" + btn("magnet", EXTRA.magnet, MAGNET) + btn("hide", EXTRA.hide, HIDDEN) + btn("bin", EXTRA.bin, false);
+}
+function noteBox(open) { NOTE_OPEN = open; const b = document.querySelector("#mtools [data-tool=psText]"); if (!open) { $("tnote").style.display = "none"; return; } $("tnotev").value = ""; place($("tnote"), b); $("tnotev").focus(); }
+$("tnotev").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.value.trim()) { const t = e.target.value.trim(); noteBox(false); KC.draw("psText", t); TOOL = "psText"; toolbar(); } });
+$("mtools").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b || !KC.ready) return;
+  const k = b.dataset.tool;
+  if (k === "magnet") { MAGNET = !MAGNET; KC.magnet(MAGNET); }
+  else if (k === "hide") { HIDDEN = !HIDDEN; KC.visible(!HIDDEN); }
+  else if (k === "bin") { if (!KC.erase(false) && KC.drawings().length && confirm(`Delete all ${KC.drawings().length} drawings on ${MSYM}?`)) KC.erase(true); }
+  else if (TOOL === k) KC.stop();                                     // the same tool again: put it down
+  else if (k === "psText") { KC.stop(); return noteBox(!NOTE_OPEN); }
+  else { if (HIDDEN) { HIDDEN = false; KC.visible(true); } KC.draw(k); TOOL = k; toolbar(); return; }
+  toolbar();
+});
+addEventListener("keydown", e => {
+  if ((e.key === "Delete" || e.key === "Backspace") && KC.picked() && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || "")) { e.preventDefault(); KC.erase(false); }
+});
+KC.onDraw(items => {
+  toolbar();
+  const sym = MSYM; clearTimeout(DSAVE);
+  DSAVE = setTimeout(async () => { const r = await jpost("/api/ps/chart/drawings", {sym, items}).catch(() => null); if (!r || r.ok === false) toast("The drawing was not saved: " + ((r && r.error) || "the engine did not answer")); }, 250);
+});
+async function drawingsLoad(sym) {
+  let items = []; try { items = (await jget("/api/ps/chart/drawings?sym=" + encodeURIComponent(sym))).items || []; } catch (e) {}
+  if (sym !== MSYM) return;
+  KC.drawLoad(items); if (HIDDEN) KC.visible(false); toolbar();
+}
 
 const candlesForRun = () => (MD && MD.candles ? MD.candles : []).map(c => ({time: c.time, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume || 0}));
 
@@ -177,73 +240,28 @@ async function pineRefresh() {
   if (MENU_OPEN) pineMenu();
 }
 
-function pineClear() {
-  PINE.series.forEach(s => { try { MC.removeSeries(s); } catch (e) {} });
-  PINE.lines.forEach(([s, l]) => { try { s.removePriceLine(l); } catch (e) {} });
-  PINE.series = []; PINE.lines = [];
-  PINE.panes.forEach(p => { p.series.forEach(s => { try { p.chart.removeSeries(s); } catch (e) {} }); p.series = []; });
-}
-
-// Under the chart: one panel per indicator that is not drawn on the price, so an RSI and a MACD keep their own scales.
-function paneFor(id, name) {
-  let p = PINE.panes.get(id);
-  if (p) { p.el.querySelector(".pn").textContent = name; return p; }
-  const host = document.createElement("div");
-  host.className = "pp"; host.innerHTML = '<div class="pn"></div>'; host.querySelector(".pn").textContent = name;
-  $("pane").style.display = "block"; $("pane").appendChild(host);
-  const chart = LightweightCharts.createChart(host, {layout: {background: {color: C.chartBg}, textColor: C.muted, fontFamily: "JetBrains Mono", fontSize: 12, attributionLogo: false},      // the main chart carries it
-    grid: {vertLines: {color: C.chartGrid}, horzLines: {color: C.chartGrid}}, timeScale: {visible: false, rightOffset: 6}, rightPriceScale: {borderColor: C.chartLine, minimumWidth: 78},
-    crosshair: {mode: 0}, handleScroll: false, handleScale: false});
-  const ro = new ResizeObserver(() => chart.applyOptions({width: host.clientWidth, height: host.clientHeight})); ro.observe(host);
-  MC.applyOptions({rightPriceScale: {minimumWidth: 78}});            // the same width everywhere, so the candles line up
-  if (!PINE.synced) {
-    PINE.synced = true;
-    MC.timeScale().subscribeVisibleLogicalRangeChange(r => { if (r) PINE.panes.forEach(x => x.chart.timeScale().setVisibleLogicalRange(r)); });
-  }
-  p = {el: host, chart, ro, series: []};
-  PINE.panes.set(id, p);
-  return p;
-}
-// Light or dark: the panels follow the page, and the app is told, so the next chart opens the same way.
-new MutationObserver(() => setTimeout(() => PINE.panes.forEach(p => p.chart.applyOptions({layout: {background: {color: C.chartBg}, textColor: C.muted},
-  grid: {vertLines: {color: C.chartGrid}, horzLines: {color: C.chartGrid}}, rightPriceScale: {borderColor: C.chartLine}})), 0))
-  .observe(document.documentElement, {attributes: true, attributeFilter: ["class"]});
+// Light or dark: the app is told, so the next chart opens the same way.
 addEventListener("click", e => {
   if (HOST && e.target.closest("#themebtn")) setTimeout(() => HOST.postMessage({type: "theme", value: document.documentElement.classList.contains("dark") ? "dark" : "light"}), 0);
 });
-function paneDrop(id) {
-  const p = PINE.panes.get(id); if (!p) return;
-  p.ro.disconnect(); p.chart.remove(); p.el.remove(); PINE.panes.delete(id);
-  if (!PINE.panes.size) $("pane").style.display = "none";
-}
 
 function pineDraw() {
-  if (!MC || !MD) return;
-  pineClear();
-  const errs = [], below = new Set();
+  if (!KC.ready || !MD) return;
+  const errs = [], keep = new Set(), look = ({title, type, color, colors, linewidth, data}) => ({title, type, color, colors, linewidth, data});
+  PINE.drawn = 0;
   for (const id of PINE.on) {
     const r = PINE.res[id], s = PINE.list.find(x => x.id === id);
     if (!r) continue;
     if (!r.ok) { errs.push(`${s ? s.name : "Indicator"}: ${r.error}`); continue; }
-    const pane = r.overlay ? null : (below.add(id), paneFor(id, s ? s.name : r.title)), host = pane ? pane.chart : MC;
-    const times = r.times;
-    r.plots.filter(p => !p.hidden).forEach(p => {
-      const opts = {color: p.color, lineWidth: Math.max(1, Math.min(4, p.linewidth || 1)), priceLineVisible: false, lastValueVisible: true, title: p.title};
-      const series = p.type === "histogram" ? host.addHistogramSeries({color: p.color, priceLineVisible: false, title: p.title})
-        : p.type === "area" ? host.addAreaSeries({lineColor: p.color, topColor: p.color.replace(/,[\d.]+\)$/, ",0.25)"), bottomColor: "rgba(0,0,0,0)", lineWidth: opts.lineWidth, priceLineVisible: false, title: p.title})
-        : host.addLineSeries({...opts, lineType: p.type === "stepline" ? 1 : 0, lineVisible: p.type !== "circles", pointMarkersVisible: p.type === "circles"});
-      series.setData(times.map((t, i) => p.data[i] == null ? {time: t} : (p.colors && p.colors[i] ? {time: t, value: p.data[i], color: p.colors[i]} : {time: t, value: p.data[i]})));
-      (pane ? pane.series : PINE.series).push(series);
-    });
-    const target = pane ? pane.series[pane.series.length - 1] : MS;
-    if (target) r.hlines.forEach(h => PINE.lines.push([target, target.createPriceLine({price: h.price, color: h.color, lineWidth: 1, lineStyle: h.style === "solid" ? 0 : h.style === "dotted" ? 1 : 2, axisLabelVisible: true, title: h.title})]));
+    const plots = r.plots.filter(p => !p.hidden).map(look);
+    KC.study("pine_" + id, {title: s ? s.name : r.title, overlay: r.overlay, times: r.times, plots, hlines: r.hlines});       // under the price: a panel of its own
+    keep.add("pine_" + id); PINE.drawn += plots.length;
   }
-  [...PINE.panes.keys()].forEach(id => { if (!below.has(id)) paneDrop(id); });
-  const vis = MC.timeScale().getVisibleLogicalRange();
-  if (vis) PINE.panes.forEach(p => p.chart.timeScale().setVisibleLogicalRange(vis));
+  KC.studies("pine_").forEach(i => { if (!keep.has(i)) KC.unstudy(i); });
   // candle colours a script asked for (barcolor)
-  const bc = [...PINE.on].map(id => PINE.res[id]).find(r => r && r.ok && r.barcolors);
-  MS.setData(MD.candles.map((c, i) => { const {volume, ...k} = c; const col = bc && bc.times[i] === c.time ? bc.barcolors[i] : null; return col ? {...k, color: col, wickColor: col} : k; }));
+  const bc = [...PINE.on].map(id => PINE.res[id]).find(r => r && r.ok && r.barcolors), col = new Map();
+  if (bc) bc.times.forEach((t, i) => { if (bc.barcolors[i]) col.set(t, bc.barcolors[i]); });
+  KC.paint(col);
   $("pineerr").textContent = errs.join(" · ");
   $("pineerr").style.display = errs.length ? "" : "none";
   tmarks();
@@ -252,7 +270,7 @@ function pineDraw() {
 const _tmarks = tmarks;
 tmarks = function () {
   _tmarks();
-  if (!MS || !MD) return;
+  if (!KC.ready || !MD) return;
   const have = new Set(MD.candles.map(c => c.time)), extra = [];
   for (const id of PINE.on) {
     const r = PINE.res[id];
@@ -260,8 +278,7 @@ tmarks = function () {
     r.shapes.forEach(s => { const t = r.times[s.i]; if (have.has(t)) extra.push({time: t, position: s.position, color: s.color, shape: s.shape, text: s.text || ""}); });
   }
   if (!extra.length) return;
-  const m = (MS.markers ? MS.markers() : []).concat(extra).sort((a, b) => a.time - b.time);
-  MS.setMarkers(m);
+  MARKS = MARKS.concat(extra).sort((a, b) => a.time - b.time);
 };
 
 const TAGS = {live: ["●", "var(--up)", "Live"], polled: ["◷", "#3b82f6", "Polled"], delayed: ["◔", "#d97706", "Delayed"],
@@ -283,7 +300,6 @@ liveCandle = async function (given) {
     if (!q || !q.ltp || sym !== MSYM) return;
   }
   await _liveCandle(q);
-  if (XH) XH();                           // the last candle just moved
   if (q && q.tag && MD && MD.source && MD.source.broker) srcTag({tag: q.tag, label: `${q.label} · ${MD.source.history}`});
   if (MD && PINE.on.size && MD.candles.length !== PINE.lastN) pineRefresh();      // a new candle: run the scripts again
 };
@@ -292,19 +308,19 @@ liveCandle = async function (given) {
 const _over = over;
 over = function () {
   _over();
-  if (!MD || !MC) return;
-  const cv = $("mo"), x = cv.getContext("2d"), pw = MC.timeScale().width(), H = $("mcw").clientHeight - 26, ts = MC.timeScale();
+  if (!MD || !KC.ready) return;
+  const x = $("mo").getContext("2d"), pw = KC.width(), H = KC.height();
   x.save(); x.beginPath(); x.rect(0, 0, pw, H); x.clip();
   for (const id of PINE.on) {
     const r = PINE.res[id];
     if (!r || !r.ok || !r.bgcolors) continue;
-    const step = MD.candles.length > 1 ? Math.max(1, ts.timeToCoordinate(MD.candles.at(-1).time) - ts.timeToCoordinate(MD.candles.at(-2).time)) : 6;
-    r.bgcolors.forEach((col, i) => { if (!col) return; const cx = ts.timeToCoordinate(r.times[i]); if (cx == null) return; x.fillStyle = col; x.fillRect(cx - step / 2, 0, step, H); });
+    const {realFrom, realTo} = KC.range(), step = Math.max(1, KC.xi(1) - KC.xi(0));
+    for (let i = Math.max(0, realFrom); i < Math.min(r.bgcolors.length, realTo + 1); i++) if (r.bgcolors[i]) { x.fillStyle = r.bgcolors[i]; x.fillRect(KC.xi(i) - step / 2, 0, step, H); }
   }
   if (LAY.trades && TR && TR.ai && TR.sym === MSYM && TR.state && TR.state.state === "SIGNAL" && !TR.state.delayed) {
     const st = TR.state, now = performance.now();
     [[st.p_in, "#2563eb", `AI ${st.side > 0 ? "BUY" : "SELL"} ~${st.p_in} · ${st.chance}%`], [st.stop, "#dc2626", `STOP ${st.stop}`], [st.target, "#16a34a", `TARGET ${st.target}`]].forEach(([p, col, lab]) => {
-      const y = MS.priceToCoordinate(p); if (y == null) return;
+      const y = KC.y(p); if (y == null) return;
       x.setLineDash([6, 4]); x.strokeStyle = col; x.lineWidth = 1.2; x.beginPath(); x.moveTo(pw * .55, y); x.lineTo(pw, y); x.stroke(); x.setLineDash([]);
       x.font = "700 10px JetBrains Mono, monospace"; const w = x.measureText(lab).width + 10;
       x.globalAlpha = .6 + .4 * Math.abs(Math.sin(now / 500)); x.fillStyle = col; x.fillRect(pw * .55, y - 15, w, 14); x.globalAlpha = 1;
@@ -383,7 +399,7 @@ $("tstrat").onchange = e => {
 const _tload = tload;
 tload = async function () {
   if (TSTRAT !== AI_KEY || isIdx(MSYM)) { if (TSTRAT === AI_KEY) TSTRAT = "candidate"; $("texit").style.display = ""; return _tload(); }
-  tscale(); tbtn(LAY.trades);
+  tbtn(LAY.trades);
   if (!LAY.trades) { TSEQ++; TR = null; tpanel(); tmarks(); return; }
   const seq = ++TSEQ, sym = MSYM;
   try {
@@ -395,7 +411,7 @@ tload = async function () {
   if (seq !== TSEQ || sym !== MSYM) return;
   if (!TR || TR.sym !== r.sym || TR.strat !== r.strat) TT0 = performance.now();
   TR = r; tpanel(); tmarks();
-  if (MC) MC.timeScale().applyOptions({rightOffset: r.state && r.state.state === "SIGNAL" ? 18 : 6});
+  if (KC.ready) KC.room(r.state && r.state.state === "SIGNAL" ? 18 : 6);
   if (r.training) setTimeout(() => { if (TSTRAT === AI_KEY && MSYM === sym) tload(); }, 15000);
 };
 const _tpanel = tpanel;
@@ -425,7 +441,7 @@ tpanel = function () {
   el.querySelectorAll(".tr").forEach(rw => {
     const t = TR.trades[+rw.dataset.i];
     rw.onmouseenter = () => { TH = t; }; rw.onmouseleave = () => { TH = null; };
-    rw.onclick = () => { if (!MD) return; const k = MD.candles.findIndex(c => c.time >= t.t_in); if (k >= 0) MC.timeScale().setVisibleLogicalRange({from: k - 60, to: k + 60}); };
+    rw.onclick = () => { if (!MD) return; const k = MD.candles.findIndex(c => c.time >= t.t_in); if (k >= 0) KC.view(k - 60, k + 60); };
   });
 };
 
@@ -453,12 +469,12 @@ function planRR() {
   $("psell").textContent = p.side === "short" ? "Sell" : "Buy";
 }
 function planLines() {
-  if (!MS) return;
-  PLAN.lines.forEach(l => { try { MS.removePriceLine(l); } catch (e) {} });
+  if (!KC.ready) return;
+  PLAN.lines.forEach(KC.unline);
   PLAN.lines = [];
   const p = planVals(), long = p.side !== "short";
   [[p.buy, long ? "MY BUY" : "MY SELL", "#2563eb"], [p.target, "MY TARGET", "#16a34a"], [p.stop, "MY STOP LOSS", "#dc2626"]].forEach(([v, t, c]) => {
-    if (v) PLAN.lines.push(MS.createPriceLine({price: v, color: c, lineWidth: 2, lineStyle: 0, axisLabelVisible: true, title: t}));
+    if (v) PLAN.lines.push(KC.line(v, {color: c, width: 2, title: t}));
   });
 }
 function planSave() {
@@ -485,23 +501,13 @@ $("pfill").onclick = () => {
 };
 
 // ---------------------------------------------------------------------------------------------- Export PDF
-function chartPicture() {
-  const shot = MC.takeScreenshot();
+async function chartPicture() {
+  const img = new Image(); img.src = KC.picture(C.chartBg || "#fff"); await img.decode();       // candles, every panel, lines and drawings
   const ov = $("mo"), out = document.createElement("canvas");
-  out.width = shot.width;
-  const below = [...PINE.panes.values()].map(p => [p.chart.takeScreenshot(), p.el.querySelector(".pn").textContent]);
-  out.height = shot.height + below.reduce((h, [c]) => h + c.height, 0);
+  out.width = img.naturalWidth; out.height = img.naturalHeight;
   const g = out.getContext("2d");
-  g.fillStyle = C.chartBg || "#fff"; g.fillRect(0, 0, out.width, out.height);
-  g.drawImage(shot, 0, 0);
-  g.drawImage(ov, 0, 0, ov.width, ov.height, 0, 0, shot.width, shot.height);
-  let y = shot.height;
-  const dpr = devicePixelRatio || 1;
-  below.forEach(([c, name]) => {
-    g.drawImage(c, 0, y);
-    g.fillStyle = C.muted; g.font = `${12 * dpr}px Inter, Segoe UI, sans-serif`; g.fillText(name, 8 * dpr, y + 16 * dpr);
-    y += c.height;
-  });
+  g.drawImage(img, 0, 0);
+  g.drawImage(ov, 0, 0, ov.width, ov.height, 0, 0, out.width, out.height);                        // zones, trades, arrows
   return out;
 }
 function wrapLines(g, text, width) {
@@ -522,7 +528,7 @@ function wrapLines(g, text, width) {
   });
   return out;
 }
-function reportPages() {
+async function reportPages() {
   const W = 1240, H = 1754, M = 70, pages = [];
   const ink = "#141a26", mute = "#5b6375";
   const page = () => { const c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, W, H); pages.push(c); return g; };
@@ -533,7 +539,7 @@ function reportPages() {
   g.font = "400 22px Inter, Segoe UI, sans-serif"; g.fillStyle = mute;
   g.fillText(`${tfName} chart · ${when} IST${MD && MD.ltp ? " · last " + money(MD.ltp) : ""}`, M, y + 78);
   y += 110;
-  const pic = chartPicture(), pw = W - 2 * M;
+  const pic = await chartPicture(), pw = W - 2 * M;
   // many panels make a tall picture: it is made narrower so your plan still fits under it
   const ph = Math.min(Math.round(pic.height * pw / pic.width), 1050), iw = Math.min(pw, Math.round(pic.width * ph / pic.height)), ix = M + (pw - iw) / 2;
   g.drawImage(pic, ix, y, iw, ph); g.strokeStyle = "#d9dee6"; g.strokeRect(ix, y, iw, ph);
@@ -579,11 +585,11 @@ function toast(text) {
   clearTimeout(TOAST); TOAST = setTimeout(() => { $("toast").style.display = "none"; }, 7000);
 }
 async function exportPdf() {
-  if (!MD || !MC) return;
+  if (!MD || !KC.ready) return;
   const say = (t, cls) => { $("ppdfmsg").textContent = t; $("ppdfmsg").className = cls; toast(t); };
   const btns = [$("ppdf"), $("ppdftop")]; btns.forEach(b => { b.disabled = true; }); say("Making the PDF…", "muted");
   try {
-    const pages = reportPages().map(c => c.toDataURL("image/jpeg", 0.9));
+    const pages = (await reportPages()).map(c => c.toDataURL("image/jpeg", 0.9));
     const r = await jpost("/api/ps/pdf", {symbol: MSYM, pages, open: SQ.get("noopen") !== "1"});
     if (!r.ok) throw new Error(r.error || "not saved");
     say(`Saved to ${r.path}${r.opened ? " and opened" : ""}.`, "up");
@@ -596,6 +602,7 @@ $("ppdf").onclick = $("ppdftop").onclick = exportPdf;
 (async () => {
   try { window.PINE_EXAMPLE = (await jget("/api/ps/pine")).example || ""; } catch (e) {}
   await prefLoad();
+  indButton(); toolbar();
   await pineList();
   const sym = (SQ.get("sym") || "").toUpperCase().replace(/[^A-Z0-9&_\-^.]/g, "");
   const tf = SQ.get("tf");

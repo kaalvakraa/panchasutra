@@ -95,5 +95,12 @@ Safety and the rest
 - Indicators drawn under the price (an RSI, a MACD) each get their own panel and scale instead of sharing one, in the PDF too.
 - "Export PDF" is at the top of the chart window as well as under your notes.
 
+### The stock chart on KLineChart
+- The stock window's chart is now KLineChart 10.1.1 (Apache-2.0), bundled with the app, so it opens without loading a chart library from the internet. Market Lab's own pages keep Lightweight Charts.
+- Drawing tools: trend line, ray, extended, horizontal and vertical lines, parallel channel, rectangle, Fibonacci levels, risk and reward (entry, stop, target with percentages and the ratio), brush and text; magnet, hide, delete. Kept per stock.
+- 15 built-in indicators with their own settings, next to the Pine menu: moving averages, Bollinger, Supertrend, SAR, volume, RSI, MACD, Stochastic, ADX, ATR, CCI, Williams %R, rate of change, OBV. On for every stock once switched on.
+- Their values are the scans' own: MACD's histogram is not doubled (the library's is), and ATR, Supertrend and Stochastic use the scans' formulas.
+- Candles, hollow candles, bars or a line; Indian number grouping and dates on the axes.
+
 ### Part 5: docs
 - App description updated to 0.2.0 (`docs/APP_DESCRIPTION.md`), performance and soak reports, this changelog.

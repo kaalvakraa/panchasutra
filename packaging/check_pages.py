@@ -34,7 +34,7 @@ def _stock_window(page, out):
     page.click("#psave")
     page.wait_for_function("document.querySelector('#pmsg').textContent.startsWith('Saved')", timeout=20000)
     page.click("#pclose")
-    page.wait_for_function("PINE.series.length >= 2", timeout=20000)
+    page.wait_for_function("PINE.drawn >= 2 && KC.studies('pine_').length >= 1", timeout=20000)
     page.fill("#pbuy", "100")
     page.fill("#ptgt", "120")
     page.fill("#pstop", "95")

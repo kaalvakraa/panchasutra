@@ -27,6 +27,11 @@ MANUAL = [
      "The FYERS connector is this app's own code. The SDK's licence is kept in docs/licenses/fyers-apiv3-LICENSE.txt."),
     ("Qlib Alpha158 feature recipe", "MIT", "https://github.com/microsoft/qlib",
      "The AI intraday model's inputs follow the Alpha158 recipe of Microsoft's Qlib project. No Qlib code is included."),
+    ("KLineChart 10.1.1", "Apache-2.0", "https://github.com/klinecharts/KLineChart",
+     "The stock window's chart. Copyright (c) 2019 lihu. Bundled unchanged in web/vendor, with its LICENSE and NOTICE "
+     "files; it includes parts of TradingView's Lightweight Charts, Copyright (c) 2019 TradingView, Inc."),
+    ("TradingView Lightweight Charts 4.2.0", "Apache-2.0", "https://www.tradingview.com",
+     "Market Lab's own pages draw their charts with it, loaded from unpkg.com; it is not bundled."),
     ("Wikipedia", "CC BY-SA 4.0", "https://en.wikipedia.org/wiki/Wikipedia:Text_of_the_Creative_Commons_Attribution-ShareAlike_4.0_International_License",
      "Research notes show a short company summary fetched from Wikipedia at the time you open them. That text is "
      "Wikipedia's, by its contributors, under CC BY-SA 4.0; the note links to the article it came from."),

@@ -8,7 +8,9 @@
 <title>Stock · Panchasutra</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<script src="/vendor/klinecharts-10.1.1.min.js"></script>
+<script src="/kindicators.js"></script>
+<script src="/kchart.js"></script>
 <style>
 :root{--bg:#edf0f3;--card:#fff;--ink:#141a26;--muted:#6b7385;--line:#d9dee6;--up:#2f9e5f;--upbg:#e7f5ec;--upmid:#9fd8b5;--down:#d6455d;--downbg:#fbe9ec;--downmid:#f0a9b5;--blue:#3b5bdb;--gold:#b7791f;--upR:47,158,95;--downR:214,69,93}
 *{box-sizing:border-box}
@@ -238,18 +240,21 @@ html,body{background:var(--bg)}
 #modal .box{max-height:none;width:100%;min-height:100vh;border-radius:0;padding:14px 18px 22px}
 #sm.dark #modal{background:none;backdrop-filter:none}
 .mh .acts{display:flex;gap:6px;align-items:center}
-#pane{display:none}
-#pane .pp{position:relative;height:120px;border:1px solid var(--line);border-top:0}
-#pane .pp .pn{position:absolute;left:8px;top:4px;z-index:3;font-size:12px;color:var(--muted);pointer-events:none}
+#mrow{display:flex;align-items:stretch}#mrow #mcw{flex:1;min-width:0}
+#mtools{display:flex;flex-direction:column;gap:3px;padding:4px 4px 4px 0}
+#mtools button{width:32px;height:30px;padding:0;display:grid;place-items:center;border-radius:6px}
+#mtools svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#mtools i{height:1px;background:var(--line);margin:3px 4px}
 /* the Pine menu: every indicator you saved, any number of them on at once */
-#pmenu{position:fixed;z-index:60;display:none;width:320px;max-width:calc(100vw - 24px);max-height:60vh;overflow:auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(10,12,18,.25);padding:8px}
-#pmenu .ph{display:flex;justify-content:space-between;gap:8px;padding:4px 6px 8px;font-size:12px}
-#pmenu .pi{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px}
-#pmenu .pi:hover{background:var(--bg)}
-#pmenu .pi label{flex:1;min-width:0;display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px}
-#pmenu .pi label span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#pmenu .pi .bad{color:var(--down);font-size:12px;flex:none}
-#pmenu .pf{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--line);margin-top:6px;padding-top:8px}
+.menu{position:fixed;z-index:60;display:none;width:320px;max-width:calc(100vw - 24px);max-height:60vh;overflow:auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(10,12,18,.25);padding:8px}
+.menu .ph{display:flex;justify-content:space-between;gap:8px;padding:4px 6px 8px;font-size:12px}
+.menu .pi{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px}
+.menu .pi:hover{background:var(--bg)}
+.menu .pi label{flex:1;min-width:0;display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px}
+.menu .pi label span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.menu .pi input[type=text],#tnotev{width:104px;font:600 12px JetBrains Mono,monospace;border:1px solid var(--line);border-radius:6px;padding:4px 6px;background:var(--card);color:var(--ink)}#tnotev{width:100%;box-sizing:border-box}
+.menu .pi .bad{color:var(--down);font-size:12px;flex:none}
+.menu .pf{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--line);margin-top:6px;padding-top:8px}
 #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:95;display:none;max-width:min(720px,92vw);background:var(--ink);color:var(--card);border-radius:8px;padding:9px 14px;font-size:13px;box-shadow:0 6px 20px rgba(10,12,18,.3)}
 #pineerr{font-size:12px;color:var(--down);margin-top:6px}
 #plan{margin-top:12px}
@@ -286,9 +291,9 @@ html,body{background:var(--bg)}
 <div id="modal" style="display:flex"><div class="box" id="mbox">
   <div class="mh"><div><h2 id="mname"></h2><div class="muted" id="msub"></div><div style="font-size:15px;font-weight:700;margin-top:3px" id="mprice"></div></div>
     <div class="acts"><button id="ppdftop" type="button" title="Save this chart, your levels and your notes as a PDF in Documents\Panchasutra">⤓ Export PDF</button><button id="themebtn" type="button" title="Light or dark"></button><button id="mx" title="Close">✕</button></div></div>
-  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><span id="mtfs"></span><span style="width:10px"></span><span id="mlay"></span><span class="tctl"><select id="tstrat" title="Whose trades are drawn"></select><select id="texit" title="Exit rule"><option value="">Default exit</option></select></span></div>
+  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><span id="mtfs"></span><span style="width:10px"></span><span id="mlay"></span><span id="mind"></span><span class="tctl"><select id="tstrat" title="Whose trades are drawn"></select><select id="texit" title="Exit rule"><option value="">Default exit</option></select></span></div>
   <div class="mg"><div>
-      <div id="mcw"><div id="mc"></div><canvas id="mo"></canvas></div><div id="pane"></div><div id="pineerr" style="display:none"></div>
+      <div id="mrow"><div id="mtools" role="toolbar" aria-label="Drawing tools"></div><div id="mcw"><div id="mc"></div><canvas id="mo"></canvas></div></div><div id="pineerr" style="display:none"></div>
       <div class="evs" id="mev"></div>
       <div class="rp" id="plan">
         <div class="h">MY TRADE PLAN &amp; NOTES <span class="muted" id="psaved" style="font-weight:500;letter-spacing:0;margin-left:6px"></span></div>
@@ -305,9 +310,11 @@ html,body{background:var(--bg)}
       </div>
       <div id="rpt"></div>
     </div><div class="lv"><div id="tpanel"></div><div id="mlv"></div></div></div>
-  <div class="note">Scroll or pinch to zoom · drag to move · switch layers on above · your own indicators are in the Pine menu · what you switch on stays on for every stock.</div>
+  <div class="note">Scroll or pinch to zoom · drag to move · draw with the tools on the left (right-click a drawing to delete it) · indicators and layers you switch on stay on for every stock · drawings are kept per stock.</div>
 </div></div>
-<div id="pmenu" role="menu" aria-label="Your Pine Script indicators"></div>
+<div id="pmenu" class="menu" role="menu" aria-label="Your Pine Script indicators"></div>
+<div id="imenu" class="menu" role="menu" aria-label="Indicators"></div>
+<div id="tnote" class="menu"><div class="ph"><b>Text on the chart</b></div><input id="tnotev" maxlength="300" placeholder="Type it, press Enter, then click where it goes"></div>
 <div id="toast" role="status"></div>
 <div id="pined"><div class="pbox">
   <div class="side"><b style="font-size:12px">Your indicators</b><div id="plist" style="display:flex;flex-direction:column;gap:4px"></div>
@@ -337,7 +344,7 @@ function applyTheme() {
   Object.assign(C, THEMES[dk ? "dark" : "light"]);
   $("sm").classList.toggle("dark", dk);
   const b = $("themebtn"); if (b) b.textContent = dk ? "☀ Light" : "☾ Dark";
-  try { if (MC) { MC.applyOptions({layout: {background: {color: C.chartBg}, textColor: C.muted}, grid: {vertLines: {color: C.chartGrid}, horzLines: {color: C.chartGrid}}, timeScale: {borderColor: C.chartLine}, rightPriceScale: {borderColor: C.chartLine}}); MS.applyOptions({upColor: C.up, downColor: C.down, wickUpColor: C.up, wickDownColor: C.down}); } } catch (e) {}
+  if (KC.ready) KC.theme(C);
   try { if (D && D.stocks && D.stocks.length) render(); } catch (e) {}
 }
 setTimeout(() => {
@@ -352,7 +359,7 @@ let D = null, BY = {}, PATHS = {}, LAST_FULL = 0, H = null, G = null;
 // minutes since 09:15 IST; outside the session (after 15:30, overnight, pre-open, holidays) the last session is shown in full
 const clockMin = () => Math.floor((Date.now() / 1000 + 19800) % 86400 / 60) - 555;
 // ---------- pop-up chart with the smart-money layers, live last candle ----------
-let MC, MS, MV, MD = null, MTF = "5m", MSYM = null, MQ = null;
+let MD = null, MTF = "5m", MSYM = null, MQ = null;
 const LAY = {ob: false, fvg: false, structure: false, liquidity: false, vwap: false};      // a chart opens clean; stockwin.js switches on what you chose
 function openChart(sym) { MSYM = sym; MTF = isIdx(sym) ? "5m" : "1d"; $("modal").style.display = "flex"; $("tip").style.display = "none"; loadChart(); clearInterval(MQ); MQ = setInterval(liveCandle, 3000); }
 function closeChart() { $("modal").style.display = "none"; clearInterval(MQ); render(); }
@@ -374,20 +381,10 @@ async function loadChart() {
   const d = await (await fetch(`/api/sm/chart?sym=${encodeURIComponent(MSYM)}&tf=${MTF}`)).json();
   if (d.error) { $("mlv").innerHTML = `<div class="down">${esc(d.error)}</div>`; return; }
   MD = d;
-  if (!MC) {
-    MC = LightweightCharts.createChart($("mc"), {layout: {background: {color: C.chartBg}, textColor: C.muted, fontFamily: "JetBrains Mono", fontSize: 12},
-      grid: {vertLines: {color: C.chartGrid}, horzLines: {color: C.chartGrid}}, timeScale: {timeVisible: true, borderColor: C.chartLine, rightOffset: 6},
-      rightPriceScale: {borderColor: C.chartLine}, crosshair: {mode: 0},
-      localization: {timeFormatter: t => new Date(t * 1000).toLocaleString("en-IN", {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"})}});
-    MS = MC.addCandlestickSeries({upColor: C.up, downColor: C.down, borderVisible: false, wickUpColor: C.up, wickDownColor: C.down});
-    MV = MC.addLineSeries({color: "#3b5bdb", lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false});
-    new ResizeObserver(() => MC.applyOptions({width: $("mc").clientWidth, height: $("mc").clientHeight})).observe($("mc"));
-    requestAnimationFrame(over);
-  }
-  TR = null; SMK = []; MS.setMarkers([]);
-  MS.setData(d.candles.map(({volume, ...c}) => c));
-  MS.priceScale().applyOptions({autoScale: true}); MC.priceScale("right").applyOptions({autoScale: true});
-  const n = d.candles.length; MC.timeScale().setVisibleLogicalRange({from: Math.max(0, n - ({"1m": 220, "3m": 200, "5m": 150, "15m": 130, "30m": 130, "60m": 120, "2h": 120, "4h": 120, "1d": 200, "1wk": 160, "1mo": 120}[MTF] || 150)), to: n + 6});
+  if (!KC.ready) { KC.open($("mc"), C); KC.levels(tlevels); requestAnimationFrame(over); }
+  TR = null; SMK = []; MARKS = [];
+  KC.load(MSYM, MTF, d.candles);
+  const n = d.candles.length; KC.view(Math.max(0, n - ({"1m": 220, "3m": 200, "5m": 150, "15m": 130, "30m": 130, "60m": 120, "2h": 120, "4h": 120, "1d": 200, "1wk": 160, "1mo": 120}[MTF] || 150)), n + 6);
   price(d.ltp, d.prev); layers(); levels(); tload(); rload();
 }
 function price(ltp, prev) { if (ltp == null) return; const p = prev ? (ltp / prev - 1) * 100 : null; $("mprice").innerHTML = `₹${Number(ltp).toLocaleString("en-IN", {minimumFractionDigits: 2})} · <span class="${p >= 0 ? "up" : "down"}">${pc(p)}</span>`; }
@@ -404,30 +401,32 @@ async function liveCandle(given) {
     else { const sec = {"1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "60m": 3600, "2h": 7200, "4h": 14400}[MTF], off = 13500 % sec; t = Math.floor((q.time - off) / sec) * sec + off; }
     if (t > last.time) MD.candles.push({time: t, open: q.ltp, high: q.ltp, low: q.ltp, close: q.ltp});
     else { last.high = Math.max(last.high, q.ltp); last.low = Math.min(last.low, q.ltp); last.close = q.ltp; }
-    const c = MD.candles.at(-1); MS.update({time: c.time, open: c.open, high: c.high, low: c.low, close: c.close}); price(q.ltp, q.prev);
+    const c = MD.candles.at(-1); KC.update(c); price(q.ltp, q.prev);
   } catch (e) {}
 }
 let PL = [];
 function layers() {
   const r = MD.read || {}, ch = r.chart || {};
-  MV.setData(LAY.vwap ? (ch.vwap || []) : []);
+  const vw = LAY.vwap ? (ch.vwap || []) : [];
+  if (vw.length) KC.study("vwap", {title: "VWAP", overlay: true, times: vw.map(v => v.time), plots: [{title: "VWAP", type: "line", color: C.blue, dash: true, data: vw.map(v => v.value)}], hlines: []}); else KC.unstudy("vwap");
   SMK = (LAY.structure ? (ch.events || []).map(e => ({time: e.time, position: e.dir === "bull" ? "belowBar" : "aboveBar", color: e.dir === "bull" ? "#2f9e5f" : "#d6455d", shape: e.dir === "bull" ? "arrowUp" : "arrowDown", text: e.type})) : []); tmarks();
-  PL.forEach(l => MS.removePriceLine(l)); PL = [];
+  PL.forEach(KC.unline); PL = [];
   const lq = r.liquidity || {};
-  if (LAY.liquidity) [["pdh", "PDH", "#c05621"], ["pdl", "PDL", "#c05621"], ["or_hi", "Opening range", "#6b7385"], ["or_lo", "", "#6b7385"]].forEach(([k, t, c]) => { if (lq[k] != null) PL.push(MS.createPriceLine({price: lq[k], color: c, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: t})); });
+  if (LAY.liquidity) [["pdh", "PDH", "#c05621"], ["pdl", "PDL", "#c05621"], ["or_hi", "Opening range", "#6b7385"], ["or_lo", "", "#6b7385"]].forEach(([k, t, c]) => { if (lq[k] != null) PL.push(KC.line(lq[k], {color: c, dash: true, title: t})); });
 }
 function over() {
   const cv = $("mo"), w = $("mcw"), dpr = devicePixelRatio || 1, W = w.clientWidth, Hh = w.clientHeight;
   if (cv.width !== W * dpr || cv.height !== Hh * dpr) { cv.width = W * dpr; cv.height = Hh * dpr; cv.style.width = W + "px"; cv.style.height = Hh + "px"; }
   const x = cv.getContext("2d"); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, Hh);
-  if (MD && $("modal").style.display === "flex") {
-    const ch = (MD.read || {}).chart || {}, pw = MC.timeScale().width();
-    x.save(); x.beginPath(); x.rect(0, 0, pw, Hh - 26); x.clip();
-    const zone = (z, fill, stroke, label) => { let a = MC.timeScale().timeToCoordinate(z.time); if (a == null) a = 0; const y1 = MS.priceToCoordinate(z.hi), y2 = MS.priceToCoordinate(z.lo); if (y1 == null || y2 == null) return;
+  if (MD && KC.ready && $("modal").style.display === "flex") {
+    const ch = (MD.read || {}).chart || {}, pw = KC.width();
+    x.save(); x.beginPath(); x.rect(0, 0, pw, KC.height()); x.clip();
+    const zone = (z, fill, stroke, label) => { let a = KC.x(z.time); if (a == null) a = 0; const y1 = KC.y(z.hi), y2 = KC.y(z.lo); if (y1 == null || y2 == null) return;
       x.fillStyle = fill; x.fillRect(a, y1, pw - a, y2 - y1); x.strokeStyle = stroke; x.strokeRect(a + .5, y1 + .5, pw - a, y2 - y1); x.fillStyle = stroke; x.font = "600 10px JetBrains Mono"; x.fillText(label, Math.max(4, a + 4), y1 - 3); };
     if (LAY.ob) (ch.obs || []).forEach(z => zone(z, z.dir > 0 ? `rgba(${C.upR},.14)` : `rgba(${C.downR},.14)`, z.dir > 0 ? "#2f9e5f" : "#d6455d", `Order Block ${z.lo}–${z.hi}`));
     if (LAY.fvg) (ch.fvgs || []).forEach(z => zone(z, "rgba(124,92,230,.14)", "#7c5ce6", `FVG ${z.lo}–${z.hi} · ${z.status}`));
     tdraw(x, pw);
+    markdraw(x, pw);
     x.restore();
   }
   requestAnimationFrame(over);
@@ -456,16 +455,27 @@ function tlevels() {
   if (TR.state && TR.state.state === "FORMING") lv.push(TR.state.stop, TR.state.target);
   return lv.filter(v => v != null && isFinite(v));
 }
-let TSC = false;
-function tscale() {        // keep a live trade's stop and target inside the price scale
-  if (TSC || !MS) return; TSC = true;
-  MS.applyOptions({autoscaleInfoProvider: original => { const r = original(), lv = tlevels();
-    if (r && r.priceRange && lv.length) { r.priceRange.minValue = Math.min(r.priceRange.minValue, ...lv); r.priceRange.maxValue = Math.max(r.priceRange.maxValue, ...lv); }
-    return r; }});
+// the arrows and dots on the candles: breaks of structure, a system's entries and exits, your scripts' shapes
+let MARKS = [];
+function markdraw(x, pw) {
+  const stack = new Map();
+  x.textAlign = "center"; x.font = "700 10px JetBrains Mono, monospace";
+  MARKS.forEach(m => {
+    const k = KC.candle(m.time), X = k ? KC.x(m.time) : null; if (X == null || X < -20 || X > pw + 20) return;
+    const below = m.position === "belowBar", on = m.position === "inBar", key = m.time + (below ? "b" : "a"), n = stack.get(key) || 0; stack.set(key, n + 1);
+    const y0 = on ? KC.y(k.close) : below ? KC.y(k.low) + 9 + n * 22 : KC.y(k.high) - 9 - n * 22, d = below ? 1 : -1;
+    x.fillStyle = m.color; x.beginPath();
+    if (m.shape === "arrowUp" || m.shape === "arrowDown") { const u = m.shape === "arrowUp" ? -1 : 1; x.moveTo(X, y0 + 5 * u); x.lineTo(X - 5, y0 - 4 * u); x.lineTo(X + 5, y0 - 4 * u); x.closePath(); }
+    else if (m.shape === "square") x.rect(X - 4, y0 - 4, 8, 8);
+    else x.arc(X, y0, 4, 0, 7);
+    x.fill();
+    if (m.text) { x.textBaseline = below ? "top" : "bottom"; x.fillText(m.text, X, y0 + 7 * d); }
+  });
+  x.textAlign = "left";
 }
 async function tload() {
   if (!MSYM) return;
-  tscale(); tbtn(LAY.trades);
+  tbtn(LAY.trades);
   if (!LAY.trades) { TSEQ++; TR = null; tpanel(); tmarks(); return; }
   const seq = ++TSEQ, sym = MSYM, tf = MTF, idx = isIdx(sym);
   try {
@@ -483,7 +493,7 @@ async function tload() {
   } catch (e) { if (seq === TSEQ) TR = {trades: [], note: "Strategy lab is not answering."}; }
   tpanel(); tmarks();
   // room on the right so a triggered / open trade's risk:reward box is not squeezed against the price axis
-  if (MC) MC.timeScale().applyOptions({rightOffset: LAY.trades && TR && (TR.trades || []).some(t => t.status !== "CLOSED") ? 18 : 6});
+  if (KC.ready) KC.room(LAY.trades && TR && (TR.trades || []).some(t => t.status !== "CLOSED") ? 18 : 6);
 }
 function tsel(idx) {
   const list = (idx ? TLIST : SLIST) || [];
@@ -497,22 +507,22 @@ $("tstrat").onchange = e => { TSTRAT = e.target.value; tload(); };
 $("texit").onchange = e => { TEXIT = e.target.value; tload(); };
 setInterval(() => { if ($("modal").style.display === "flex") tload(); }, 60000);
 function tmarks() {
-  if (!MS || !MD) return;
+  if (!KC.ready || !MD) return;
   const have = new Set(MD.candles.map(c => c.time)), m = SMK.filter(k => have.has(k.time));
   if (LAY.trades && TR && TR.trades && TR.sym === MSYM) TR.trades.forEach(t => {
     if (have.has(t.t_in)) m.push({time: t.t_in, position: t.side > 0 ? "belowBar" : "aboveBar", color: "#2563eb", shape: t.side > 0 ? "arrowUp" : "arrowDown", text: t.side > 0 ? "BUY" : "SELL"});
     if (t.status === "CLOSED" && have.has(t.t_out)) m.push({time: t.t_out, position: t.side > 0 ? "aboveBar" : "belowBar", color: t.R > 0 ? "#22a05a" : "#dc3f54", shape: "circle", text: (t.R > 0 ? "+" : "") + t.R + "R"});
   });
   m.sort((a, b) => a.time - b.time);
-  MS.setMarkers(m);
+  MARKS = m;
 }
 function tdraw(x, pw) {
-  if (!LAY.trades || !TR || !TR.trades || !MS || TR.sym !== MSYM) return;
-  const ts = MC.timeScale(), now = performance.now(), grow = Math.min(1, (now - TT0) / 520), ease = 1 - Math.pow(1 - grow, 3);
+  if (!LAY.trades || !TR || !TR.trades || !KC.ready || TR.sym !== MSYM) return;
+  const now = performance.now(), grow = Math.min(1, (now - TT0) / 520), ease = 1 - Math.pow(1 - grow, 3);
   const st = TR.state;
   if (st && st.state === "FORMING") {          // the setup is ready: show where it would trigger
     [[st.trigger, "#2563eb", `BUY ABOVE ${st.trigger} · ${st.dist_pct}% away`], [st.stop, "#dc2626", `STOP ${st.stop}`], [st.target, "#16a34a", `TARGET ${st.target} (3R)`]].forEach(([p, col, lab]) => {
-      const y = MS.priceToCoordinate(p); if (y == null) return;
+      const y = KC.y(p); if (y == null) return;
       x.setLineDash([6, 4]); x.strokeStyle = col; x.lineWidth = 1.2; x.beginPath(); x.moveTo(pw * .55, y); x.lineTo(pw, y); x.stroke(); x.setLineDash([]);
       x.font = "700 10px JetBrains Mono, monospace"; const w = x.measureText(lab).width + 10;
       x.globalAlpha = .6 + .4 * Math.abs(Math.sin(now / 500)); x.fillStyle = col; x.fillRect(pw * .55, y - 15, w, 14); x.globalAlpha = 1;
@@ -521,11 +531,11 @@ function tdraw(x, pw) {
   }
   TR.trades.forEach(t => {
     const open = t.status !== "CLOSED";
-    let a = ts.timeToCoordinate(t.t_in), b = open ? pw - 2 : ts.timeToCoordinate(t.t_out);
-    if (t.status === "SIGNAL") { const xl = ts.timeToCoordinate(MD.candles.at(-1).time); a = xl != null ? Math.min(xl + 6, pw - 70) : pw - 70; }
+    let a = KC.x(t.t_in), b = open ? pw - 2 : KC.x(t.t_out);
+    if (t.status === "SIGNAL") { const xl = KC.x(MD.candles.at(-1).time); a = xl != null ? Math.min(xl + 6, pw - 70) : pw - 70; }
     if (a == null || b == null) return;
     b = a + Math.max(open ? 60 : 16, b - a) * ease;
-    const yE = MS.priceToCoordinate(t.p_in), yS = MS.priceToCoordinate(t.stop), yT = t.target != null ? MS.priceToCoordinate(t.target) : null;
+    const yE = KC.y(t.p_in), yS = KC.y(t.stop), yT = t.target != null ? KC.y(t.target) : null;
     if (yE == null || yS == null) return;
     const hot = TH === t;
     x.globalAlpha = open ? .6 + .4 * Math.abs(Math.sin(now / 420)) : hot ? 1 : .82;
@@ -533,7 +543,7 @@ function tdraw(x, pw) {
     x.fillStyle = hot ? "rgba(220,63,84,.30)" : "rgba(220,63,84,.17)"; x.fillRect(a, Math.min(yE, yS), b - a, Math.abs(yS - yE));
     x.lineWidth = 1; x.setLineDash([]); x.strokeStyle = "#475569"; x.beginPath(); x.moveTo(a, Math.round(yE) + .5); x.lineTo(b, Math.round(yE) + .5); x.stroke();
     if (!open && t.p_out != null) {
-      const yX = MS.priceToCoordinate(t.p_out);
+      const yX = KC.y(t.p_out);
       if (yX != null) { x.setLineDash([3, 3]); x.strokeStyle = t.R > 0 ? "#15803d" : "#b91c1c"; x.beginPath(); x.moveTo(a, yE); x.lineTo(b, yX); x.stroke(); x.setLineDash([]);
         x.fillStyle = x.strokeStyle; x.beginPath(); x.arc(b, yX, 3, 0, 7); x.fill(); }
     }
@@ -593,7 +603,7 @@ function tpanel() {
     const t = TR.trades[+r.dataset.i];
     if (MD && MD.candles.length && t.t_in < MD.candles[0].time) { r.style.opacity = .55; r.title = "Older than this chart's history"; }
     r.onmouseenter = () => { TH = t; }; r.onmouseleave = () => { TH = null; };
-    r.onclick = () => { if (!MD || t.t_in < MD.candles[0].time) return; const k = MD.candles.findIndex(c => c.time >= t.t_in); if (k >= 0) MC.timeScale().setVisibleLogicalRange({from: k - 60, to: k + 60}); };
+    r.onclick = () => { if (!MD || t.t_in < MD.candles[0].time) return; const k = MD.candles.findIndex(c => c.time >= t.t_in); if (k >= 0) KC.view(k - 60, k + 60); };
   });
 }
 

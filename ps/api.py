@@ -368,6 +368,10 @@ def get(path, q):
     if path == "/api/ps/chart/prefs":
         from . import chartprefs as CP
         return CP.load()
+    if path == "/api/ps/chart/drawings":
+        from . import chartprefs as CP
+        CP._file(q.get("sym"))                       # a wrong symbol is an error, no drawings is an empty list
+        return {"items": CP.drawings(q.get("sym"))}
     if path == "/api/ps/pine":
         from . import pinestore as PS_
         return PS_.listing()
@@ -491,6 +495,9 @@ def post(path, body):
     if path == "/api/ps/chart/prefs":                # which layers and indicators every chart shows
         from . import chartprefs as CP
         return {"ok": True, **CP.save(body)}
+    if path == "/api/ps/chart/drawings":             # everything drawn on one stock, in place of what was saved
+        from . import chartprefs as CP
+        return {"ok": True, "items": CP.save_drawings(body.get("sym"), body.get("items"))}
     if path.startswith("/api/ps/pine/"):
         from . import pinestore as PS_
         return PS_.post(path, body)
