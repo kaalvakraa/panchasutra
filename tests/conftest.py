@@ -44,6 +44,9 @@ def _block_network(monkeypatch):
     # the paper-trading loop asks for prices in the background; tests drive fills themselves
     from ps import paper as _paper
     monkeypatch.setattr(_paper, "_ensure_loop", lambda: None)
+    # NSE's holiday list: known to be empty unless a test says otherwise (background threads asked NSE for it)
+    from sm import market as _market
+    monkeypatch.setattr(_market, "_HOLI_MEM", {"days": set(), "until": float("inf")})
     real_cc = _socket.create_connection
 
     def cc(address, *a, **k):
