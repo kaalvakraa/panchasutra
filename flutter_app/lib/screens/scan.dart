@@ -122,6 +122,95 @@ class _ScanScreenState extends State<ScanScreen> {
     return ((q['ltp'] as num) - (p['entry'] as num)).abs() / (p['entry'] as num);
   }
 
+  /// A phone: search and a summary on one line; the figures, the side, the order and the empty-filter switch in a
+  /// sheet that the tune button opens.
+  Widget _phoneControls(BuildContext context, Map<String, dynamic> s, {required int withHits, required int filters, required int fresh}) {
+    final t = Theme.of(context);
+    final changed = hideEmpty || side != 'all' || sortBy != 'rank';
+    return Padding(
+      padding: EdgeInsets.fromLTRB(sideGap(context), 0, sideGap(context), Gap.sm),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(
+            child: TextField(
+              decoration: const InputDecoration(isDense: true, prefixIcon: Icon(Icons.search, size: 18), hintText: 'Find a stock'),
+              onChanged: (v) => setState(() => query = v),
+            ),
+          ),
+          const SizedBox(width: Gap.xs),
+          IconButton(
+            tooltip: 'Long or short, order, and empty filters',
+            isSelected: changed,
+            onPressed: () => _phoneSheet(context),
+            icon: Badge(isLabelVisible: changed, smallSize: 8, child: const Icon(Icons.tune)),
+          ),
+        ]),
+        const SizedBox(height: Gap.xs),
+        Text(
+          '${s['n_hits'] ?? 0} hits in ${s['n_symbols'] ?? 0} stocks · $withHits of $filters filters${fresh > 0 ? ' · $fresh new' : ''}'
+          '${side != 'all' ? ' · ${side == 'long' ? '▲ long' : '▼ short'} only' : ''}',
+          style: t.textTheme.bodySmall,
+        ),
+        if ('${s['note'] ?? ''}'.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: Gap.xs),
+            child: Text('This scan: ${s['note']}', style: t.textTheme.bodySmall?.copyWith(color: Palette.warn)),
+          ),
+      ]),
+    );
+  }
+
+  Future<void> _phoneSheet(BuildContext context) => showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        builder: (c) => StatefulBuilder(
+          builder: (c, set) {
+            void both(VoidCallback f) {
+              setState(f);
+              set(() {});
+            }
+
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(Gap.lg, 0, Gap.lg, Gap.lg),
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Text('Show', style: Theme.of(c).textTheme.titleSmall),
+                  const SizedBox(height: Gap.sm),
+                  SegmentedButton<String>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(value: 'all', label: Text('All')),
+                      ButtonSegment(value: 'long', label: Text('▲ Long')),
+                      ButtonSegment(value: 'short', label: Text('▼ Short')),
+                    ],
+                    selected: {side},
+                    onSelectionChanged: (v) => both(() => side = v.first),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Hide filters with no hits'),
+                    value: hideEmpty,
+                    onChanged: (v) => both(() => hideEmpty = v),
+                  ),
+                  Text('Order', style: Theme.of(c).textTheme.titleSmall),
+                  for (final (v, l) in const [('rank', "The filter's rank"), ('symbol', 'A to Z'), ('entry', 'Nearest the entry')])
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      leading: Icon(sortBy == v ? Icons.radio_button_checked : Icons.radio_button_unchecked, size: 20),
+                      title: Text(l),
+                      onTap: () {
+                        both(() => sortBy = v);
+                        UiState.set('scan_sort', v);
+                      },
+                    ),
+                ]),
+              ),
+            );
+          },
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
@@ -172,10 +261,12 @@ class _ScanScreenState extends State<ScanScreen> {
                     border: Border.all(color: Palette.border),
                     borderRadius: BorderRadius.circular(Radii.sm),
                   ),
+                  constraints: isPhone(context) ? const BoxConstraints(maxWidth: 230) : null,
                   child: DropdownButton<int>(
                     value: scanId ?? (s?['id'] as int?),
                     hint: const Text('Earlier scans'),
                     isDense: true,
+                    isExpanded: isPhone(context),
                     style: t.textTheme.bodyMedium,
                     borderRadius: BorderRadius.circular(Radii.sm),
                     items: [
@@ -193,9 +284,11 @@ class _ScanScreenState extends State<ScanScreen> {
           ],
         ),
         const MarketLine(),
-        if (s != null)
+        if (s != null && isPhone(context))
+          _phoneControls(context, Map<String, dynamic>.from(s), withHits: withHits, filters: groups.length, fresh: fresh)
+        else if (s != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, Gap.md),
+            padding: EdgeInsets.fromLTRB(sideGap(context), 0, sideGap(context), Gap.md),
             // one flowing row: the figures, then search and the filter switch; on a narrow window they wrap
             child: Wrap(
               spacing: Gap.sm,
@@ -292,7 +385,7 @@ class _ScanScreenState extends State<ScanScreen> {
               : s == null
               ? Message('No ${widget.kind == 'eod' ? 'end-of-day' : 'intraday'} scan yet. Press Run now to start one.')
               : Padding(
-                  padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.sm, Gap.xl, 0),
+                  padding: EdgeInsets.fromLTRB(sideGap(context), Gap.sm, sideGap(context), 0),
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       color: Palette.card,
@@ -394,6 +487,7 @@ class _ColumnLabels extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final st = Theme.of(context).textTheme.labelSmall;
+    if (isPhone(context)) return const SizedBox.shrink();   // a phone's rows name their own figures
     return Container(
       color: Palette.card2,
       padding: const EdgeInsets.fromLTRB(Gap.xl + Gap.sm, Gap.sm, Gap.lg + 28, Gap.sm),
@@ -556,6 +650,45 @@ class _HitRow extends StatelessWidget {
         status = '${((e - ltp).abs() / ltp * 100).toStringAsFixed(2)}% to entry';
       }
     }
+    final tip = infoOnly ?? 'Paper trade ${h['symbol']} with the suggested prices or your own';
+    // A phone: the stock, its pills and the price on the first line, the trade plan on the second.
+    Widget phoneRow() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(
+              child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 2, runSpacing: 2, children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: Gap.xs),
+                  child: StockLink('${h['symbol']}', sub: sub, tf: tf, style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
+                if (plan != null) Pill(sell ? '▼ sell' : '▲ buy', color: sell ? Palette.bear : Palette.bull),
+                if (quote == null) SourcePill('${h['symbol']}'),
+                if (h['is_new'] == true) Pill('new', color: liveColor),
+                if (h['forming'] == true) Pill('forming', color: Palette.warn),
+                if (h['verified'] != null) _VerifiedPill('${h['verified']}'),
+                if (h['trade'] is Map) TradeTag(h['trade'] as Map, warnings: false),
+                if (h['suspect'] != null) Pill('suspect prices', color: Palette.bear),
+              ]),
+            ),
+            if (quote != null) ...[SourceDot.of(quote), const SizedBox(width: 4)],
+            TickingPrice(ltp, style: const TextStyle(fontWeight: FontWeight.w600)),
+            IconButton(
+              tooltip: tip,
+              onPressed: infoOnly == null ? onTrade : null,
+              visualDensity: VisualDensity.compact,
+              iconSize: 18,
+              icon: const Icon(Icons.science_outlined),
+            ),
+          ]),
+          if (plan != null)
+            Text.rich(
+              TextSpan(style: t.textTheme.bodySmall?.copyWith(fontFeatures: tabular), children: [
+                const TextSpan(text: 'Entry '),
+                TextSpan(text: fmtNum(plan['entry']), style: TextStyle(color: sell ? Palette.bear : Palette.bull, fontWeight: FontWeight.w600)),
+                TextSpan(text: '  ·  Stop ${fmtNum(plan['stop'])}  ·  Target ${fmtNum(plan['target1'])}'),
+                if (status.isNotEmpty) TextSpan(text: '  ·  $status', style: TextStyle(color: statusColor)),
+              ]),
+            ),
+        ]);
     return InkWell(
       onTap: onTap,
       hoverColor: Palette.card2,
@@ -564,12 +697,12 @@ class _HitRow extends StatelessWidget {
           color: open ? Palette.card2 : null,
           border: Border(top: BorderSide(color: Palette.line)),
         ),
-        padding: const EdgeInsets.fromLTRB(Gap.xl + Gap.sm, Gap.sm, Gap.lg, Gap.sm),
+        padding: isPhone(context) ? const EdgeInsets.fromLTRB(Gap.md, Gap.xs, Gap.xs, Gap.sm) : const EdgeInsets.fromLTRB(Gap.xl + Gap.sm, Gap.sm, Gap.lg, Gap.sm),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             LayoutBuilder(
-              builder: (context, row) => Row(
+              builder: (context, row) => row.maxWidth < 560 ? phoneRow() : Row(
                 children: [
                   Expanded(
                     flex: 3,

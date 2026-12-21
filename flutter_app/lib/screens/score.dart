@@ -132,7 +132,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
                           return ScrollArea(
                             builder: (_, sc) => ListView.builder(
                               controller: sc,
-                              padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.sm, Gap.xl, Gap.xl),
+                              padding: EdgeInsets.fromLTRB(sideGap(context), Gap.sm, sideGap(context), Gap.xl),
                               itemCount: entries.length,
                               itemBuilder: (_, i) => Padding(
                                 padding: const EdgeInsets.only(bottom: Gap.md),
@@ -147,7 +147,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
                         }
                         final sel = entries.firstWhere((e) => e['symbol'] == picked, orElse: () => entries.first);
                         return Padding(
-                          padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.sm, Gap.xl, Gap.lg),
+                          padding: EdgeInsets.fromLTRB(sideGap(context), Gap.sm, sideGap(context), Gap.lg),
                           child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                             SizedBox(
                               width: 400,
@@ -361,12 +361,21 @@ class _Detail extends StatelessWidget {
               TickingPrice(ltp, prefix: '₹', style: (compact ? t.textTheme.titleSmall : t.textTheme.titleLarge)?.copyWith(fontWeight: FontWeight.w600)),
               if (chg != null) Text('${chg >= 0 ? '▲ ' : '▼ '}${fmtPct(chg)} today', style: TextStyle(color: chg >= 0 ? Palette.bull : Palette.bear, fontFeatures: tabular)),
               if (quote != null) SourceDot.of(quote, label: true) else SourcePill('${e['symbol']}'),
-              OutlinedButton.icon(
-                onPressed: () => openStockWindow(context, '${e['symbol']}', tf: kindTf, sub: 'Top 10 #${e['rank']} · ${directionWord(e['direction'] as String?)}'),
-                style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
-                icon: const Icon(Icons.candlestick_chart_outlined, size: 16),
-                label: const Text('Chart'),
-              ),
+              if (isPhone(context))
+                IconButton.outlined(
+                  tooltip: 'Chart',
+                  onPressed: () => openStockWindow(context, '${e['symbol']}', tf: kindTf, sub: 'Top 10 #${e['rank']} · ${directionWord(e['direction'] as String?)}'),
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 16,
+                  icon: const Icon(Icons.candlestick_chart_outlined),
+                )
+              else
+                OutlinedButton.icon(
+                  onPressed: () => openStockWindow(context, '${e['symbol']}', tf: kindTf, sub: 'Top 10 #${e['rank']} · ${directionWord(e['direction'] as String?)}'),
+                  style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                  icon: const Icon(Icons.candlestick_chart_outlined, size: 16),
+                  label: const Text('Chart'),
+                ),
             ]),
             const SizedBox(height: Gap.sm),
             Wrap(children: [
@@ -590,8 +599,8 @@ class _ShapBar extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(children: [
-        SizedBox(width: 260, child: Text('${i['label']}', style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis)),
-        SizedBox(width: 70, child: Text('${i['shown']}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 13))),
+        SizedBox(width: isPhone(context) ? 130 : 260, child: Text('${i['label']}', style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis, maxLines: isPhone(context) ? 2 : 1)),
+        SizedBox(width: isPhone(context) ? 56 : 70, child: Text('${i['shown']}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 13))),
         const SizedBox(width: 10),
         Expanded(
           child: Row(children: [

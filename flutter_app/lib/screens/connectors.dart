@@ -135,13 +135,21 @@ class _ConnectorsScreenState extends State<ConnectorsScreen> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('Add a connector', style: t.textTheme.titleMedium),
                 const SizedBox(height: 8),
-                Row(children: [
-                  SizedBox(width: 200, child: TextField(controller: name, decoration: const InputDecoration(labelText: 'Name', hintText: 'nse-bhavcopy'))),
-                  const SizedBox(width: 12),
-                  Expanded(child: TextField(controller: url, decoration: const InputDecoration(labelText: 'Address', hintText: 'https://…/mcp'))),
-                  const SizedBox(width: 12),
-                  FilledButton(onPressed: () => add(name.text, url.text), child: const Text('Add')),
-                ]),
+                if (isPhone(context)) ...[
+                  // a phone: one field to a line
+                  TextField(controller: name, decoration: const InputDecoration(labelText: 'Name', hintText: 'nse-bhavcopy')),
+                  const SizedBox(height: 8),
+                  TextField(controller: url, decoration: const InputDecoration(labelText: 'Address', hintText: 'https://…/mcp')),
+                  const SizedBox(height: 8),
+                  Align(alignment: Alignment.centerRight, child: FilledButton(onPressed: () => add(name.text, url.text), child: const Text('Add'))),
+                ] else
+                  Row(children: [
+                    SizedBox(width: 200, child: TextField(controller: name, decoration: const InputDecoration(labelText: 'Name', hintText: 'nse-bhavcopy'))),
+                    const SizedBox(width: 12),
+                    Expanded(child: TextField(controller: url, decoration: const InputDecoration(labelText: 'Address', hintText: 'https://…/mcp'))),
+                    const SizedBox(width: 12),
+                    FilledButton(onPressed: () => add(name.text, url.text), child: const Text('Add')),
+                  ]),
                 if (suggested.isNotEmpty) ...[
                   const SizedBox(height: 14),
                   Text('Suggested', style: t.textTheme.labelLarge),

@@ -227,7 +227,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const ScreenHeader(icon: Icons.settings, title: 'Settings'),
       Expanded(
-        child: ScrollArea(builder: (_, sc) => ListView(controller: sc, padding: const EdgeInsets.fromLTRB(24, 4, 24, 32), children: [
+        child: ScrollArea(builder: (_, sc) => ListView(controller: sc, padding: EdgeInsets.fromLTRB(sideGap(context), 4, sideGap(context), 32), children: [
           const _Group('Capital & risk'),
           const _MoneyCard(),
           const _Group('Data & brokers'),
@@ -292,9 +292,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (brokers.isEmpty)
         Text(brokerErr ?? 'Loading the list of brokers…', style: t.textTheme.bodySmall)
       else ...[
-        Row(children: [
+        Flex(direction: isPhone(context) ? Axis.vertical : Axis.horizontal, crossAxisAlignment: CrossAxisAlignment.start, children: [
           DropdownButton<String>(
             value: pick,
+            isExpanded: isPhone(context),
             items: [
               for (final x in brokers)
                 DropdownMenuItem(
@@ -307,7 +308,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             }),
           ),
           const SizedBox(width: 12),
-          if (b != null) Expanded(child: Text('${b['cost']} · ${b['speed']}', style: t.textTheme.bodySmall)),
+          if (b != null)
+            isPhone(context)
+                ? Text('${b['cost']} · ${b['speed']}', style: t.textTheme.bodySmall)
+                : Expanded(child: Text('${b['cost']} · ${b['speed']}', style: t.textTheme.bodySmall)),
         ]),
         if (b != null) ...[
           const SizedBox(height: 8),
@@ -464,10 +468,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _scanCard(BuildContext context) {
     final t = Theme.of(context);
     return _section(context, 'Scans', [
-      Row(children: [
-        const SizedBox(width: 260, child: Text('Free-data intraday stocks')),
+      LabeledRow(label: const Text('Free-data intraday stocks'), children: [
         DropdownButton<String>(
           value: universe,
+          isExpanded: isPhone(context),
           items: const [
             DropdownMenuItem(value: 'fno_stocks', child: Text('F&O stocks only (about 200, recommended)')),
             DropdownMenuItem(value: 'nse_cash', child: Text('Nifty 500 and F&O (slower)')),
@@ -475,8 +479,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onChanged: (v) => setState(() => universe = v ?? universe),
         ),
       ]),
-      Row(children: [
-        const SizedBox(width: 260, child: Text('End-of-day scan time (IST)')),
+      LabeledRow(label: const Text('End-of-day scan time (IST)'), children: [
         SizedBox(width: 100, child: TextField(controller: eodTime, decoration: const InputDecoration(isDense: true, hintText: '16:15'))),
       ]),
       SwitchListTile(
@@ -518,14 +521,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         value: trayEod,
         onChanged: (v) => setState(() => trayEod = v),
       ),
-      Row(children: [
-        const SizedBox(width: 260, child: Text('Wait after a candle closes (seconds)')),
+      LabeledRow(label: const Text('Wait after a candle closes (seconds)'), children: [
         SizedBox(width: 100, child: TextField(controller: grace, decoration: const InputDecoration(isDense: true, hintText: '20'))),
         const SizedBox(width: 12),
         Flexible(child: Text('5 to 55. Gives the last trades of a candle time to arrive before it is scanned.', style: t.textTheme.bodySmall)),
       ]),
-      Row(children: [
-        const SizedBox(width: 260, child: Text('End-of-day scan waits for (%)')),
+      LabeledRow(label: const Text('End-of-day scan waits for (%)'), children: [
         SizedBox(width: 100, child: TextField(controller: freshPct, decoration: const InputDecoration(isDense: true, hintText: '95'))),
         const SizedBox(width: 12),
         Flexible(child: Text("50 to 100. The share of stocks that must have today's closing price before the scan runs.", style: t.textTheme.bodySmall)),
@@ -550,8 +551,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         value: allBrokers,
         onChanged: (v) => setState(() => allBrokers = v),
       ),
-      Row(children: [
-        const SizedBox(width: 260, child: Text('Two brokers disagree from (%)')),
+      LabeledRow(label: const Text('Two brokers disagree from (%)'), children: [
         SizedBox(width: 100, child: TextField(controller: apartPct, decoration: const InputDecoration(isDense: true, hintText: '0.5'))),
         const SizedBox(width: 12),
         Flexible(child: Text('0.1 to 10. When two live prices of a stock stay this far apart, its signals are marked suspect.', style: t.textTheme.bodySmall)),

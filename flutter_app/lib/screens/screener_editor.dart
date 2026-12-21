@@ -12,7 +12,11 @@ import '../widgets.dart';
 /// Opens the editor. [id] edits one of your screeners; null makes a new one. Returns true when it was saved.
 Future<bool?> openScreenerEditor(BuildContext context, {int? id}) {
   final app = AppScope.read(context); // dialogs sit above the app's scope, so it is handed over
-  return showDialog<bool>(context: context, builder: (_) => ScreenerEditor(app: app, id: id), barrierDismissible: false);
+  return showDialog<bool>(
+    context: context,
+    builder: (_) => ScreenerEditor(app: app, id: id),
+    barrierDismissible: false,
+  );
 }
 
 class Operand {
@@ -35,9 +39,7 @@ class Operand {
 }
 
 class CondRow {
-  CondRow({Operand? left, this.op = '>', this.rightIsNumber = true, this.number = 0, Operand? right, this.mult, this.any = false})
-    : left = left ?? Operand(),
-      right = right ?? Operand();
+  CondRow({Operand? left, this.op = '>', this.rightIsNumber = true, this.number = 0, Operand? right, this.mult, this.any = false}) : left = left ?? Operand(), right = right ?? Operand();
   Operand left, right;
   String op;
   bool rightIsNumber;
@@ -185,12 +187,7 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
   }
 
   Map<String, dynamic> definition() {
-    Map<String, dynamic> cond(CondRow r) => {
-      'field': ref(r.left),
-      'op': r.op,
-      'ref': r.rightIsNumber ? r.number : ref(r.right),
-      if (!r.rightIsNumber && r.mult != null && r.mult != 1) 'mult': r.mult,
-    };
+    Map<String, dynamic> cond(CondRow r) => {'field': ref(r.left), 'op': r.op, 'ref': r.rightIsNumber ? r.number : ref(r.right), if (!r.rightIsNumber && r.mult != null && r.mult != 1) 'mult': r.mult};
     return {
       if (widget.id != null) 'id': widget.id,
       'title': name.text.trim(),
@@ -266,7 +263,7 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
     final t = Theme.of(context);
     final c = cat;
     return Dialog(
-      insetPadding: const EdgeInsets.all(Gap.xl),
+      insetPadding: isPhone(context) ? EdgeInsets.zero : const EdgeInsets.all(Gap.xl), // a phone: the whole screen
       child: SizedBox(
         width: 1040,
         child: c == null
@@ -281,8 +278,7 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
                     padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.lg, Gap.md, Gap.sm),
                     child: Row(
                       children: [
-                        Text(widget.id == null ? 'Add a screener' : 'Edit your screener', style: t.textTheme.titleLarge),
-                        const Spacer(),
+                        Expanded(child: Text(widget.id == null ? 'Add a screener' : 'Edit your screener', style: t.textTheme.titleLarge)),
                         IconButton(tooltip: 'Close without saving', onPressed: () => Navigator.of(context).pop(false), icon: const Icon(Icons.close)),
                       ],
                     ),
@@ -290,7 +286,7 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
                   if (busy) const LinearProgressIndicator(minHeight: 2) else const SizedBox(height: 2),
                   Flexible(
                     child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.md, Gap.xl, Gap.md),
+                      padding: EdgeInsets.fromLTRB(sideGap(context), Gap.md, sideGap(context), Gap.md),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -300,7 +296,7 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               SizedBox(
-                                width: 320,
+                                width: isPhone(context) ? double.infinity : 320,
                                 child: TextField(
                                   controller: name,
                                   decoration: const InputDecoration(labelText: 'Name of the screener', border: OutlineInputBorder(), isDense: true),
@@ -315,18 +311,33 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
                                 selected: {bias},
                                 onSelectionChanged: (s) => setState(() => bias = s.first),
                               ),
-                              DropdownButton<String>(
-                                value: universe,
-                                items: [
-                                  for (final u in (c['universes'] as List).cast<Map>()) DropdownMenuItem(value: '${u['key']}', child: Text('${u['label']}')),
-                                ],
-                                onChanged: (v) => setState(() => universe = v ?? universe),
-                              ),
+                              if (isPhone(context))
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: DropdownButton<String>(
+                                    value: universe,
+                                    isExpanded: true,
+                                    items: [
+                                      for (final u in (c['universes'] as List).cast<Map>())
+                                        DropdownMenuItem(
+                                          value: '${u['key']}',
+                                          child: Text('${u['label']}', overflow: TextOverflow.ellipsis),
+                                        ),
+                                    ],
+                                    onChanged: (v) => setState(() => universe = v ?? universe),
+                                  ),
+                                )
+                              else
+                                DropdownButton<String>(
+                                  value: universe,
+                                  items: [for (final u in (c['universes'] as List).cast<Map>()) DropdownMenuItem(value: '${u['key']}', child: Text('${u['label']}'))],
+                                  onChanged: (v) => setState(() => universe = v ?? universe),
+                                ),
                               Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Switch(value: inScore, onChanged: (v) => setState(() => inScore = v)),
-                                  const Text('Count it in the Top 10 score'),
+                                  const Flexible(child: Text('Count it in the Top 10 score')),
                                 ],
                               ),
                             ],
@@ -359,27 +370,29 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
                   ),
                   const Divider(height: 1),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.md, Gap.xl, Gap.md),
-                    child: Row(
+                    padding: EdgeInsets.fromLTRB(sideGap(context), Gap.md, sideGap(context), Gap.md),
+                    child: Flex(
+                      direction: isPhone(context) ? Axis.vertical : Axis.horizontal,
+                      crossAxisAlignment: isPhone(context) ? CrossAxisAlignment.end : CrossAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Expanded(
+                        Flexible(
+                          flex: isPhone(context) ? 0 : 1,
+                          fit: isPhone(context) ? FlexFit.loose : FlexFit.tight,
                           child: Text(
                             'A screener with a 5, 15 or 30-minute or 1-hour condition runs in the intraday scan every 5 minutes; '
                             'one with only daily, weekly or monthly conditions runs after the close.',
                             style: t.textTheme.bodySmall,
                           ),
                         ),
-                        const SizedBox(width: Gap.md),
-                        OutlinedButton.icon(
-                          onPressed: busy || rows.isEmpty ? null : tryIt,
-                          icon: const Icon(Icons.play_arrow, size: 18),
-                          label: const Text('Try it now'),
-                        ),
-                        const SizedBox(width: Gap.sm),
-                        FilledButton.icon(
-                          onPressed: busy || rows.isEmpty ? null : save,
-                          icon: const Icon(Icons.save_outlined, size: 18),
-                          label: const Text('Save screener'),
+                        const SizedBox(width: Gap.md, height: Gap.sm),
+                        Wrap(
+                          spacing: Gap.sm,
+                          runSpacing: Gap.sm,
+                          children: [
+                            OutlinedButton.icon(onPressed: busy || rows.isEmpty ? null : tryIt, icon: const Icon(Icons.play_arrow, size: 18), label: const Text('Try it now')),
+                            FilledButton.icon(onPressed: busy || rows.isEmpty ? null : save, icon: const Icon(Icons.save_outlined, size: 18), label: const Text('Save screener')),
+                          ],
                         ),
                       ],
                     ),
@@ -398,10 +411,7 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
       minLines: 4,
       maxLines: 10,
       style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-      decoration: const InputDecoration(
-        border: OutlineInputBorder(),
-        hintText: '( {cash} ( latest close > latest sma( latest close , 200 ) and latest rsi( 14 ) crossed above 60 ) )',
-      ),
+      decoration: const InputDecoration(border: OutlineInputBorder(), hintText: '( {cash} ( latest close > latest sma( latest close , 200 ) and latest rsi( 14 ) crossed above 60 ) )'),
     ),
     const SizedBox(height: Gap.sm),
     FilledButton.tonalIcon(onPressed: busy ? null : readChartink, icon: const Icon(Icons.auto_fix_high, size: 18), label: const Text('Read it')),
@@ -411,13 +421,7 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
     Text('Conditions (all must hold; rows marked "one of" need only one of them to hold)', style: t.textTheme.labelLarge),
     const SizedBox(height: Gap.sm),
     for (var i = 0; i < rows.length; i++)
-      _RowEditor(
-        key: ObjectKey(rows[i]),
-        row: rows[i],
-        editor: this,
-        onChanged: () => setState(() => result = null),
-        onRemove: () => setState(() => (rows.removeAt(i), result = null)),
-      ),
+      _RowEditor(key: ObjectKey(rows[i]), row: rows[i], editor: this, onChanged: () => setState(() => result = null), onRemove: () => setState(() => (rows.removeAt(i), result = null))),
     const SizedBox(height: Gap.sm),
     TextButton.icon(
       onPressed: rows.length >= ((cat?['limits'] as Map?)?['conditions'] as num? ?? 25)
@@ -566,6 +570,7 @@ class _OperandEditor extends StatelessWidget {
           DropdownButton<String>(
             value: o.kind,
             underline: const SizedBox(),
+            isExpanded: isPhone(context),   // the long indicator names get their own line on a phone
             items: [
               for (final p in editor.plain) DropdownMenuItem(value: '${p['key']}', child: Text('${p['label']}')),
               for (final i in editor.indicators) DropdownMenuItem(value: '${i['key']}', child: Text('${i['label']}')),

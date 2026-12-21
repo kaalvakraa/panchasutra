@@ -285,7 +285,7 @@ class _ShellState extends State<Shell> {
             child: Row(children: [
               const _Brand(),
               const SizedBox(width: Gap.md),
-              Text('Panchasutra', style: t.textTheme.titleLarge),
+              Flexible(child: Text('Panchasutra', overflow: TextOverflow.ellipsis, style: t.textTheme.titleLarge)),
             ]),
           ),
           for (final (i, l) in _labels.indexed)
@@ -490,6 +490,7 @@ class StatusBar extends StatelessWidget {
       if (s['next_intraday'] != null) 'next scan ${s['next_intraday']}',
     ];
     final err = app.error ?? (s['error'] as String?);
+    final narrow = MediaQuery.sizeOf(context).width < _ShellState.phoneWidth;   // a phone: one job at a time
     return Material(
       color: t.colorScheme.surfaceContainer,
       shape: Border(top: BorderSide(color: Palette.border)),
@@ -511,20 +512,21 @@ class StatusBar extends StatelessWidget {
                 style: t.textTheme.bodySmall?.copyWith(color: err != null ? t.colorScheme.error : null),
               ),
             ),
-            for (final j in jobs.take(2))
+            for (final j in jobs.take(narrow ? 1 : 2))
               Flexible(
+                flex: narrow ? 2 : 1,
                 child: Padding(
-                  padding: const EdgeInsets.only(left: 16),
+                  padding: EdgeInsets.only(left: narrow ? 8 : 16),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 440),
                     child: PercentBar(dense: true, fraction: (j['percent'] as num? ?? 0) / 100, label: '${j['label']} (${j['done']} of ${j['total']})'),
                   ),
                 ),
               ),
-            if (jobs.length > 2)
+            if (jobs.length > (narrow ? 1 : 2))
               Padding(
                 padding: const EdgeInsets.only(left: 8),
-                child: Text('+${jobs.length - 2} more', style: t.textTheme.bodySmall),
+                child: Text('+${jobs.length - (narrow ? 1 : 2)}${narrow ? '' : ' more'}', style: t.textTheme.bodySmall),
               ),
           ],
         ),

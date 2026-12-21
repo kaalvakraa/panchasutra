@@ -259,7 +259,7 @@ class MarketLine extends StatelessWidget {
       _ => (Icons.help_outline, Palette.muted),
     };
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, Gap.sm),
+      padding: EdgeInsets.fromLTRB(sideGap(context), 0, sideGap(context), Gap.sm),
       child: Tooltip(
         message: "Nifty's trend and India VIX at the last close. Buys get half the quantity while Nifty is in a downtrend, and "
             'shorts while VIX is in the top fifth of its past year. The scans and their order do not change. Settings turns the smaller quantities off.',
@@ -285,6 +285,12 @@ class MarketLine extends StatelessWidget {
   }
 }
 
+/// A phone (or a window narrower than a phone's landscape width): sections lay out in one column.
+bool isPhone(BuildContext context) => MediaQuery.sizeOf(context).width < 720;
+
+/// The side margin of a section: smaller on a phone, where every pixel of width counts.
+double sideGap(BuildContext context) => isPhone(context) ? Gap.sm : Gap.xl;
+
 class ScreenHeader extends StatelessWidget {
   const ScreenHeader({super.key, required this.title, this.info, this.actions = const [], this.icon});
   final String title;
@@ -295,8 +301,22 @@ class ScreenHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
+    if (isPhone(context)) {
+      // a phone: the bar at the top already names the section, so only the line about it and the buttons show
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(Gap.md, Gap.sm, Gap.md, Gap.sm),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (info != null && info!.isNotEmpty) Text(info!, maxLines: 3, overflow: TextOverflow.ellipsis, style: t.textTheme.bodySmall),
+          if (actions.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.only(top: info != null && info!.isNotEmpty ? Gap.sm : 0),
+              child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: Gap.sm, runSpacing: Gap.sm, children: actions),
+            ),
+        ]),
+      );
+    }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.lg + 2, Gap.xl, Gap.md),
+      padding: EdgeInsets.fromLTRB(sideGap(context), Gap.lg + 2, sideGap(context), Gap.md),
       child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
         if (icon != null) ...[
           Container(
@@ -398,13 +418,16 @@ class PercentBar extends StatelessWidget {
       child: LinearProgressIndicator(value: f, minHeight: dense ? 6 : 8),
     );
     if (dense) {
-      return Row(children: [
-        Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.textTheme.bodySmall)),
-        const SizedBox(width: 8),
-        SizedBox(width: 120, child: bar),
-        const SizedBox(width: 6),
-        SizedBox(width: 36, child: Text(pct, style: t.textTheme.bodySmall)),
-      ]);
+      // on a phone's status line the bar gets shorter so the words keep some room
+      return LayoutBuilder(
+        builder: (context, box) => Row(children: [
+          Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.textTheme.bodySmall)),
+          const SizedBox(width: 8),
+          SizedBox(width: box.maxWidth < 300 ? 48 : 120, child: bar),
+          const SizedBox(width: 6),
+          SizedBox(width: 36, child: Text(pct, style: t.textTheme.bodySmall)),
+        ]),
+      );
     }
     return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [Expanded(child: Text(label)), Text(pct, style: const TextStyle(fontWeight: FontWeight.w600))]),
@@ -413,3 +436,31 @@ class PercentBar extends StatelessWidget {
     ]);
   }
 }
+
+/// A setting's name with its field (and a line of help): side by side on a computer, one under the other on a
+/// phone.
+class LabeledRow extends StatelessWidget {
+  const LabeledRow({super.key, required this.label, required this.children});
+  final Widget label;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isPhone(context)) return Row(children: [SizedBox(width: 260, child: label), ...children]);
+    final parts = [
+      for (final c in children)
+        if (c is Flexible)
+          c.child
+        else if (c is! SizedBox || c.child != null)
+          c,
+    ];
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Gap.xs),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        label,
+        for (final c in parts) Padding(padding: const EdgeInsets.only(top: 2), child: c),
+      ]),
+    );
+  }
+}
+

@@ -478,7 +478,7 @@ class _PaperTicketState extends State<PaperTicket> {
           ),
         );
     return AlertDialog(
-      titlePadding: const EdgeInsets.fromLTRB(Gap.xl, Gap.xl, Gap.xl, 0),
+      titlePadding: EdgeInsets.fromLTRB(sideGap(context), Gap.xl, sideGap(context), 0),
       title: Row(children: [
         Expanded(child: Text('Paper trade ${widget.symbol}')),
         if (quote != null) ...[

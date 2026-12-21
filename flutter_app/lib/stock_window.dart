@@ -213,7 +213,7 @@ class StockLink extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(symbol, style: style),
+              Flexible(child: Text(symbol, maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
               const SizedBox(width: 4),
               Icon(Icons.candlestick_chart_outlined, size: 14, color: Palette.accent),
             ],

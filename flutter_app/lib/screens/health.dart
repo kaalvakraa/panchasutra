@@ -133,7 +133,7 @@ class _HealthScreenState extends State<HealthScreen> {
             controller: sc,
             slivers: [
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.xs, Gap.xl, 0),
+                padding: EdgeInsets.fromLTRB(sideGap(context), Gap.xs, sideGap(context), 0),
                 sliver: SliverList.list(
                   children: [
                     Card(
@@ -224,7 +224,7 @@ class _HealthScreenState extends State<HealthScreen> {
                 ),
               ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, Gap.xl),
+                padding: EdgeInsets.fromLTRB(sideGap(context), 0, sideGap(context), Gap.xl),
                 sliver: SliverList.builder(itemCount: events.length, itemBuilder: (_, i) => _EventRow(events[i])),
               ),
             ],

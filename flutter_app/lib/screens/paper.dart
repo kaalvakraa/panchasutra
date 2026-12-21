@@ -196,7 +196,7 @@ class _PaperScreenState extends State<PaperScreen> {
         child: error != null && d == null
             ? Message(error!, error: true, onRetry: load)
             : ScrollArea(
-                builder: (_, sc) => ListView(controller: sc, padding: const EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, Gap.xl), children: [
+                builder: (_, sc) => ListView(controller: sc, padding: EdgeInsets.fromLTRB(sideGap(context), 0, sideGap(context), Gap.xl), children: [
                   Wrap(spacing: Gap.sm, runSpacing: Gap.sm, children: [
                     _Money('Today', tot['day'] as num?, big: true),
                     _Money('Open trades', tot['unrealized'] as num?),
@@ -403,9 +403,47 @@ class _Table extends StatelessWidget {
         ]),
       );
 
+  /// A phone: each trade is a small block: the stock and its buttons on top, the figures under it with their names.
+  Widget _phone(BuildContext context, TextStyle? st) {
+    // the last column is the buttons when it has no heading and holds something
+    final hasActions = head.isNotEmpty && head.last.isEmpty && rows.any((r) => r.isNotEmpty && r.last is! SizedBox);
+    return LayoutBuilder(builder: (context, box) {
+      final cell = (box.maxWidth - 2 * Gap.md - 2 * Gap.md) / 3;
+      return Column(children: [
+        for (final r in rows)
+          Container(
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: Palette.line))),
+            padding: const EdgeInsets.fromLTRB(Gap.md, Gap.sm, Gap.sm, Gap.sm),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [Expanded(child: r.first), if (hasActions) r.last]),
+              const SizedBox(height: Gap.xs),
+              Wrap(spacing: Gap.md, runSpacing: Gap.xs, children: [
+                for (var i = 1; i < r.length - (hasActions ? 1 : 0); i++)
+                  if (head[i].isNotEmpty)
+                    SizedBox(
+                      width: widths[i] > 300 ? box.maxWidth : cell,
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                        Text(head[i], style: st, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        r[i],
+                      ]),
+                    ),
+              ]),
+            ]),
+          ),
+      ]);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final st = Theme.of(context).textTheme.labelSmall;
+    if (isPhone(context)) {
+      return Container(
+        decoration: BoxDecoration(color: Palette.card, border: Border.all(color: Palette.border), borderRadius: BorderRadius.circular(Radii.md)),
+        clipBehavior: Clip.antiAlias,
+        child: _phone(context, st),
+      );
+    }
     return Container(
       decoration: BoxDecoration(color: Palette.card, border: Border.all(color: Palette.border), borderRadius: BorderRadius.circular(Radii.md)),
       clipBehavior: Clip.antiAlias,
@@ -494,7 +532,8 @@ Future<Map<String, dynamic>?> paperMoneyDialog(BuildContext context, Map s, Stri
       content: SizedBox(
         width: 440,
         child: StatefulBuilder(
-          builder: (ctx, setDialog) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          // scrolls on a short screen (a phone, or with the keyboard up)
+          builder: (ctx, setDialog) => SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             TextField(controller: cap, decoration: const InputDecoration(labelText: 'Pretend capital', prefixText: '₹ ')),
             const SizedBox(height: Gap.md),
             TextField(
@@ -526,7 +565,7 @@ Future<Map<String, dynamic>?> paperMoneyDialog(BuildContext context, Map s, Stri
               title: const Text('Allow for slippage'),
               subtitle: const Text('Market orders and stops fill a little worse, more on thinly traded stocks'),
             ),
-          ]),
+          ])),
         ),
       ),
       actions: [

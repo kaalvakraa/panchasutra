@@ -7,7 +7,10 @@ the app's log. Used by the Android workflow; also works by hand with one device 
     python3 tools/android/emulator_walk.py --apk Panchasutra.apk --out shots
 """
 import argparse
+import base64
+import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -30,6 +33,16 @@ def shot(out, name):
     png = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout
     (out / f"{name}.png").write_bytes(png)
     print(f"  picture: {name}.png ({len(png) // 1024} KB)", flush=True)
+    if os.environ.get("PS_SHOTS_TO_LOG"):          # a small copy in the log, for reading the run without the artifact
+        try:
+            from PIL import Image
+            im = Image.open(io.BytesIO(png)).convert("RGB")
+            im.thumbnail((360, 800))
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=60)
+            print(f"SHOT {name} " + base64.b64encode(buf.getvalue()).decode(), flush=True)
+        except Exception as e:
+            print(f"  (no small copy: {e})", flush=True)
 
 
 def nodes():
@@ -125,6 +138,8 @@ def main(argv=None):
             break
         time.sleep(3)
     step("app screens appear (bottom bar with Intraday and More)", seen is not None)
+    if seen is None:
+        print("labels on screen:", [n[0][:60] for n in nodes()][:60], flush=True)
     shot(out, "02-home")
 
     for i, label in enumerate(["Top 10", "Intraday", "EOD", "Paper"], start=3):

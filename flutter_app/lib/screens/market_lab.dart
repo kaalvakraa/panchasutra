@@ -130,6 +130,7 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
     if (Host.isAndroid) return AndroidLab(engine: app.engine, path: widget.path);   // Android's own WebView
     final t = Theme.of(context);
     final c = web;
+    final narrow = MediaQuery.sizeOf(context).width < 720;
     final bar = Material(
       color: t.colorScheme.surfaceContainerLow,
       child: Padding(
@@ -139,10 +140,15 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
           IconButton(tooltip: 'Forward', onPressed: c != null && canForward ? c.goForward : null, icon: const Icon(Icons.arrow_forward)),
           IconButton(tooltip: 'Market Lab home', onPressed: c == null ? null : () async => c.loadUrl(await app.engine.signedUrl(widget.path)), icon: const Icon(Icons.home_outlined)),
           IconButton(tooltip: 'Reload', onPressed: c?.reload, icon: const Icon(Icons.refresh)),
-          const SizedBox(width: 8),
-          Text('Market Lab', style: t.textTheme.titleSmall),
+          if (!narrow) ...[
+            const SizedBox(width: 8),
+            Text('Market Lab', style: t.textTheme.titleSmall),
+          ],
           const Spacer(),
-          TextButton.icon(onPressed: () async => openLink(await app.engine.signedUrl(widget.path)), icon: const Icon(Icons.open_in_new, size: 16), label: const Text('Open in browser')),
+          if (narrow)
+            IconButton(tooltip: 'Open in browser', onPressed: () async => openLink(await app.engine.signedUrl(widget.path)), icon: const Icon(Icons.open_in_new))
+          else
+            TextButton.icon(onPressed: () async => openLink(await app.engine.signedUrl(widget.path)), icon: const Icon(Icons.open_in_new, size: 16), label: const Text('Open in browser')),
         ]),
       ),
     );
