@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'appearance.dart';
 import 'first_run.dart';
 import 'screens/connectors.dart';
 import 'screens/filters.dart';
@@ -28,11 +29,39 @@ void main() => runApp(const PanchasutraApp());
 /// The app's navigator, so the tray can show its one-time notice over whatever screen is open.
 final navigatorKey = GlobalKey<NavigatorState>();
 
-class PanchasutraApp extends StatelessWidget {
+class PanchasutraApp extends StatefulWidget {
   const PanchasutraApp({super.key, this.home});
 
   /// For tests: a screen to show in place of the start-up screen.
   final Widget? home;
+  @override
+  State<PanchasutraApp> createState() => _PanchasutraAppState();
+}
+
+class _PanchasutraAppState extends State<PanchasutraApp> {
+  @override
+  void initState() {
+    super.initState();
+    Appearance.dark.addListener(_restyle);
+  }
+
+  @override
+  void dispose() {
+    Appearance.dark.removeListener(_restyle);
+    super.dispose();
+  }
+
+  /// Light to dark or back: draw everything again in the new colours. Nothing is thrown away, so the engine stays
+  /// connected and every screen keeps its place.
+  void _restyle() {
+    void visit(Element e) {
+      e.markNeedsBuild();
+      e.visitChildren(visit);
+    }
+
+    context.visitChildElements(visit);
+    setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -43,8 +72,8 @@ class PanchasutraApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: theme,
       darkTheme: theme,
-      themeMode: ThemeMode.dark,
-      home: home ?? const StartUp(),
+      themeMode: Appearance.dark.value ? ThemeMode.dark : ThemeMode.light,
+      home: widget.home ?? const StartUp(),
     );
   }
 }
@@ -330,7 +359,7 @@ class BrokerBanner extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: Gap.lg, vertical: Gap.sm),
         child: Row(
           children: [
-            const Icon(Icons.link_off, size: 18, color: Palette.warn),
+            Icon(Icons.link_off, size: 18, color: Palette.warn),
             const SizedBox(width: Gap.sm),
             Expanded(child: Text(text, style: t.textTheme.bodyMedium)),
             const SizedBox(width: Gap.sm),
@@ -365,7 +394,7 @@ class StatusBar extends StatelessWidget {
     final err = app.error ?? (s['error'] as String?);
     return Material(
       color: t.colorScheme.surfaceContainer,
-      shape: const Border(top: BorderSide(color: Palette.border)),
+      shape: Border(top: BorderSide(color: Palette.border)),
       child: InkWell(
         onTap: onTap,
         child: Tooltip(

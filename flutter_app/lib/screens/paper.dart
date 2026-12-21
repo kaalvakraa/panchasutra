@@ -299,8 +299,8 @@ class _PaperScreenState extends State<PaperScreen> {
           message: 'If you closed now: ₹${fmtNum(tr['gross_pnl'])} on the price, less about ₹${fmtNum(tr['costs_est'] ?? 0)} in charges and slippage',
           child: Pnl(tr['pnl'] as num?, pct: tr['pnl_pct'] as num?),
         ),
-        Text(fmtNum(tr['stop']), style: const TextStyle(color: Palette.bear, fontFeatures: tabular)),
-        Text(fmtNum(tr['target']), style: const TextStyle(color: Palette.bull, fontFeatures: tabular)),
+        Text(fmtNum(tr['stop']), style: TextStyle(color: Palette.bear, fontFeatures: tabular)),
+        Text(fmtNum(tr['target']), style: TextStyle(color: Palette.bull, fontFeatures: tabular)),
         Wrap(alignment: WrapAlignment.end, crossAxisAlignment: WrapCrossAlignment.center, children: [
           IconButton(tooltip: 'Change stop or target', onPressed: () => editLevels(tr), icon: const Icon(Icons.edit_outlined, size: 18)),
           OutlinedButton(
@@ -322,8 +322,8 @@ class _PaperScreenState extends State<PaperScreen> {
               )
             : Text(tr['away_pct'] == null ? '' : '${fmtNum((tr['away_pct'] as num).abs())}% ${(tr['away_pct'] as num) >= 0 ? 'above' : 'below'}',
                 style: t.textTheme.bodySmall),
-        Text(fmtNum(tr['stop']), style: const TextStyle(color: Palette.bear, fontFeatures: tabular)),
-        Text(fmtNum(tr['target']), style: const TextStyle(color: Palette.bull, fontFeatures: tabular)),
+        Text(fmtNum(tr['stop']), style: TextStyle(color: Palette.bear, fontFeatures: tabular)),
+        Text(fmtNum(tr['target']), style: TextStyle(color: Palette.bull, fontFeatures: tabular)),
         Wrap(alignment: WrapAlignment.end, crossAxisAlignment: WrapCrossAlignment.center, children: [
           IconButton(tooltip: 'Change stop or target', onPressed: () => editLevels(tr), icon: const Icon(Icons.edit_outlined, size: 18)),
           OutlinedButton(onPressed: () => act('/api/ps/paper/cancel', {'id': tr['id']}, 'Cancelled the order for ${tr['symbol']}.'), child: const Text('Cancel')),
@@ -413,7 +413,7 @@ class _Table extends StatelessWidget {
         Container(color: Palette.card2, child: _line([for (final h in head) Text(h, style: st)])),
         for (final r in rows)
           DecoratedBox(
-            decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0xFF1A2236)))),
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: Palette.line))),
             child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 52), child: _line(r)),
           ),
       ]),

@@ -272,7 +272,7 @@ class _ScanScreenState extends State<ScanScreen> {
                   SizedBox(
                     width: double.infinity,
                     child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      const Padding(padding: EdgeInsets.only(top: 1), child: Icon(Icons.info_outline, size: 15, color: Palette.warn)),
+                      Padding(padding: EdgeInsets.only(top: 1), child: Icon(Icons.info_outline, size: 15, color: Palette.warn)),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text('This scan: ${s['note']}',
@@ -468,7 +468,7 @@ class _GroupHeading extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Container(
-          decoration: const BoxDecoration(
+          decoration: BoxDecoration(
             border: Border(top: BorderSide(color: Palette.border)),
           ),
           padding: const EdgeInsets.fromLTRB(Gap.lg, Gap.sm + 2, Gap.lg, Gap.sm + 2),
@@ -477,7 +477,7 @@ class _GroupHeading extends StatelessWidget {
               AnimatedRotation(
                 turns: folded ? -0.25 : 0,
                 duration: const Duration(milliseconds: 150),
-                child: const Icon(Icons.expand_more, size: 18, color: Palette.text2),
+                child: Icon(Icons.expand_more, size: 18, color: Palette.text2),
               ),
               const SizedBox(width: Gap.sm),
               Expanded(
@@ -562,7 +562,7 @@ class _HitRow extends StatelessWidget {
       child: Container(
         decoration: BoxDecoration(
           color: open ? Palette.card2 : null,
-          border: const Border(top: BorderSide(color: Color(0xFF1A2236))),
+          border: Border(top: BorderSide(color: Palette.line)),
         ),
         padding: const EdgeInsets.fromLTRB(Gap.xl + Gap.sm, Gap.sm, Gap.lg, Gap.sm),
         child: Column(
@@ -583,18 +583,18 @@ class _HitRow extends StatelessWidget {
                         ),
                         if (plan != null) Pill(sell ? '▼ sell' : '▲ buy', color: sell ? Palette.bear : Palette.bull),
                         if (quote == null) SourcePill('${h['symbol']}'),
-                        if (h['is_new'] == true) const Pill('new', color: liveColor),
+                        if (h['is_new'] == true) Pill('new', color: liveColor),
                         if (h['forming'] == true)
                           Tooltip(
                             message: 'Found on a candle that has not closed yet${h['bar_close'] != null ? ' (it closes at ${fmtWhen(h['bar_close'])})' : ''}. It can still disappear.',
-                            child: const Pill('forming', color: Palette.warn),
+                            child: Pill('forming', color: Palette.warn),
                           ),
                         if (h['verified'] != null) _VerifiedPill('${h['verified']}'),
                         if (h['trade'] is Map) TradeTag(h['trade'] as Map, warnings: false),
                         if (h['suspect'] != null)
                           Tooltip(
                             message: 'Prices in doubt: ${h['suspect']}',
-                            child: const Pill('suspect prices', color: Palette.bear),
+                            child: Pill('suspect prices', color: Palette.bear),
                           ),
                       ],
                     ),
@@ -734,7 +734,7 @@ class _HitRow extends StatelessWidget {
                   padding: const EdgeInsets.only(top: Gap.sm),
                   child: Text(
                     'Self-healing marked this signal: ${h['suspect']}.',
-                    style: const TextStyle(color: Palette.bear, fontSize: 12),
+                    style: TextStyle(color: Palette.bear, fontSize: 12),
                   ),
                 ),
               if (plan != null)

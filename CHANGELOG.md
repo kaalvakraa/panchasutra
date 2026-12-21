@@ -88,5 +88,12 @@ Safety and the rest
 - The rules come from four years of the end-of-day filters' own signals (`docs/reports/market_check.md`). The signal ledger notes the condition with every new signal.
 - Tests no longer ask NSE for its holiday list: they passed at the weekend and failed on weekdays.
 
+### Look and charts
+- Light is the default for the whole app, the charts and Market Lab; Settings, Appearance switches to dark at once. A chart remembers the look picked inside it.
+- Charts open clean: Order block, Fair value gaps, Structure, Liquidity and VWAP are off until you switch them on, and what you switch on stays on for every stock. The strip of today's events follows the same choice.
+- "ƒ Pine" is a menu with every indicator you saved, a tick for each, and "Add new". Any number can be on at once, the same ones on every stock, also after a restart; the limit of 30 saved indicators is gone.
+- Indicators drawn under the price (an RSI, a MACD) each get their own panel and scale instead of sharing one, in the PDF too.
+- "Export PDF" is at the top of the chart window as well as under your notes.
+
 ### Part 5: docs
 - App description updated to 0.2.0 (`docs/APP_DESCRIPTION.md`), performance and soak reports, this changelog.

@@ -11,7 +11,7 @@
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <script>
 // Dark mode: remembered per browser; applied before the first paint so the page never flashes white.
-try { if (localStorage.getItem("ml-theme") !== "light") document.documentElement.classList.add("dark"); } catch (e) {}   // dark unless the user chose light
+try { if (localStorage.getItem("ml-theme") === "dark") document.documentElement.classList.add("dark"); } catch (e) {}   // light unless the user chose dark
 </script>
 <style>
 html,body{margin:0;background:#edf0f3}

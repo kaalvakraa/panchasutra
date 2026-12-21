@@ -39,7 +39,7 @@ reachable.
 
 ## 3. How it is built
 
-- **App:** Flutter for Windows, dark theme, left sidebar, system tray icon.
+- **App:** Flutter for Windows, light theme (dark in Settings), left sidebar, system tray icon.
 - **Engine:** Python package `ps`, runs in the background, serves the app on local port 8810 with a private access
   token, single-instance lock, stops when the app closes (or, on a trading day, after the evening scan if the app
   was closed to the tray). The app's pages sign in with a one-time 30-second code that sets a private cookie; no
@@ -241,9 +241,11 @@ and what the freshness tags mean. Again from Settings > Appearance.
   timeframe), live price and tag, rank value, new, forming, checked/streamed, buy above or sell below, stop loss,
   T1, T2, quantity, Paper trade, "suspect prices" with its reason. The coverage note and "next scan" when nothing
   matched. After 15:15 intraday signals are "info only" with the reason.
-- **Stock window:** eleven timeframes (1 minute to 1 month), smart-money layers, trade systems and the AI suggestion, Pine indicators, the
+- **Stock window:** eleven timeframes (1 minute to 1 month), smart-money layers (all off at first; what you switch on
+  stays on for every stock), trade systems and the AI suggestion, a Pine menu with all your indicators (any number on at
+  once, the same on every stock, each one below the price in its own panel), the
   research note, a crosshair readout of open, high, low, close and volume, the source tag, notes saved automatically
-  ("Saved"), Export PDF (each page names the price source and freshness, the time and "not investment advice"), and
+  ("Saved"), Export PDF at the top and under your notes (each page names the price source and freshness, the time and "not investment advice"), and
   a button to fill the app or sit in a frame.
 - **Paper trading:** search any NSE stock; ticket pre-filled with the plan or your own numbers, checked as you type
   (quantity above 0, stop loss on the right side, target beyond the entry), with the P&L after charges at the target
@@ -290,7 +292,7 @@ On made-up data (`docs/reports/performance_520.md`, `docs/reports/feed_soak.md`)
 
 ## 10. Testing
 
-- 488 engine tests and 37 app tests, analyzer clean. Tests never reach the network; a test that tries fails the run.
+- 499 engine tests and 40 app tests, analyzer clean. Tests never reach the network; a test that tries fails the run.
 - Market replay, Chartink match (both directions), full-day soak, simulated live feed soak, look-ahead check, fault
   injection, self-healing benchmark, paper-only guard, clean install (Windows Server 2022 and 2025: install, first
   start, update, uninstall), automated clicks through every screen and the in-app stock window.

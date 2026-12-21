@@ -1,5 +1,5 @@
-"""Your Pine Script indicators: saved in your data folder, each shown as a button on the stock chart next to Order
-block, Liquidity and the others. See ps/pine.py for what the interpreter understands."""
+"""Your Pine Script indicators: saved in your data folder and listed in the Pine menu of every stock's chart, where any
+number of them can be on at once. See ps/pine.py for what the interpreter understands."""
 import json
 import threading
 import time
@@ -8,7 +8,7 @@ from . import data as D
 from . import pine as P
 
 FILE = D.DIR / "pine.json"
-MAX_SCRIPTS = 30
+MAX_SCRIPTS = 1000        # only so that a fault cannot fill the disk
 _LOCK = threading.Lock()
 
 

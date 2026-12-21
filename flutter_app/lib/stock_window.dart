@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:webview_windows/webview_windows.dart';
 
 import 'api.dart';
+import 'appearance.dart';
 import 'screens/market_lab.dart';
 import 'state.dart';
 import 'theme.dart';
@@ -29,7 +30,7 @@ Future<void> openStockWindow(BuildContext context, String symbol, {String? sub, 
 /// The stock window's page on the engine (path and query; opened through a one-time sign-in code).
 String stockWindowPath(String symbol, {String? sub, String? strat, String? tf}) {
   final t = tf == null ? null : (const {'1h': '60m', '60m': '60m'}[tf] ?? tf);   // the page calls the hourly chart 60m
-  final q = <String, String>{'sym': symbol, 'theme': 'dark', 'sub': ?sub, 'strat': ?strat, 'tf': ?t};
+  final q = <String, String>{'sym': symbol, 'theme': Appearance.chart, 'sub': ?sub, 'strat': ?strat, 'tf': ?t};
   return Uri(path: '/stock.html', queryParameters: q).toString();
 }
 
@@ -84,6 +85,7 @@ class _StockWindowState extends State<StockWindow> {
           // the page's ✕ button and the Escape key close the window
           final kind = m is Map ? m['type'] : (m is String ? m : null);
           if (kind == 'close' && mounted) Navigator.of(context).maybePop();
+          if (kind == 'theme' && m is Map) Appearance.chart = '${m['value']}';     // the page's own light or dark button
         }),
       );
       await c.setBackgroundColor(Colors.transparent);
@@ -202,7 +204,7 @@ class StockLink extends StatelessWidget {
             children: [
               Text(symbol, style: style),
               const SizedBox(width: 4),
-              const Icon(Icons.candlestick_chart_outlined, size: 14, color: Palette.accent),
+              Icon(Icons.candlestick_chart_outlined, size: 14, color: Palette.accent),
             ],
           ),
         ),

@@ -365,6 +365,9 @@ def get(path, q):
     if path == "/api/ps/notes":
         from . import notes as NOTES
         return NOTES.get(q.get("symbol") or q.get("sym") or "")
+    if path == "/api/ps/chart/prefs":
+        from . import chartprefs as CP
+        return CP.load()
     if path == "/api/ps/pine":
         from . import pinestore as PS_
         return PS_.listing()
@@ -485,6 +488,9 @@ def post(path, body):
     if path in ("/api/ps/notes", "/api/ps/pdf"):
         from . import notes as NOTES
         return NOTES.save(body) if path == "/api/ps/notes" else NOTES.export_pdf(body)
+    if path == "/api/ps/chart/prefs":                # which layers and indicators every chart shows
+        from . import chartprefs as CP
+        return {"ok": True, **CP.save(body)}
     if path.startswith("/api/ps/pine/"):
         from . import pinestore as PS_
         return PS_.post(path, body)

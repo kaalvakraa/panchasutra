@@ -238,7 +238,19 @@ html,body{background:var(--bg)}
 #modal .box{max-height:none;width:100%;min-height:100vh;border-radius:0;padding:14px 18px 22px}
 #sm.dark #modal{background:none;backdrop-filter:none}
 .mh .acts{display:flex;gap:6px;align-items:center}
-#pane{position:relative;height:150px;border:1px solid var(--line);border-top:0;display:none}
+#pane{display:none}
+#pane .pp{position:relative;height:120px;border:1px solid var(--line);border-top:0}
+#pane .pp .pn{position:absolute;left:8px;top:4px;z-index:3;font-size:12px;color:var(--muted);pointer-events:none}
+/* the Pine menu: every indicator you saved, any number of them on at once */
+#pmenu{position:fixed;z-index:60;display:none;width:320px;max-width:calc(100vw - 24px);max-height:60vh;overflow:auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(10,12,18,.25);padding:8px}
+#pmenu .ph{display:flex;justify-content:space-between;gap:8px;padding:4px 6px 8px;font-size:12px}
+#pmenu .pi{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px}
+#pmenu .pi:hover{background:var(--bg)}
+#pmenu .pi label{flex:1;min-width:0;display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px}
+#pmenu .pi label span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pmenu .pi .bad{color:var(--down);font-size:12px;flex:none}
+#pmenu .pf{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--line);margin-top:6px;padding-top:8px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:95;display:none;max-width:min(720px,92vw);background:var(--ink);color:var(--card);border-radius:8px;padding:9px 14px;font-size:13px;box-shadow:0 6px 20px rgba(10,12,18,.3)}
 #pineerr{font-size:12px;color:var(--down);margin-top:6px}
 #plan{margin-top:12px}
 #plan .row{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:8px}
@@ -264,8 +276,8 @@ html,body{background:var(--bg)}
 #pined .help{font-size:12px;color:var(--muted);line-height:1.45}
 </style>
 <script>
-// the app passes ?theme=dark or light; on its own the page keeps your last choice (dark by default)
-(function () { var t = new URLSearchParams(location.search).get("theme"); try { t = t || localStorage.getItem("ml-theme") || "dark"; } catch (e) { t = t || "dark"; }
+// the app passes ?theme=dark or light; on its own the page keeps your last choice (light by default)
+(function () { var t = new URLSearchParams(location.search).get("theme"); try { t = t || localStorage.getItem("ml-theme") || "light"; } catch (e) { t = t || "light"; }
   if (t === "dark") document.documentElement.classList.add("dark"); })();
 </script>
 </head>
@@ -273,7 +285,7 @@ html,body{background:var(--bg)}
 <div id="sm">
 <div id="modal" style="display:flex"><div class="box" id="mbox">
   <div class="mh"><div><h2 id="mname"></h2><div class="muted" id="msub"></div><div style="font-size:15px;font-weight:700;margin-top:3px" id="mprice"></div></div>
-    <div class="acts"><button id="themebtn" type="button" title="Light or dark"></button><button id="mx" title="Close">✕</button></div></div>
+    <div class="acts"><button id="ppdftop" type="button" title="Save this chart, your levels and your notes as a PDF in Documents\Panchasutra">⤓ Export PDF</button><button id="themebtn" type="button" title="Light or dark"></button><button id="mx" title="Close">✕</button></div></div>
   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><span id="mtfs"></span><span style="width:10px"></span><span id="mlay"></span><span class="tctl"><select id="tstrat" title="Whose trades are drawn"></select><select id="texit" title="Exit rule"><option value="">Default exit</option></select></span></div>
   <div class="mg"><div>
       <div id="mcw"><div id="mc"></div><canvas id="mo"></canvas></div><div id="pane"></div><div id="pineerr" style="display:none"></div>
@@ -293,8 +305,10 @@ html,body{background:var(--bg)}
       </div>
       <div id="rpt"></div>
     </div><div class="lv"><div id="tpanel"></div><div id="mlv"></div></div></div>
-  <div class="note">Scroll or pinch to zoom · drag to move · switch each layer above · right-click one of your ƒ indicators to edit it · the last candle updates live every 3 seconds.</div>
+  <div class="note">Scroll or pinch to zoom · drag to move · switch layers on above · your own indicators are in the Pine menu · what you switch on stays on for every stock.</div>
 </div></div>
+<div id="pmenu" role="menu" aria-label="Your Pine Script indicators"></div>
+<div id="toast" role="status"></div>
 <div id="pined"><div class="pbox">
   <div class="side"><b style="font-size:12px">Your indicators</b><div id="plist" style="display:flex;flex-direction:column;gap:4px"></div>
     <button id="pnew" type="button">＋ New indicator</button>
@@ -331,7 +345,7 @@ setTimeout(() => {
   const b = $("themebtn");
   if (b) b.onclick = () => { const r = document.documentElement; r.classList.toggle("dark"); try { localStorage.setItem("ml-theme", r.classList.contains("dark") ? "dark" : "light"); } catch (e) {} };
 }, 0);
-if (!document.documentElement.classList.contains("dark") && location.pathname.endsWith("smart.html")) { try { if (localStorage.getItem("ml-theme") !== "light") document.documentElement.classList.add("dark"); } catch (e) {} }
+if (!document.documentElement.classList.contains("dark") && location.pathname.endsWith("smart.html")) { try { if (localStorage.getItem("ml-theme") === "dark") document.documentElement.classList.add("dark"); } catch (e) {} }
 applyTheme();
 const NAMES = {NIFTY: "NIFTY", BANKNIFTY: "BANKNIFTY", SENSEX: "SENSEX"};
 let D = null, BY = {}, PATHS = {}, LAST_FULL = 0, H = null, G = null;
@@ -339,7 +353,7 @@ let D = null, BY = {}, PATHS = {}, LAST_FULL = 0, H = null, G = null;
 const clockMin = () => Math.floor((Date.now() / 1000 + 19800) % 86400 / 60) - 555;
 // ---------- pop-up chart with the smart-money layers, live last candle ----------
 let MC, MS, MV, MD = null, MTF = "5m", MSYM = null, MQ = null;
-const LAY = {ob: true, fvg: true, structure: true, liquidity: true, vwap: true};
+const LAY = {ob: false, fvg: false, structure: false, liquidity: false, vwap: false};      // a chart opens clean; stockwin.js switches on what you chose
 function openChart(sym) { MSYM = sym; MTF = isIdx(sym) ? "5m" : "1d"; $("modal").style.display = "flex"; $("tip").style.display = "none"; loadChart(); clearInterval(MQ); MQ = setInterval(liveCandle, 3000); }
 function closeChart() { $("modal").style.display = "none"; clearInterval(MQ); render(); }
 $("mx").onclick = closeChart; $("modal").onclick = e => { if (e.target.id === "modal") closeChart(); };

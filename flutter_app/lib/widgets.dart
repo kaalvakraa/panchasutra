@@ -5,9 +5,9 @@ import 'package:url_launcher/url_launcher.dart';
 import 'state.dart';
 import 'theme.dart';
 
-const bullColor = Palette.bull;
-const bearColor = Palette.bear;
-const liveColor = Palette.live;
+Color get bullColor => Palette.bull;
+Color get bearColor => Palette.bear;
+Color get liveColor => Palette.live;
 
 /// Indian digit grouping: 1,23,45,678.50 (the last three digits, then pairs).
 String fmtNum(Object? v, [int digits = 2]) {
@@ -162,8 +162,8 @@ class BiasPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => switch (bias) {
-        'bull' => const Pill('▲ bullish', color: bullColor),
-        'bear' => const Pill('▼ bearish', color: bearColor),
+        'bull' => Pill('▲ bullish', color: bullColor),
+        'bear' => Pill('▼ bearish', color: bearColor),
         _ => const Pill('neutral'),
       };
 }
@@ -177,7 +177,7 @@ class SourcePill extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = AppScope.of(context).source(symbol);
     if (s == 'stream') {
-      return const Tooltip(message: "Price from your broker's live stream, every second", child: Pill('live stream', color: liveColor));
+      return Tooltip(message: "Price from your broker's live stream, every second", child: Pill('live stream', color: liveColor));
     }
     if (s == 'poll') {
       return const Tooltip(message: 'Price asked from your broker every round (about once a minute on FYERS free plan)', child: Pill('polled'));
@@ -271,7 +271,7 @@ class MarketLine extends StatelessWidget {
               TextSpan(children: [
                 TextSpan(text: m['known'] == true ? 'Market: ${m['text']}' : '${m['text']}'),
                 if (notes.isNotEmpty)
-                  TextSpan(text: ' · ${notes.join(' · ')}', style: const TextStyle(color: Palette.warn, fontWeight: FontWeight.w600)),
+                  TextSpan(text: ' · ${notes.join(' · ')}', style: TextStyle(color: Palette.warn, fontWeight: FontWeight.w600)),
                 if (m['as_of_text'] != null) TextSpan(text: ' · at the close of ${m['as_of_text']}'),
               ]),
               maxLines: 2,

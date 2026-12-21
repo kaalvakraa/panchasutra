@@ -189,7 +189,7 @@ class _FilterCard extends StatelessWidget {
           children: [
             Text(f['custom'] == true ? '${f['title']}  ' : '#${f['id']} ${f['title']}  ', style: t.textTheme.titleSmall),
             if (f['bias'] == 'bull' || f['bias'] == 'bear') BiasPill(f['bias']),
-            if (f['custom'] == true) const Pill('yours', color: Palette.accent),
+            if (f['custom'] == true) Pill('yours', color: Palette.accent),
           ],
         ),
         subtitle: Column(

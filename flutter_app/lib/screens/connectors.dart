@@ -118,7 +118,7 @@ class _ConnectorsScreenState extends State<ConnectorsScreen> {
                     ? 'End of day: Yahoo daily bars (the default). An NSE connector is used only if you pick one of its tools with "Use for daily prices".'
                     : 'End of day: NSE, through ${src['connector']} (tool ${src['tool']}). Yahoo fills in any stock NSE misses.'),
                 const SizedBox(height: 4),
-                const Tooltip(
+                Tooltip(
                   message: "The NSE connector's tool names and answer format were guessed: it has not run against NSE's real server.",
                   child: Pill('NSE connector: experimental · untested', color: Palette.warn),
                 ),
@@ -222,7 +222,7 @@ class _ConnectorCard extends StatelessWidget {
             Text('Test failed: ${test['error']}', style: TextStyle(color: t.colorScheme.error))
           else ...[
             Row(children: [
-              const Pill('connected', color: bullColor),
+              Pill('connected', color: bullColor),
               Text('${server['name'] ?? 'server'} · ${tools.length} tools'),
               const Spacer(),
               TextButton.icon(

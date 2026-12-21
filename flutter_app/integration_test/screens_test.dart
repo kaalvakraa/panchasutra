@@ -67,7 +67,7 @@ void main() {
       await pumpFor(tester, const Duration(milliseconds: 800));
       counts.add('$label:${await js('MD.candles.length')}');
     }
-    await js("document.querySelector('#mlay button[data-pineedit]').click()");
+    await js("document.querySelector('#mlay button[data-pinemenu]').click(); document.querySelector('#pmenu button[data-pineedit]').click()");
     await until("document.querySelector('#pined') && getComputedStyle(document.querySelector('#pined')).display !== 'none'");
     await js("document.querySelector('#pex').click(); document.querySelector('#prun').click()");
     await until("document.querySelector('#pmsg').textContent.startsWith('It runs')");

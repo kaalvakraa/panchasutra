@@ -3,23 +3,60 @@
 
 import 'package:material_ui/material_ui.dart';
 
-/// Colours. Every text colour passes WCAG AA (4.5:1) on [Palette.card] and on the tinted pill backgrounds.
+/// One set of colours. Every text colour passes WCAG AA (4.5:1) on every background here and on the tinted pills.
+class Shades {
+  const Shades({
+    required this.bg, required this.card, required this.card2, required this.raised, required this.border, required this.line, required this.rail,
+    required this.text, required this.text2, required this.muted, required this.accent, required this.bull, required this.bear, required this.live,
+    required this.warn, required this.onSolid, required this.box, required this.onBox, required this.errorBox, required this.onErrorBox, required this.inverse,
+  });
+  final Color bg, card, card2, raised, border, line, rail, text, text2, muted, accent, bull, bear, live, warn;
+
+  /// Text on a solid accent, bull or bear button.
+  final Color onSolid;
+  final Color box, onBox, errorBox, onErrorBox, inverse;
+
+  static const light = Shades(
+    bg: Color(0xFFF3F5F9), card: Color(0xFFFFFFFF), card2: Color(0xFFF1F4F9), raised: Color(0xFFE3E9F4), border: Color(0xFFD3DAE6),
+    line: Color(0xFFE4E9F1), rail: Color(0xFFEAEEF5), text: Color(0xFF141A26), text2: Color(0xFF465066), muted: Color(0xFF586379),
+    accent: Color(0xFF2450C8), bull: Color(0xFF0B6B61), bear: Color(0xFF9C4207), live: Color(0xFF1D4ED8), warn: Color(0xFF7E5200),
+    onSolid: Color(0xFFFFFFFF), box: Color(0xFFDCE5FF), onBox: Color(0xFF14275E), errorBox: Color(0xFFFFE3D3), onErrorBox: Color(0xFF5A2603),
+    inverse: Color(0xFF9DB8FF),
+  );
+  static const dark = Shades(
+    bg: Color(0xFF0B0E14), card: Color(0xFF121722), card2: Color(0xFF182030), raised: Color(0xFF1E2840), border: Color(0xFF2A3550),
+    line: Color(0xFF1A2236), rail: Color(0xFF0F131C), text: Color(0xFFE6EAF2), text2: Color(0xFFA3ADC2), muted: Color(0xFF8691A6),
+    accent: Color(0xFF7AA2FF), bull: Color(0xFF2DD4BF), bear: Color(0xFFFB923C), live: Color(0xFF60A5FA), warn: Color(0xFFFBBF24),
+    onSolid: Color(0xFF07110C), box: Color(0xFF1F3266), onBox: Color(0xFFDCE5FF), errorBox: Color(0xFF4A1C1C), onErrorBox: Color(0xFFFFDAD6),
+    inverse: Color(0xFF2856D8),
+  );
+}
+
+/// The colours in use. They follow the light or dark choice (appearance.dart), so they are never constants.
 abstract final class Palette {
-  static const bg = Color(0xFF0B0E14);
-  static const card = Color(0xFF121722);
-  static const card2 = Color(0xFF182030);
-  static const raised = Color(0xFF1E2840);
-  static const border = Color(0xFF2A3550);
-  static const text = Color(0xFFE6EAF2);
-  static const text2 = Color(0xFFA3ADC2);
-  static const muted = Color(0xFF8691A6);
-  static const accent = Color(0xFF7AA2FF);
+  static Shades now = Shades.light;
+  static void use({required bool dark}) => now = dark ? Shades.dark : Shades.light;
+  static bool get isDark => identical(now, Shades.dark);
+
+  static Color get bg => now.bg;
+  static Color get card => now.card;
+  static Color get card2 => now.card2;
+  static Color get raised => now.raised;
+  static Color get border => now.border;
+
+  /// The thin line between two rows of a list.
+  static Color get line => now.line;
+  static Color get text => now.text;
+  static Color get text2 => now.text2;
+  static Color get muted => now.muted;
+  static Color get accent => now.accent;
   // Long and short: teal and orange rather than green and red, so the two stay apart with red-green colour
   // blindness (deuteranopia, protanopia). Always shown with ▲ or ▼ too, never colour alone.
-  static const bull = Color(0xFF2DD4BF);
-  static const bear = Color(0xFFFB923C);
-  static const live = Color(0xFF60A5FA);
-  static const warn = Color(0xFFFBBF24);
+  static Color get bull => now.bull;
+  static Color get bear => now.bear;
+  static Color get live => now.live;
+  static Color get warn => now.warn;
+  static Color get onSolid => now.onSolid;
 
   /// A colour laid at 14% over a card: the background of a pill or a highlighted row in that colour.
   static Color tint(Color c, [double a = 0.14]) => Color.alphaBlend(c.withValues(alpha: a), card);
@@ -38,35 +75,36 @@ abstract final class Radii {
 const tabular = [FontFeature.tabularFigures()];
 
 ThemeData buildTheme() {
-  const scheme = ColorScheme(
-    brightness: Brightness.dark,
+  final p = Palette.now;
+  final scheme = ColorScheme(
+    brightness: Palette.isDark ? Brightness.dark : Brightness.light,
     primary: Palette.accent,
-    onPrimary: Color(0xFF08142E),
-    primaryContainer: Color(0xFF1F3266),
-    onPrimaryContainer: Color(0xFFDCE5FF),
+    onPrimary: p.onSolid,
+    primaryContainer: p.box,
+    onPrimaryContainer: p.onBox,
     secondary: Palette.live,
-    onSecondary: Color(0xFF051A33),
+    onSecondary: p.onSolid,
     secondaryContainer: Palette.raised,
     onSecondaryContainer: Palette.text,
     tertiary: Palette.bull,
-    onTertiary: Color(0xFF02281A),
+    onTertiary: p.onSolid,
     error: Palette.bear,
-    onError: Color(0xFF3A0B0B),
-    errorContainer: Color(0xFF4A1C1C),
-    onErrorContainer: Color(0xFFFFDAD6),
+    onError: p.onSolid,
+    errorContainer: p.errorBox,
+    onErrorContainer: p.onErrorBox,
     surface: Palette.bg,
     onSurface: Palette.text,
     onSurfaceVariant: Palette.text2,
-    surfaceContainerLowest: Color(0xFF080A0F),
+    surfaceContainerLowest: Palette.isDark ? const Color(0xFF080A0F) : p.card,
     surfaceContainerLow: Palette.card,
-    surfaceContainer: Color(0xFF0F131C),
+    surfaceContainer: p.rail,
     surfaceContainerHigh: Palette.card2,
     surfaceContainerHighest: Palette.raised,
     outline: Palette.border,
-    outlineVariant: Color(0xFF1F2940),
+    outlineVariant: p.line,
     inverseSurface: Palette.text,
     onInverseSurface: Palette.bg,
-    inversePrimary: Color(0xFF2856D8),
+    inversePrimary: p.inverse,
   );
   final base = ThemeData(useMaterial3: true, colorScheme: scheme, visualDensity: VisualDensity.compact);
   final tt = base.textTheme.apply(bodyColor: Palette.text, displayColor: Palette.text);
@@ -78,40 +116,40 @@ ThemeData buildTheme() {
     bodySmall: tt.bodySmall?.copyWith(color: Palette.text2, height: 1.35),
     labelSmall: tt.labelSmall?.copyWith(fontSize: 12, color: Palette.muted, letterSpacing: 0.6, fontWeight: FontWeight.w600),
   );
-  final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: const BorderSide(color: Palette.border));
+  final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: BorderSide(color: Palette.border));
   return base.copyWith(
     scaffoldBackgroundColor: Palette.bg,
     textTheme: text,
     dividerColor: Palette.border,
-    dividerTheme: const DividerThemeData(color: Palette.border, space: 1, thickness: 1),
+    dividerTheme: DividerThemeData(color: Palette.border, space: 1, thickness: 1),
     cardTheme: CardThemeData(color: Palette.card, elevation: 0, margin: const EdgeInsets.only(bottom: Gap.md), shape: shape, clipBehavior: Clip.antiAlias),
     navigationRailTheme: NavigationRailThemeData(
-      backgroundColor: const Color(0xFF0F131C),
+      backgroundColor: p.rail,
       indicatorColor: Palette.raised,
-      selectedIconTheme: const IconThemeData(color: Palette.accent),
-      unselectedIconTheme: const IconThemeData(color: Palette.text2),
+      selectedIconTheme: IconThemeData(color: Palette.accent),
+      unselectedIconTheme: IconThemeData(color: Palette.text2),
       selectedLabelTextStyle: text.labelMedium?.copyWith(color: Palette.text, fontWeight: FontWeight.w600),
       unselectedLabelTextStyle: text.labelMedium?.copyWith(color: Palette.text2),
     ),
-    expansionTileTheme: const ExpansionTileThemeData(shape: Border(), collapsedShape: Border(), iconColor: Palette.text2, collapsedIconColor: Palette.text2),
+    expansionTileTheme: ExpansionTileThemeData(shape: Border(), collapsedShape: Border(), iconColor: Palette.text2, collapsedIconColor: Palette.text2),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: Palette.card2,
       isDense: true,
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.sm), borderSide: const BorderSide(color: Palette.border)),
-      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.sm), borderSide: const BorderSide(color: Palette.border)),
-      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.sm), borderSide: const BorderSide(color: Palette.accent, width: 1.5)),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.sm), borderSide: BorderSide(color: Palette.border)),
+      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.sm), borderSide: BorderSide(color: Palette.border)),
+      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.sm), borderSide: BorderSide(color: Palette.accent, width: 1.5)),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.sm)), padding: const EdgeInsets.symmetric(horizontal: Gap.lg, vertical: Gap.md)),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-          side: const BorderSide(color: Palette.border), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.sm))),
+          side: BorderSide(color: Palette.border), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.sm))),
     ),
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: SegmentedButton.styleFrom(
-        side: const BorderSide(color: Palette.border),
+        side: BorderSide(color: Palette.border),
         selectedBackgroundColor: Palette.raised,
         selectedForegroundColor: Palette.text,
         foregroundColor: Palette.text2,
@@ -128,8 +166,8 @@ ThemeData buildTheme() {
       radius: const Radius.circular(Radii.pill),
       thickness: const WidgetStatePropertyAll(6),
     ),
-    snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating, backgroundColor: Palette.raised, contentTextStyle: TextStyle(color: Palette.text)),
-    progressIndicatorTheme: const ProgressIndicatorThemeData(color: Palette.accent, linearTrackColor: Palette.card2),
+    snackBarTheme: SnackBarThemeData(behavior: SnackBarBehavior.floating, backgroundColor: Palette.raised, contentTextStyle: TextStyle(color: Palette.text)),
+    progressIndicatorTheme: ProgressIndicatorThemeData(color: Palette.accent, linearTrackColor: Palette.card2),
     pageTransitionsTheme: const PageTransitionsTheme(builders: {TargetPlatform.windows: FadeForwardsPageTransitionsBuilder()}),
   );
 }

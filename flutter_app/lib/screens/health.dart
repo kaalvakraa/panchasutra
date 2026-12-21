@@ -166,7 +166,7 @@ class _HealthScreenState extends State<HealthScreen> {
                           for (final s in suspect)
                             ListTile(
                               dense: true,
-                              leading: const Icon(Icons.report_problem_outlined, color: Palette.warn),
+                              leading: Icon(Icons.report_problem_outlined, color: Palette.warn),
                               title: Text('${s['symbol']}', style: const TextStyle(fontWeight: FontWeight.w600)),
                               subtitle: Text('${s['why']} (${s['kind'] == 'eod' ? 'end of day' : 'intraday'})'),
                             ),
@@ -270,7 +270,7 @@ class _EventRow extends StatelessWidget {
     final color = level == 'info' ? Palette.bull : (level == 'guard' ? Palette.warn : Palette.accent);
     return ListTile(
       dense: true,
-      shape: const Border(bottom: BorderSide(color: Palette.border)),
+      shape: Border(bottom: BorderSide(color: Palette.border)),
       leading: Icon(icon, color: color),
       title: Text(e['symbol'] != null ? '${e['symbol']}: ${e['what']}' : '${e['what']}'),
       subtitle: Text('${e['done']}'),

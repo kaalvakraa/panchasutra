@@ -345,7 +345,7 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
                           if (info != null)
                             Padding(
                               padding: const EdgeInsets.only(top: Gap.md),
-                              child: Text(info!, style: const TextStyle(color: Palette.bull)),
+                              child: Text(info!, style: TextStyle(color: Palette.bull)),
                             ),
                           if (error != null)
                             Padding(

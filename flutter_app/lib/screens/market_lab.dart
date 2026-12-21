@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:webview_windows/webview_windows.dart';
 
 import '../api.dart';
+import '../appearance.dart';
 import '../state.dart';
 import '../ui_state.dart';
 import '../widgets.dart';
@@ -43,12 +44,21 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
 
   static bool get useWebView => WebSetup.available;
 
+  /// Settings changed light or dark: Market Lab's pages keep their own copy of the choice, so tell them and reload.
+  Future<void> _restyle() async {
+    final c = web;
+    if (c == null) return;
+    await c.executeScript("localStorage.setItem('ml-theme', '${Appearance.dark.value ? 'dark' : 'light'}')");
+    await c.reload();
+  }
+
   String get home => '${app.engine.base}${widget.path}';
 
 
   @override
   void initState() {
     super.initState();
+    Appearance.dark.addListener(_restyle);
     if (useWebView) WidgetsBinding.instance.addPostFrameCallback((_) => _start());
   }
 
@@ -105,6 +115,7 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
 
   @override
   void dispose() {
+    Appearance.dark.removeListener(_restyle);
     for (final s in subs) {
       s.cancel();
     }

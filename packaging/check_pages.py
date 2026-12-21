@@ -25,7 +25,8 @@ def _stock_window(page, out):
         notes.append(f"{label}:{n}")
         if not n:
             raise RuntimeError(f"the {label} chart has no candles")
-    page.click("#mlay button[data-pineedit]")
+    page.click("#mlay button[data-pinemenu]")
+    page.click("#pmenu button[data-pineedit]")
     page.wait_for_selector("#pined", state="visible")
     page.click("#pex")
     page.click("#prun")

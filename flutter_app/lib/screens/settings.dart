@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../appearance.dart';
 import '../first_run.dart';
 import '../scroll.dart';
 import '../state.dart';
@@ -700,7 +701,7 @@ class _MoneyCardState extends State<_MoneyCard> {
   }
 }
 
-/// The look: one dark theme, checked for contrast, and the formats numbers and times use.
+/// The look: light or dark, both checked for contrast, and the formats numbers and times use.
 class _AppearanceCard extends StatelessWidget {
   const _AppearanceCard();
 
@@ -714,7 +715,17 @@ class _AppearanceCard extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Appearance', style: t.textTheme.titleMedium),
           const SizedBox(height: 8),
-          Text('Dark theme, with text contrast that meets WCAG AA. Long is teal with ▲ and short is orange with ▼, so the two '
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, label: Text('Light'), icon: Icon(Icons.light_mode_outlined, size: 16)),
+              ButtonSegment(value: true, label: Text('Dark'), icon: Icon(Icons.dark_mode_outlined, size: 16)),
+            ],
+            selected: {Appearance.dark.value},
+            showSelectedIcon: false,
+            onSelectionChanged: (v) => Appearance.set(dark: v.first),
+          ),
+          const SizedBox(height: 8),
+          Text('Applies to the whole app: the screens, the charts and Market Lab. Text contrast meets WCAG AA in both. Long is teal with ▲ and short is orange with ▼, so the two '
               'stay apart with red-green colour blindness. Prices use Indian grouping (₹1,23,456.50), large sums lakh and crore, '
               'and times are IST. The layout follows Windows display scaling from 100% to 200%.', style: t.textTheme.bodySmall),
           const SizedBox(height: 8),

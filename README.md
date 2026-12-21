@@ -153,7 +153,7 @@ CI runs the same speed test on the code before and after, and a profile-mode fra
 (`flutter_app/perf/`) on both the old and new app.
 
 ### The look
-A dark theme with one set of colours, spacing and corner sizes (`flutter_app/lib/theme.dart`); all text meets
+A light and a dark theme (light by default), each one set of colours, spacing and corner sizes (`flutter_app/lib/theme.dart`); all text meets
 WCAG AA contrast. Top 10 shows all ten stocks at once with the chosen one's details beside them (arrow keys move
 through the list); the scan lists have column labels, a stock search, a "hide filters with no hits" switch and
 summary figures; Ctrl+1 to Ctrl+9 switch sections. Every Market Lab page keeps its layout and features and gets a

@@ -318,10 +318,10 @@ class _Meter extends StatelessWidget {
         height: 6,
         width: double.infinity,
         child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (b > 0) Expanded(flex: (b * 1000).round(), child: const ColoredBox(color: Palette.bull)),
-          if (r > 0) Expanded(flex: (r * 1000).round(), child: const ColoredBox(color: Palette.bear)),
-          if (rest > 0) Expanded(flex: (rest * 1000).round(), child: const ColoredBox(color: Palette.text2)),
-          if (1 - b - r - rest > 0.001) Expanded(flex: ((1 - b - r - rest) * 1000).round(), child: const ColoredBox(color: Palette.card2)),
+          if (b > 0) Expanded(flex: (b * 1000).round(), child: ColoredBox(color: Palette.bull)),
+          if (r > 0) Expanded(flex: (r * 1000).round(), child: ColoredBox(color: Palette.bear)),
+          if (rest > 0) Expanded(flex: (rest * 1000).round(), child: ColoredBox(color: Palette.text2)),
+          if (1 - b - r - rest > 0.001) Expanded(flex: ((1 - b - r - rest) * 1000).round(), child: ColoredBox(color: Palette.card2)),
         ]),
       ),
     );
@@ -375,7 +375,7 @@ class _Detail extends StatelessWidget {
               if ((e['bull'] ?? 0) > 0) Pill('${e['bull']} bullish', color: bullColor),
               if ((e['bear'] ?? 0) > 0) Pill('${e['bear']} bearish', color: bearColor),
               if (e['rvol'] != null) Pill('volume ${fmtNum(e['rvol'], 1)}x normal', color: ((e['rvol'] as num) >= 1.5) ? Palette.live : null),
-              if (filters.any((f) => f['is_new'] == true)) const Pill('new signal today', color: liveColor),
+              if (filters.any((f) => f['is_new'] == true)) Pill('new signal today', color: liveColor),
               if (((e['tags'] as List?) ?? const []).contains('range squeeze'))
                 const Tooltip(
                   message: 'A narrow-range day (NR4, NR7 or NR21): the range is tightening. It has no direction, so it adds to neither score.',
@@ -516,7 +516,7 @@ class _FilterReasonState extends State<_FilterReason> {
             child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: Gap.sm, children: [
               Text('#${f['id']} ${f['title']}', style: const TextStyle(fontWeight: FontWeight.w600)),
               BiasPill(f['bias']),
-              if (f['is_new'] == true) const Pill('new today', color: liveColor),
+              if (f['is_new'] == true) Pill('new today', color: liveColor),
             ]),
           ),
           if (conds.length > 2)
@@ -555,7 +555,7 @@ class WhyPanel extends StatelessWidget {
       padding: const EdgeInsets.all(Gap.lg),
       decoration: BoxDecoration(
         color: Palette.card2,
-        border: const Border(left: BorderSide(color: Palette.accent, width: 3)),
+        border: Border(left: BorderSide(color: Palette.accent, width: 3)),
         borderRadius: BorderRadius.circular(Radii.sm),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -660,7 +660,7 @@ class TradeTag extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Padding(padding: EdgeInsets.only(top: 1), child: Icon(Icons.warning_amber_rounded, size: 15, color: Palette.warn)),
+              Padding(padding: EdgeInsets.only(top: 1), child: Icon(Icons.warning_amber_rounded, size: 15, color: Palette.warn)),
               const SizedBox(width: 6),
               Flexible(child: Text(w, style: t.textTheme.bodySmall?.copyWith(color: Palette.warn))),
             ]),

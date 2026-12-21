@@ -580,7 +580,7 @@ class _PaperTicketState extends State<PaperTicket> {
                     style: t.textTheme.bodySmall),
               ),
             ],
-            if (problem != null) Padding(padding: const EdgeInsets.only(top: Gap.md), child: Text(problem, key: const Key('ticket-problem'), style: const TextStyle(color: Palette.warn))),
+            if (problem != null) Padding(padding: const EdgeInsets.only(top: Gap.md), child: Text(problem, key: const Key('ticket-problem'), style: TextStyle(color: Palette.warn))),
             if (feedText != null) Padding(padding: const EdgeInsets.only(top: Gap.md), child: Text(feedText!, style: t.textTheme.bodySmall)),
             if (error != null) Padding(padding: const EdgeInsets.only(top: Gap.md), child: Text(error!, style: TextStyle(color: t.colorScheme.error))),
           ]),
@@ -590,7 +590,7 @@ class _PaperTicketState extends State<PaperTicket> {
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
         FilledButton.icon(
           onPressed: busy || problem != null ? null : _place,
-          style: FilledButton.styleFrom(backgroundColor: side == 'sell' ? Palette.bear : Palette.bull, foregroundColor: const Color(0xFF07110C)),
+          style: FilledButton.styleFrom(backgroundColor: side == 'sell' ? Palette.bear : Palette.bull, foregroundColor: Palette.onSolid),
           icon: busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.check, size: 18),
           label: Text('Place paper ${side == 'sell' ? 'sell' : 'buy'}'),
         ),

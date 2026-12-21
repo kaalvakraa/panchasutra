@@ -14,6 +14,7 @@ import 'package:panchasutra/screens/health.dart';
 import 'package:panchasutra/screens/settings.dart';
 import 'package:panchasutra/scroll.dart';
 import 'package:panchasutra/state.dart';
+import 'package:panchasutra/theme.dart';
 import 'package:panchasutra/ui_state.dart';
 import 'package:panchasutra/widgets.dart';
 
@@ -525,6 +526,26 @@ void main() {
     await app.refresh();
     await t.pumpAndSettle();
     expect(find.textContaining('Market condition not known'), findsOneWidget);
+  });
+
+  testWidgets('light or dark changes the whole app at once and keeps your place', (t) async {
+    await pumpApp(t);
+    await t.tap(find.text('Settings'));
+    await t.pumpAndSettle();
+    Color back() => Theme.of(t.element(find.text('Settings').first)).scaffoldBackgroundColor;
+    expect(back(), Shades.light.bg);
+    await t.scrollUntilVisible(find.text('Dark'), 300, scrollable: find.descendant(of: find.byType(SettingsScreen), matching: find.byType(Scrollable)).first);
+    await t.ensureVisible(find.text('Dark'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Dark'));
+    await t.pumpAndSettle();
+    expect(back(), Shades.dark.bg);
+    expect(find.text('Dark'), findsOneWidget);                     // still on the same screen, at the same place
+    final brand = t.widget<Icon>(find.byIcon(Icons.settings).last);
+    expect(brand.color ?? Palette.accent, isNot(Shades.light.accent));
+    await t.tap(find.text('Light'));
+    await t.pumpAndSettle();
+    expect(back(), Shades.light.bg);
   });
 
   testWidgets('a signal on doubtful prices carries a mark', (t) async {

@@ -292,7 +292,7 @@ setTimeout(() => {
   const b = $("themebtn");
   if (b) b.onclick = () => { const r = document.documentElement; r.classList.toggle("dark"); try { localStorage.setItem("ml-theme", r.classList.contains("dark") ? "dark" : "light"); } catch (e) {} };
 }, 0);
-if (!document.documentElement.classList.contains("dark") && location.pathname.endsWith("smart.html")) { try { if (localStorage.getItem("ml-theme") !== "light") document.documentElement.classList.add("dark"); } catch (e) {} }
+if (!document.documentElement.classList.contains("dark") && location.pathname.endsWith("smart.html")) { try { if (localStorage.getItem("ml-theme") === "dark") document.documentElement.classList.add("dark"); } catch (e) {} }
 applyTheme();
 const NAMES = {NIFTY: "NIFTY", BANKNIFTY: "BANKNIFTY", SENSEX: "SENSEX"};
 let D = null, BY = {}, PATHS = {}, LAST_FULL = 0, H = null, G = null;
@@ -852,7 +852,8 @@ setInterval(load, 4000);
 
 // ---------- pop-up chart with the smart-money layers, live last candle ----------
 let MC, MS, MV, MD = null, MTF = "5m", MSYM = null, MQ = null;
-const LAY = {ob: true, fvg: true, structure: true, liquidity: true, vwap: true};
+const LAY = {ob: false, fvg: false, structure: false, liquidity: false, vwap: false};      // a chart opens clean; what you switch on is remembered
+try { JSON.parse(localStorage.getItem("ml-layers") || "[]").forEach(k => { if (k in LAY) LAY[k] = true; }); } catch (e) {}
 function openChart(sym) { MSYM = sym; MTF = isIdx(sym) ? "5m" : "1d"; $("modal").style.display = "flex"; $("tip").style.display = "none"; loadChart(); clearInterval(MQ); MQ = setInterval(liveCandle, 3000); }
 function closeChart() { $("modal").style.display = "none"; clearInterval(MQ); render(); }
 $("mx").onclick = closeChart; $("modal").onclick = e => { if (e.target.id === "modal") closeChart(); };
@@ -862,7 +863,7 @@ function bar() {
   $("mlay").innerHTML = [["ob", "Order block"], ["fvg", "Fair value gaps"], ["structure", "Structure"], ["liquidity", "Liquidity"], ["vwap", "VWAP"], ["trades", "Trades"]].map(([k, l]) => `<button data-l="${k}" class="${LAY[k] ? "on" : ""}">${l}</button>`).join(" ");
 }
 $("mtfs").onclick = e => { if (e.target.dataset.tf) { MTF = e.target.dataset.tf; loadChart(); } };
-$("mlay").onclick = e => { const k = e.target.dataset.l; if (k) { LAY[k] = !LAY[k]; bar(); layers(); if (k === "trades") tload(); } };
+$("mlay").onclick = e => { const k = e.target.dataset.l; if (k) { LAY[k] = !LAY[k]; try { localStorage.setItem("ml-layers", JSON.stringify(Object.keys(LAY).filter(x => LAY[x] && x !== "trades"))); } catch (e) {} bar(); layers(); if (k === "trades") tload(); } };
 async function loadChart() {
   bar();
   const s = BY[MSYM], ix = D && D.indices[MSYM];

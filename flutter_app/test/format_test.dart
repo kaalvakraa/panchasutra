@@ -1,9 +1,13 @@
+import 'dart:math';
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:panchasutra/appearance.dart';
 import 'package:panchasutra/stock_window.dart';
+import 'package:panchasutra/theme.dart';
 import 'package:panchasutra/trade.dart';
 import 'package:panchasutra/tray.dart';
+import 'package:panchasutra/ui_state.dart';
 import 'package:panchasutra/widgets.dart';
 
 void main() {
@@ -46,6 +50,53 @@ void main() {
     };
     expect(LiveQuotes.justIn(before, now).map((q) => q['ltp']), [10.5]);
     expect(LiveQuotes.justIn(before, {'A': {'ltp': 10.5}}), isEmpty);     // no arrival time: a new label on an old price
+  });
+
+  test('every text colour is readable (WCAG AA) in light and in dark', () {
+    double lum(Color c) {
+      double f(double v) => v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4).toDouble();
+      return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+    }
+
+    double contrast(Color a, Color b) {
+      final x = lum(a), y = lum(b);
+      return (max(x, y) + 0.05) / (min(x, y) + 0.05);
+    }
+
+    for (final dark in [false, true]) {
+      Palette.use(dark: dark);
+      final texts = {'text': Palette.text, 'text2': Palette.text2, 'accent': Palette.accent, 'bull': Palette.bull, 'bear': Palette.bear, 'live': Palette.live, 'warn': Palette.warn};
+      for (final e in texts.entries) {
+        for (final on in [Palette.bg, Palette.card, Palette.card2, Palette.tint(e.value)]) {
+          expect(contrast(e.value, on), greaterThanOrEqualTo(4.5), reason: '${e.key} in ${dark ? 'dark' : 'light'} on $on');
+        }
+      }
+      expect(contrast(Palette.muted, Palette.card), greaterThanOrEqualTo(4.5));
+      for (final solid in [Palette.accent, Palette.bull, Palette.bear]) {
+        expect(contrast(Palette.onSolid, solid), greaterThanOrEqualTo(4.5));
+      }
+    }
+    Palette.use(dark: false);
+  });
+
+  test('light is the default; a chart keeps the look picked in it until the app is changed', () {
+    UiState.reset();
+    Appearance.reload();
+    expect(Appearance.dark.value, isFalse);
+    expect(stockWindowPath('TCS'), contains('theme=light'));
+    Appearance.chart = 'dark';                                     // the button inside the chart
+    expect(stockWindowPath('INFY'), contains('theme=dark'));
+    expect(Appearance.dark.value, isFalse);
+    Appearance.set(dark: true);
+    expect(stockWindowPath('TCS'), contains('theme=dark'));
+    Appearance.set(dark: false);
+    expect(stockWindowPath('TCS'), contains('theme=light'));
+    expect(UiState.get<String>('theme'), 'light');
+    UiState.reset({'theme': 'dark'});
+    Appearance.reload();
+    expect(Appearance.dark.value && Palette.isDark, isTrue);       // remembered the next time the app starts
+    UiState.reset();
+    Appearance.reload();
   });
 
   test('the window opens only where a screen still is', () {

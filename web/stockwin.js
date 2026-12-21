@@ -1,5 +1,5 @@
-// Panchasutra's stock window, on top of Market Lab's chart (stock.html): your Pine Script indicators as buttons next
-// to Order block and Liquidity, the AI intraday suggestion in the trade menu, your trade plan and notes, and Export PDF.
+// Panchasutra's stock window, on top of Market Lab's chart (stock.html): your Pine Script indicators in a menu next
+// to the layers, the AI intraday suggestion in the trade menu, your trade plan and notes, and Export PDF.
 // It wraps the chart's own functions (loadChart, bar, over, tload, tsel, tpanel, tmarks) rather than changing them.
 "use strict";
 const SQ = new URLSearchParams(location.search);
@@ -23,6 +23,7 @@ let PINE_OPEN = false;
 addEventListener("keydown", e => {             // Escape closes the editor first, and never the window while you type
   if (e.key !== "Escape") return;
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || "");
+  if (MENU_OPEN) { e.stopImmediatePropagation(); pineMenu(false); return; }
   if (PINE_OPEN || typing) { e.stopImmediatePropagation(); if (PINE_OPEN) pineClose(); }
 }, true);
 
@@ -71,34 +72,94 @@ function crosshairReadout() {
   XH();
 }
 
-// ---------------------------------------------------------------------------------------------- Pine Script boxes
-const PINE = {list: [], on: new Set(), res: {}, series: [], lines: [], pane: null, paneSeries: [], seq: 0, lastN: 0, busy: false};
-try { (JSON.parse(localStorage.getItem("ps-pine-on") || "[]") || []).forEach(id => PINE.on.add(+id)); } catch (e) {}
-const pineSaveOn = () => { try { localStorage.setItem("ps-pine-on", JSON.stringify([...PINE.on])); } catch (e) {} };
+// ---------------------------------------------------------------------------------------------- what every chart shows
+// The layers and indicators that are on, kept by the engine: the same for every stock, and there again next time.
+let PREFS = {layers: [], pine: []};
+const prefSave = part => { Object.assign(PREFS, part); jpost("/api/ps/chart/prefs", part).catch(() => {}); };
+async function prefLoad() {
+  try { PREFS = await jget("/api/ps/chart/prefs"); } catch (e) {}
+  if (!PREFS.saved) {                        // indicators switched on in an earlier version were remembered by the browser only
+    try { PREFS.pine = (JSON.parse(localStorage.getItem("ps-pine-on") || "[]") || []).map(Number).filter(Number.isInteger); } catch (e) {}
+  }
+  (PREFS.layers || []).forEach(k => { LAY[k] = true; });
+  (PREFS.pine || []).forEach(id => PINE.on.add(id));
+}
+$("mlay").addEventListener("click", e => {
+  const k = e.target.dataset.l; if (!k) return;                    // the page has already switched the layer
+  const on = new Set(PREFS.layers || []); if (LAY[k]) on.add(k); else on.delete(k);
+  prefSave({layers: [...on]});
+});
+
+// The strip of today's events under the chart follows the layers too: with none on, there is none.
+const EVENT_LAYER = [[/order block/i, "ob"], [/FVG|fair value/i, "fvg"], [/BOS|CHoCH/i, "structure"], [/swept|PDH|PDL|opening range/i, "liquidity"], [/VWAP/i, "vwap"]];
+const _layers = layers;
+layers = function () { _layers(); eventStrip(); };
+const _levels = levels;
+levels = function () { _levels(); eventStrip(); };
+function eventStrip() {
+  const el = $("mev"), all = (MD && MD.read && MD.read.events) || [];
+  const show = all.filter(e => { const m = EVENT_LAYER.find(([re]) => re.test(e.text)); return m ? LAY[m[1]] : Object.values(LAY).some(Boolean); });
+  el.style.display = show.length ? "" : "none";
+  el.innerHTML = '<span style="border:none;padding-left:0" class="muted">TODAY</span>' + show.map(e => `<span>${e.time} ${esc(e.text)}</span>`).join("");
+}
+
+// ---------------------------------------------------------------------------------------------- the Pine menu
+const PINE = {list: [], on: new Set(), res: {}, series: [], lines: [], panes: new Map(), seq: 0, lastN: 0, synced: false};
+const pineSaveOn = () => prefSave({pine: [...PINE.on]});
 
 async function pineList() {
-  try { PINE.list = (await jget("/api/ps/pine")).scripts || []; } catch (e) { PINE.list = []; }
-  [...PINE.on].forEach(id => { if (!PINE.list.some(s => s.id === id)) PINE.on.delete(id); });
-  bar();
+  let got = null;
+  try { got = (await jget("/api/ps/pine")).scripts; } catch (e) {}
+  if (got) {                                                        // when the engine did not answer, forget nothing
+    PINE.list = got;
+    [...PINE.on].forEach(id => { if (!PINE.list.some(s => s.id === id)) PINE.on.delete(id); });
+  }
+  bar(); pineMenu();
 }
 const _bar = bar;
 bar = function () {
   _bar();
-  const el = $("mlay");
-  el.insertAdjacentHTML("beforeend", PINE.list.map(s => `<button data-pine="${s.id}" class="${PINE.on.has(s.id) ? "on" : ""}" title="Your Pine Script indicator · right-click to edit">ƒ ${esc(s.name)}</button>`).join(" ")
-    + ` <button data-pineedit="1" title="Write your own indicator in Pine Script">＋ Pine</button>`);
+  const n = PINE.on.size, names = PINE.list.filter(s => PINE.on.has(s.id)).map(s => s.name).join(", ");
+  $("mlay").insertAdjacentHTML("beforeend", ` <button data-pinemenu="1" class="${n ? "on" : ""}" aria-haspopup="menu" aria-expanded="${MENU_OPEN}" title="${n ? "On: " + esc(names) : "Your own Pine Script indicators"}">ƒ Pine${n ? ` (${n})` : ""} ▾</button>`);
 };
-$("mlay").addEventListener("click", e => {
+let MENU_OPEN = false;
+function pineMenu(open) {
+  if (open !== undefined) MENU_OPEN = open;
+  const el = $("pmenu"), b = document.querySelector("#mlay button[data-pinemenu]");
+  if (b) b.setAttribute("aria-expanded", MENU_OPEN);
+  if (!MENU_OPEN) { el.style.display = "none"; return; }
+  const keep = el.scrollTop;
+  el.innerHTML = `<div class="ph"><b>My indicators</b><span class="muted">shown on every chart</span></div>`
+    + (PINE.list.map(s => {
+      const r = PINE.res[s.id], bad = PINE.on.has(s.id) && r && !r.ok;
+      return `<div class="pi"><label title="${bad ? esc(r.error) : esc(s.name)}"><input type="checkbox" data-on="${s.id}" ${PINE.on.has(s.id) ? "checked" : ""}><span>${esc(s.name)}</span>${bad ? '<b class="bad">did not run</b>' : ""}</label>`
+        + `<button type="button" data-edit="${s.id}" title="Edit ${esc(s.name)}">Edit</button></div>`;
+    }).join("") || '<div class="muted" style="padding:4px 6px 8px;font-size:12px">None yet. Add one and it is kept here for every stock.</div>')
+    + `<div class="pf"><button type="button" data-pineedit="1">＋ Add new</button>${PINE.on.size ? '<button type="button" data-alloff="1">Switch all off</button>' : ""}</div>`;
+  el.style.display = "block";
+  if (b) {
+    const r = b.getBoundingClientRect();
+    el.style.top = Math.min(r.bottom + 6, innerHeight - Math.min(el.offsetHeight, innerHeight * .6) - 8) + "px";
+    el.style.left = Math.max(12, Math.min(r.left, innerWidth - el.offsetWidth - 12)) + "px";
+  }
+  el.scrollTop = keep;
+}
+$("mlay").addEventListener("click", e => { if (e.target.closest("button[data-pinemenu]")) pineMenu(!MENU_OPEN); });
+$("pmenu").addEventListener("change", e => {
+  const id = +e.target.dataset.on; if (!id) return;
+  if (e.target.checked) PINE.on.add(id); else PINE.on.delete(id);
+  pineSaveOn(); bar(); pineMenu(); pineRefresh();                   // the menu stays open: switch on as many as you like
+  const again = document.querySelector(`#pmenu input[data-on="${id}"]`); if (again) again.focus();
+});
+$("pmenu").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
-  if (b.dataset.pineedit) return pineOpen(null);
-  const id = +b.dataset.pine; if (!id) return;
-  if (PINE.on.has(id)) PINE.on.delete(id); else PINE.on.add(id);
-  pineSaveOn(); bar(); pineRefresh();
+  if (b.dataset.alloff) { PINE.on.clear(); pineSaveOn(); bar(); pineMenu(); pineRefresh(); return; }
+  pineMenu(false);
+  if (b.dataset.pineedit) pineOpen(null);
+  else if (b.dataset.edit) pineOpen(PINE.list.find(s => s.id === +b.dataset.edit) || null);
 });
-$("mlay").addEventListener("contextmenu", e => {
-  const b = e.target.closest("button[data-pine]"); if (!b) return;
-  e.preventDefault(); pineOpen(PINE.list.find(s => s.id === +b.dataset.pine) || null);
-});
+addEventListener("mousedown", e => { if (MENU_OPEN && !e.target.closest("#pmenu, button[data-pinemenu]")) pineMenu(false); });
+addEventListener("resize", () => pineMenu());
 
 const candlesForRun = () => (MD && MD.candles ? MD.candles : []).map(c => ({time: c.time, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume || 0}));
 
@@ -107,43 +168,64 @@ async function pineRefresh() {
   const seq = ++PINE.seq, ids = [...PINE.on], candles = candlesForRun();
   PINE.lastN = candles.length;
   const out = {};
-  for (const id of ids) {
+  await Promise.all(ids.map(async id => {
     try { out[id] = await jpost("/api/ps/pine/run", {id, candles, tf: MTF, sym: MSYM}); } catch (e) { out[id] = {ok: false, error: "the engine did not answer"}; }
-    if (seq !== PINE.seq) return;
-  }
+  }));
+  if (seq !== PINE.seq) return;
   PINE.res = out;
   pineDraw();
+  if (MENU_OPEN) pineMenu();
 }
 
 function pineClear() {
   PINE.series.forEach(s => { try { MC.removeSeries(s); } catch (e) {} });
   PINE.lines.forEach(([s, l]) => { try { s.removePriceLine(l); } catch (e) {} });
   PINE.series = []; PINE.lines = [];
-  if (PINE.pane) { PINE.paneSeries.forEach(s => { try { PINE.pane.removeSeries(s); } catch (e) {} }); PINE.paneSeries = []; }
+  PINE.panes.forEach(p => { p.series.forEach(s => { try { p.chart.removeSeries(s); } catch (e) {} }); p.series = []; });
 }
 
-function paneChart() {
-  if (PINE.pane) return PINE.pane;
-  const host = $("pane");
-  host.style.display = "block";
-  PINE.pane = LightweightCharts.createChart(host, {layout: {background: {color: C.chartBg}, textColor: C.muted, fontFamily: "JetBrains Mono", fontSize: 12},
-    grid: {vertLines: {color: C.chartGrid}, horzLines: {color: C.chartGrid}}, timeScale: {visible: false, rightOffset: 6}, rightPriceScale: {borderColor: C.chartLine},
+// Under the chart: one panel per indicator that is not drawn on the price, so an RSI and a MACD keep their own scales.
+function paneFor(id, name) {
+  let p = PINE.panes.get(id);
+  if (p) { p.el.querySelector(".pn").textContent = name; return p; }
+  const host = document.createElement("div");
+  host.className = "pp"; host.innerHTML = '<div class="pn"></div>'; host.querySelector(".pn").textContent = name;
+  $("pane").style.display = "block"; $("pane").appendChild(host);
+  const chart = LightweightCharts.createChart(host, {layout: {background: {color: C.chartBg}, textColor: C.muted, fontFamily: "JetBrains Mono", fontSize: 12, attributionLogo: false},      // the main chart carries it
+    grid: {vertLines: {color: C.chartGrid}, horzLines: {color: C.chartGrid}}, timeScale: {visible: false, rightOffset: 6}, rightPriceScale: {borderColor: C.chartLine, minimumWidth: 78},
     crosshair: {mode: 0}, handleScroll: false, handleScale: false});
-  new ResizeObserver(() => PINE.pane.applyOptions({width: host.clientWidth, height: host.clientHeight})).observe(host);
-  MC.timeScale().subscribeVisibleLogicalRangeChange(r => { if (r && PINE.pane) PINE.pane.timeScale().setVisibleLogicalRange(r); });
-  return PINE.pane;
+  const ro = new ResizeObserver(() => chart.applyOptions({width: host.clientWidth, height: host.clientHeight})); ro.observe(host);
+  MC.applyOptions({rightPriceScale: {minimumWidth: 78}});            // the same width everywhere, so the candles line up
+  if (!PINE.synced) {
+    PINE.synced = true;
+    MC.timeScale().subscribeVisibleLogicalRangeChange(r => { if (r) PINE.panes.forEach(x => x.chart.timeScale().setVisibleLogicalRange(r)); });
+  }
+  p = {el: host, chart, ro, series: []};
+  PINE.panes.set(id, p);
+  return p;
+}
+// Light or dark: the panels follow the page, and the app is told, so the next chart opens the same way.
+new MutationObserver(() => setTimeout(() => PINE.panes.forEach(p => p.chart.applyOptions({layout: {background: {color: C.chartBg}, textColor: C.muted},
+  grid: {vertLines: {color: C.chartGrid}, horzLines: {color: C.chartGrid}}, rightPriceScale: {borderColor: C.chartLine}})), 0))
+  .observe(document.documentElement, {attributes: true, attributeFilter: ["class"]});
+addEventListener("click", e => {
+  if (HOST && e.target.closest("#themebtn")) setTimeout(() => HOST.postMessage({type: "theme", value: document.documentElement.classList.contains("dark") ? "dark" : "light"}), 0);
+});
+function paneDrop(id) {
+  const p = PINE.panes.get(id); if (!p) return;
+  p.ro.disconnect(); p.chart.remove(); p.el.remove(); PINE.panes.delete(id);
+  if (!PINE.panes.size) $("pane").style.display = "none";
 }
 
 function pineDraw() {
   if (!MC || !MD) return;
   pineClear();
-  let needPane = false;
-  const errs = [];
+  const errs = [], below = new Set();
   for (const id of PINE.on) {
     const r = PINE.res[id], s = PINE.list.find(x => x.id === id);
     if (!r) continue;
     if (!r.ok) { errs.push(`${s ? s.name : "Indicator"}: ${r.error}`); continue; }
-    const host = r.overlay ? MC : (needPane = true, paneChart());
+    const pane = r.overlay ? null : (below.add(id), paneFor(id, s ? s.name : r.title)), host = pane ? pane.chart : MC;
     const times = r.times;
     r.plots.filter(p => !p.hidden).forEach(p => {
       const opts = {color: p.color, lineWidth: Math.max(1, Math.min(4, p.linewidth || 1)), priceLineVisible: false, lastValueVisible: true, title: p.title};
@@ -151,13 +233,14 @@ function pineDraw() {
         : p.type === "area" ? host.addAreaSeries({lineColor: p.color, topColor: p.color.replace(/,[\d.]+\)$/, ",0.25)"), bottomColor: "rgba(0,0,0,0)", lineWidth: opts.lineWidth, priceLineVisible: false, title: p.title})
         : host.addLineSeries({...opts, lineType: p.type === "stepline" ? 1 : 0, lineVisible: p.type !== "circles", pointMarkersVisible: p.type === "circles"});
       series.setData(times.map((t, i) => p.data[i] == null ? {time: t} : (p.colors && p.colors[i] ? {time: t, value: p.data[i], color: p.colors[i]} : {time: t, value: p.data[i]})));
-      (r.overlay ? PINE.series : PINE.paneSeries).push(series);
+      (pane ? pane.series : PINE.series).push(series);
     });
-    const target = r.overlay ? MS : PINE.paneSeries[PINE.paneSeries.length - 1];
+    const target = pane ? pane.series[pane.series.length - 1] : MS;
     if (target) r.hlines.forEach(h => PINE.lines.push([target, target.createPriceLine({price: h.price, color: h.color, lineWidth: 1, lineStyle: h.style === "solid" ? 0 : h.style === "dotted" ? 1 : 2, axisLabelVisible: true, title: h.title})]));
   }
-  if (!needPane && PINE.pane) { PINE.pane.remove(); PINE.pane = null; $("pane").style.display = "none"; }
-  if (PINE.pane) { const r = MC.timeScale().getVisibleLogicalRange(); if (r) PINE.pane.timeScale().setVisibleLogicalRange(r); }
+  [...PINE.panes.keys()].forEach(id => { if (!below.has(id)) paneDrop(id); });
+  const vis = MC.timeScale().getVisibleLogicalRange();
+  if (vis) PINE.panes.forEach(p => p.chart.timeScale().setVisibleLogicalRange(vis));
   // candle colours a script asked for (barcolor)
   const bc = [...PINE.on].map(id => PINE.res[id]).find(r => r && r.ok && r.barcolors);
   MS.setData(MD.candles.map((c, i) => { const {volume, ...k} = c; const col = bc && bc.times[i] === c.time ? bc.barcolors[i] : null; return col ? {...k, color: col, wickColor: col} : k; }));
@@ -261,7 +344,7 @@ $("prun").onclick = async () => {
   const r = await jpost("/api/ps/pine/run", {code: $("pcode").value, candles: candlesForRun(), tf: MTF, sym: MSYM});
   if (!r.ok) return pmsg(r.error, false);
   pmsg(`It runs: ${r.plots.length} line${r.plots.length === 1 ? "" : "s"}, ${r.shapes.length} marker${r.shapes.length === 1 ? "" : "s"} on ${r.bars} candles`
-    + (r.overlay ? ", drawn on the price chart" : ", drawn under the chart") + (r.warnings.length ? ". " + r.warnings.join(". ") : "") + ". Save it to add its button.", true);
+    + (r.overlay ? ", drawn on the price chart" : ", drawn under the chart") + (r.warnings.length ? ". " + r.warnings.join(". ") : "") + ". Save it to keep it in the Pine menu.", true);
 };
 $("psave").onclick = async () => {
   const id = $("pcode").dataset.id;
@@ -270,7 +353,7 @@ $("psave").onclick = async () => {
   PINE.on.add(r.id); pineSaveOn();
   await pineList();
   pineOpen(PINE.list.find(x => x.id === r.id));
-  pmsg("Saved. Its button is next to Order block and Liquidity, and it is switched on.", true);
+  pmsg("Saved. It is in the Pine menu of every stock's chart, and switched on.", true);
   pineRefresh();
 };
 $("pdel").onclick = async () => {
@@ -406,13 +489,19 @@ function chartPicture() {
   const shot = MC.takeScreenshot();
   const ov = $("mo"), out = document.createElement("canvas");
   out.width = shot.width;
-  const paneShot = PINE.pane ? PINE.pane.takeScreenshot() : null;
-  out.height = shot.height + (paneShot ? paneShot.height : 0);
+  const below = [...PINE.panes.values()].map(p => [p.chart.takeScreenshot(), p.el.querySelector(".pn").textContent]);
+  out.height = shot.height + below.reduce((h, [c]) => h + c.height, 0);
   const g = out.getContext("2d");
   g.fillStyle = C.chartBg || "#fff"; g.fillRect(0, 0, out.width, out.height);
   g.drawImage(shot, 0, 0);
   g.drawImage(ov, 0, 0, ov.width, ov.height, 0, 0, shot.width, shot.height);
-  if (paneShot) g.drawImage(paneShot, 0, shot.height);
+  let y = shot.height;
+  const dpr = devicePixelRatio || 1;
+  below.forEach(([c, name]) => {
+    g.drawImage(c, 0, y);
+    g.fillStyle = C.muted; g.font = `${12 * dpr}px Inter, Segoe UI, sans-serif`; g.fillText(name, 8 * dpr, y + 16 * dpr);
+    y += c.height;
+  });
   return out;
 }
 function wrapLines(g, text, width) {
@@ -444,8 +533,10 @@ function reportPages() {
   g.font = "400 22px Inter, Segoe UI, sans-serif"; g.fillStyle = mute;
   g.fillText(`${tfName} chart · ${when} IST${MD && MD.ltp ? " · last " + money(MD.ltp) : ""}`, M, y + 78);
   y += 110;
-  const pic = chartPicture(), pw = W - 2 * M, ph = Math.round(pic.height * pw / pic.width);
-  g.drawImage(pic, M, y, pw, ph); g.strokeStyle = "#d9dee6"; g.strokeRect(M, y, pw, ph);
+  const pic = chartPicture(), pw = W - 2 * M;
+  // many panels make a tall picture: it is made narrower so your plan still fits under it
+  const ph = Math.min(Math.round(pic.height * pw / pic.width), 1050), iw = Math.min(pw, Math.round(pic.width * ph / pic.height)), ix = M + (pw - iw) / 2;
+  g.drawImage(pic, ix, y, iw, ph); g.strokeStyle = "#d9dee6"; g.strokeRect(ix, y, iw, ph);
   y += ph + 40;
   const p = planVals();
   g.fillStyle = ink; g.font = "700 26px Inter, Segoe UI, sans-serif"; g.fillText("My trade plan", M, y); y += 44;
@@ -482,22 +573,29 @@ function reportPages() {
   });
   return pages;
 }
-$("ppdf").onclick = async () => {
+let TOAST = 0;
+function toast(text) {
+  $("toast").textContent = text; $("toast").style.display = "block";
+  clearTimeout(TOAST); TOAST = setTimeout(() => { $("toast").style.display = "none"; }, 7000);
+}
+async function exportPdf() {
   if (!MD || !MC) return;
-  const btn = $("ppdf"); btn.disabled = true; $("ppdfmsg").textContent = "Making the PDF…"; $("ppdfmsg").className = "muted";
+  const say = (t, cls) => { $("ppdfmsg").textContent = t; $("ppdfmsg").className = cls; toast(t); };
+  const btns = [$("ppdf"), $("ppdftop")]; btns.forEach(b => { b.disabled = true; }); say("Making the PDF…", "muted");
   try {
     const pages = reportPages().map(c => c.toDataURL("image/jpeg", 0.9));
     const r = await jpost("/api/ps/pdf", {symbol: MSYM, pages, open: SQ.get("noopen") !== "1"});
     if (!r.ok) throw new Error(r.error || "not saved");
-    $("ppdfmsg").textContent = `Saved to ${r.path}${r.opened ? " and opened" : ""}.`;
-    $("ppdfmsg").className = "up";
-  } catch (e) { $("ppdfmsg").textContent = "The PDF was not made: " + (e.message || e); $("ppdfmsg").className = "down"; }
-  btn.disabled = false;
-};
+    say(`Saved to ${r.path}${r.opened ? " and opened" : ""}.`, "up");
+  } catch (e) { say("The PDF was not made: " + (e.message || e), "down"); }
+  btns.forEach(b => { b.disabled = false; });
+}
+$("ppdf").onclick = $("ppdftop").onclick = exportPdf;
 
 // ---------------------------------------------------------------------------------------------- start
 (async () => {
   try { window.PINE_EXAMPLE = (await jget("/api/ps/pine")).example || ""; } catch (e) {}
+  await prefLoad();
   await pineList();
   const sym = (SQ.get("sym") || "").toUpperCase().replace(/[^A-Z0-9&_\-^.]/g, "");
   const tf = SQ.get("tf");
