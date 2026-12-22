@@ -583,7 +583,7 @@ class Handler(SimpleHTTPRequestHandler):
         symbols the app asks for (what is on screen plus open paper trades). The app falls back to polling
         /api/ps/quotes every second when this drops.
 
-        Changes, not state (design D10): once a second, with a broker, only the symbols that ticked since the last
+        Changes, not state (design D10): twice a second, with a broker, only the symbols that ticked since the last
         pass are priced and compared, plus every symbol every LABEL_EVERY seconds (its age label) and whenever the
         feed's state changes; without a broker (prices from Yahoo's polls and stored bars, all cheap now) every
         symbol is compared once a second."""
@@ -615,7 +615,7 @@ class Handler(SimpleHTTPRequestHandler):
             from ps.feed.hub import HUB
             seen_ver, full_at, live_text = HUB.push.version, time.time(), RT.STATE["text"]
             while True:
-                time.sleep(1.0)
+                time.sleep(0.5)                     # twice a second; each stock still at most once a second (Subscriber)
                 now, latest = time.time(), {}
                 broker = PAPER._an() is not None and PAPER._an().enabled()
                 ver = HUB.push.version

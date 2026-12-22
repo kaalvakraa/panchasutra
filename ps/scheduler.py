@@ -125,11 +125,11 @@ def _intraday(now, log=print):
             src = S.latest_scan("intraday", now.date().isoformat())
             at = (src.get("as_of") or "")[11:16]
             names = sorted({f["timeframe"] for f in fl}, key=lambda t: TF_MIN.get(SC._base_tf({"timeframe": t}), 99))
-            with cpu.job("scan.intraday.carry", "periodic"):
+            with cpu.job("scan.intraday.carry", "periodic", full_speed=True):
                 r = SC.carry("intraday", src, f"carried from {at} (no new {' or '.join(names)} candle)", now)
             log(f"panchasutra: intraday scan carried forward: {r}")
             return r
-        with cpu.job("scan.intraday", "periodic"):
+        with cpu.job("scan.intraday", "periodic", full_speed=True):     # scans run at full speed in every mode
             r = SC.run_quiet("intraday", log=log)
         if isinstance(r, dict) and r.get("id"):
             LAST.update(day=now.date(), keys=keys, ver=ver, id=r["id"])
@@ -367,7 +367,7 @@ def tick(st, now, log=print, clock=time.time):
         from . import cpu
         _bg(_email, "status", now, log, stage="starting")
         try:
-            with cpu.job("scan.eod", "periodic"):
+            with cpu.job("scan.eod", "periodic", full_speed=True):
                 SC.run_now("eod", log=log)
         except SC.NotOutYet as e:
             _bg(_email, "status", now, log, stage="waiting for data", note=str(e)[:200])

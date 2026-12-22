@@ -4,6 +4,7 @@ import datetime as dt
 import pickle
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -229,3 +230,19 @@ def test_training_on_a_sample_is_repeatable_and_only_above_the_limit():
     full = X.fit(Xa, y, trees=5, max_rows=None)
     assert a == b and a != full
     assert X.fit(Xa[:800], y[:800], trees=5, max_rows=1000) == X.fit(Xa[:800], y[:800], trees=5, max_rows=None)
+
+
+def test_scans_run_at_full_speed_in_every_mode(monkeypatch):
+    monkeypatch.setattr(cpu, "POLICY", {"mode": "light"})          # Light: other batch work computes 35% of the time
+    monkeypatch.setattr(cpu, "SLICE", 0.005)
+    t0 = time.perf_counter()
+    with cpu.job("scan.intraday", "periodic", full_speed=True) as j:
+        for _ in range(40):
+            j.gate()
+            end = time.perf_counter() + 0.005
+            while time.perf_counter() < end:
+                pass
+    assert time.perf_counter() - t0 < 0.2 * 1.5                     # no duty-cycle sleeps
+    sched = (Path(__file__).resolve().parent.parent / "ps" / "scheduler.py").read_text(encoding="utf-8")
+    for name in ("scan.intraday", "scan.intraday.carry", "scan.eod"):
+        assert f'cpu.job("{name}", "periodic", full_speed=True)' in sched, name

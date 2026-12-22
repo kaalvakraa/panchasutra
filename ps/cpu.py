@@ -209,9 +209,10 @@ class job:
     the job to its duty cycle (DUTY), steps aside while the screen is waiting for an answer, and lets a waiting
     periodic job go before a background one. CPU and wall time are counted per name for GET /api/ps/perf. A job
     started inside another one on the same thread shares its slot."""
-    def __init__(self, name, cls="periodic"):
+    def __init__(self, name, cls="periodic", full_speed=False):
         assert cls in CLASSES, cls
         self.name, self.cls = name, cls
+        self.full_speed = full_speed          # scans: on time matters more than a flat processor graph (no duty cycle)
         self.nested = False
 
     def _take(self):
@@ -257,7 +258,7 @@ class job:
         ran = now - self.mark
         if ran < SLICE:
             return
-        d = DUTY[mode()][self.cls]
+        d = 1.0 if self.full_speed else DUTY[mode()][self.cls]
         if d < 1.0:
             time.sleep(ran * (1 - d) / d)
         t = time.perf_counter()
