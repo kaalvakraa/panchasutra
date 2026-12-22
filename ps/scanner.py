@@ -29,7 +29,8 @@ SETTINGS = D.DIR / "settings.json"
 DEFAULTS = {"apply_fixes": False, "disabled": [], "free_intraday_universe": "fno_stocks", "eod_time": "16:15", "record_ticks": False,
             "heal": True, "heal_hold": False, "early_forming": False, "seal_grace": 20, "eod_fresh_pct": 95.0,
             "stream_all_brokers": True, "feed_apart_pct": 0.5, "market_sizing": True, "shap_expand_auc": 0.55,
-            "tray_until_eod": True, "tray_notice_seen": False, "min_daily_bars": 200}
+            "tray_until_eod": True, "tray_notice_seen": False, "min_daily_bars": 200,
+            "performance": "balanced", "perf_auto": True, "perf_battery_light": True}
 RUNNING = {"intraday": False, "eod": False}
 PROGRESS = {"intraday": {"done": 0, "total": 0}, "eod": {"done": 0, "total": 0}}
 ERRORS = {"intraday": None, "eod": None}     # why the last run of each kind failed (None after a good run)
@@ -273,6 +274,8 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
         HEAL.event("signals_held", f"{len(held)} {kind} signal{'s' if len(held) > 1 else ''} rested on suspect prices"
                    f" ({', '.join(sorted({h['symbol'] for h in held})[:5])})", "held them back from this scan", level="guard")
     sid = S.save_scan(kind, started, as_of, source, hits, stats, note=note, missing=missing)
+    from . import events as EV
+    EV.publish("scan_done", {"scan": kind, "id": sid, "hits": len(hits), "new": sum(1 for h in hits if h.get("is_new"))})
     try:                               # the signal ledger: every signal, traded or not, for the filters' real record
         from . import ledger as LED
         from . import paper as PAPER
@@ -298,6 +301,8 @@ def carry(kind, prev, note, now=None):
     note = ", ".join(x for x in (note, f"{len(held)} held back" if held else "") if x)
     sid = S.save_scan(kind, started, now.isoformat(timespec="seconds"), prev.get("source") or "", hits, stats, note=note,
                       missing=prev.get("missing") or [])
+    from . import events as EV
+    EV.publish("scan_done", {"scan": kind, "id": sid, "hits": len(hits), "new": 0, "carried": prev["id"]})
     return {"id": sid, "hits": len(hits), "symbols": len(stats), "held": len(held), "carried": prev["id"],
             "seconds": round(time.time() - started, 2)}
 

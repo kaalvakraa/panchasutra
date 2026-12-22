@@ -541,7 +541,10 @@ class Handler(SimpleHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def stream(self):
+    def stream(self, q=None):
+        """Market Lab's price stream: once a second (it was four times), and only the symbols the page shows when it
+        names them (?symbols=A,B,…: its tiles, the indices and the open chart), not all 520."""
+        want = {x for x in ((q or {}).get("symbols") or "").upper().split(",") if x} or None
         self.close_connection = True                 # an open-ended answer: the connection ends with it
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -557,6 +560,9 @@ class Handler(SimpleHTTPRequestHandler):
                 snap = AN.snapshot(seq)
                 if snap:
                     seq = max(v.get("seq", 0) for v in snap.values())
+                    if want is not None:
+                        snap = {k: v for k, v in snap.items() if k in want}
+                if snap:
                     msg = {k: [v.get("ltp"), v.get("open"), v.get("high"), v.get("low"), v.get("prev"), v.get("vol"), v.get("t")] for k, v in snap.items()}
                     self.wfile.write(b"data: " + json.dumps(msg).encode() + b"\n\n")
                     self.wfile.flush()
@@ -565,17 +571,22 @@ class Handler(SimpleHTTPRequestHandler):
                     if seq >= 0 and not AN.HUB:              # the feed was switched off: start again from scratch
                         seq = -1
                     quiet += 1
-                    if quiet % 40 == 0:                       # a heartbeat every ~10 s keeps the connection open
+                    if quiet % 10 == 0:                       # a heartbeat every ~10 s keeps the connection open
                         self.wfile.write(b": ping\n\n")
                         self.wfile.flush()
-                time.sleep(0.25)
+                time.sleep(1.0)
         except (BrokenPipeError, ConnectionResetError, OSError):
             return
 
     def ps_stream(self, q):
         """Panchasutra's push channel (Server-Sent Events): at most one update per symbol per second, only for the
         symbols the app asks for (what is on screen plus open paper trades). The app falls back to polling
-        /api/ps/quotes every second when this drops."""
+        /api/ps/quotes every second when this drops.
+
+        Changes, not state (design D10): once a second, with a broker, only the symbols that ticked since the last
+        pass are priced and compared, plus every symbol every LABEL_EVERY seconds (its age label) and whenever the
+        feed's state changes; without a broker (prices from Yahoo's polls and stored bars, all cheap now) every
+        symbol is compared once a second."""
         from ps import paper as PAPER
         from ps.feed import runtime as RT
         from ps.feed.coalesce import Subscriber
@@ -601,10 +612,19 @@ class Handler(SimpleHTTPRequestHandler):
             self.wfile.flush()
             now = time.time()
             sent.update({s: (v["ltp"], v.get("tag"), v.get("recv"), v.get("label"), now) for s, v in first.items()})
+            from ps.feed.hub import HUB
+            seen_ver, full_at, live_text = HUB.push.version, time.time(), RT.STATE["text"]
             while True:
-                time.sleep(0.25)
+                time.sleep(1.0)
                 now, latest = time.time(), {}
-                for s, v in RT.tag_quotes(PAPER.quotes(syms)).items():
+                broker = PAPER._an() is not None and PAPER._an().enabled()
+                ver = HUB.push.version
+                if not broker or now - full_at >= LABEL_EVERY or RT.STATE["text"] != live_text:
+                    look, full_at, live_text = syms, now, RT.STATE["text"]
+                else:
+                    look = HUB.push.changed_since(seen_ver, syms)
+                seen_ver = ver
+                for s, v in (RT.tag_quotes(PAPER.quotes(look)).items() if look else ()):
                     was = sent.get(s)
                     if was is None or (v["ltp"], v.get("tag")) != was[:2]:
                         latest[s] = v if was is None or v.get("recv") != was[2] else quiet(v)
@@ -625,6 +645,47 @@ class Handler(SimpleHTTPRequestHandler):
             return
         finally:
             RT.STATE["push"]["clients"] -= 1
+
+    def ps_events(self):
+        """The app's events channel (ps/events.py): the status on connect, then only what changed in it (looked at
+        every 2 s), the whole status every 30 s, and events (scan finished, new hits, paper fills) as they happen."""
+        from ps import api as PSAPI, events as EV
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+
+        def send(kind, data):
+            self.wfile.write(f"event: {kind}\ndata: ".encode() + json.dumps(data, default=str).encode() + b"\n\n")
+            self.wfile.flush()
+        try:
+            with EV.Subscription() as sub:
+                last = PSAPI.status()
+                send("status", {"full": True, **last})
+                looked = full = ping = time.time()
+                while True:
+                    for ev in sub.take(1.0):
+                        send(ev["kind"], ev)
+                    now = time.time()
+                    if now - looked >= 2.0:
+                        looked = now
+                        cur = PSAPI.status()
+                        if now - full >= 30.0:              # the heartbeat: the whole status
+                            full = ping = now
+                            send("status", {"full": True, **cur})
+                        else:
+                            ch = EV.diff(last, cur)
+                            if ch:
+                                ping = now
+                                send("status", ch)
+                        last = cur
+                    if now - ping >= 15.0:
+                        ping = now
+                        self.wfile.write(b": ping\n\n")
+                        self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
 
     def broker_callback(self, bid, q):
         if (self.headers.get("Host") or "").split(":")[0] not in ("localhost", "127.0.0.1"):
@@ -785,9 +846,11 @@ class Handler(SimpleHTTPRequestHandler):
             if u.path == "/api/rt/status":
                 return self.send_json(AN.public_status())
             if u.path == "/api/rt/stream":
-                return self.stream()
+                return self.stream(q)
             if u.path == "/api/ps/live/stream":
                 return self.ps_stream(q)
+            if u.path == "/api/ps/events":
+                return self.ps_events()
             # Research note under the stock chart
             if u.path == "/api/research":
                 sym = q.get("sym", "").upper()

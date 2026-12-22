@@ -142,6 +142,11 @@ def _doc():
 def _event(t, what, **data):
     """One line of the journal: what happened to a trade, kept for good."""
     _STATE["events"].append((_iso(), t["id"] if t else None, what, data))
+    try:                                   # the app's events channel (toasts, the open screen refreshes)
+        from . import events as EV
+        EV.publish("paper", {"what": what, "trade": t["id"] if t else None, "symbol": (t or {}).get("symbol")})
+    except Exception:
+        pass
 
 
 def _save():

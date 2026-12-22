@@ -1,4 +1,6 @@
-// The engine's status, read every few seconds and shared by every screen.
+// The engine's status, shared by every screen. It arrives as it changes on the engine's events channel
+// (/api/ps/events); a poll is only the fallback: every 3 s while that channel is down and the window is on screen,
+// every 30 s otherwise.
 import 'dart:async';
 import 'dart:convert';
 
@@ -12,15 +14,29 @@ class AppState extends ChangeNotifier {
 
   Map<String, dynamic> status = const {};
   String? error;
-  Timer? _timer, _fast;
+  Timer? _timer, _fast, _retryEvents;
+  StreamSubscription<Map<String, dynamic>>? _events;
+  bool _eventsUp = false, _hidden = false;
   bool _busy = false, _fastBusy = false;
+
+  /// The last event from the engine (a scan finished, new hits, a paper trade filled), for whoever wants it.
+  final ValueNotifier<Map<String, dynamic>?> lastEvent = ValueNotifier(null);
+
+  /// True while the status arrives on the events channel (the poll is then only a slow fallback).
+  bool get pushed => _eventsUp;
   String _seen = '';
   bool _disposed = false;
 
   /// Tells the screens only when something they show changed, so a quiet poll rebuilds nothing.
   void _changed() {
     if (_disposed) return;          // a status answer that arrives after the app closed changes nothing
-    final now = '${error ?? ''}|${jsonEncode(status)}';
+    final src = status['sources'];
+    if (src is Map && jsonEncode(src) != jsonEncode(sources.value)) sources.value = src;
+    // what the screens show, without the parts that change on every poll and that no screen reads from here
+    final quiet = Map<String, dynamic>.from(status)..remove('sources');
+    final live = quiet['live'];
+    if (live is Map) quiet['live'] = Map<String, dynamic>.from(live)..remove('p50');
+    final now = '${error ?? ''}|${jsonEncode(quiet)}';
     if (now == _seen) return;
     _seen = now;
     notifyListeners();
@@ -32,15 +48,69 @@ class AppState extends ChangeNotifier {
 
   void start() {
     refresh();
-    _timer = Timer.periodic(const Duration(seconds: 3), (_) => refresh());
+    _poll();
     // while something is in progress, move its progress bar every second (a small request)
     _fast = Timer.periodic(const Duration(seconds: 1), (_) => _progress());
+    _openEvents();
+  }
+
+  /// The window is minimised or in the tray (or shown again): poll less, and no progress bar to move.
+  set hidden(bool on) {
+    if (on == _hidden) return;
+    _hidden = on;
+    _poll();
+    if (!on) refresh();
+  }
+
+  void _poll() {
+    if (_disposed) return;
+    _timer?.cancel();
+    final secs = (_eventsUp || _hidden) ? 30 : 3;
+    _timer = Timer.periodic(Duration(seconds: secs), (_) => refresh());
+  }
+
+  void _openEvents() {
+    if (_disposed) return;
+    _events?.cancel();
+    _events = engine.events('/api/ps/events').listen((m) {
+      if (!_eventsUp) {
+        _eventsUp = true;
+        _poll();
+      }
+      final kind = m['_event'];
+      if (kind == 'status') {
+        final s = Map<String, dynamic>.from(m)..remove('_event');
+        final full = s.remove('full') == true;
+        _apply(full ? s : {...status, ...s});
+      } else {
+        if (kind == 'scan_done' && m['carried'] != null) scansDone.value++;   // a carried scan sets no "running"
+        lastEvent.value = m;
+      }
+    }, onError: (Object _) => _eventsDown(), onDone: _eventsDown, cancelOnError: true);
+  }
+
+  void _eventsDown() {
+    _eventsUp = false;
+    _events = null;
+    if (_disposed) return;
+    _poll();
+    _retryEvents?.cancel();
+    _retryEvents = Timer(const Duration(seconds: 30), _openEvents);
+  }
+
+  void _apply(Map<String, dynamic> s) {
+    final running = Map<String, bool>.from((s['running'] as Map?)?.map((k, v) => MapEntry('$k', v == true)) ?? {});
+    if (_wasRunning.entries.any((e) => e.value && running[e.key] == false)) scansDone.value++;
+    _wasRunning = running;
+    status = s;
+    error = null;
+    _changed();
   }
 
   List get jobs => status['jobs'] as List? ?? const [];
 
   Future<void> _progress() async {
-    if (_busy || _fastBusy || jobs.isEmpty) return;
+    if (_busy || _fastBusy || _hidden || jobs.isEmpty) return;
     _fastBusy = true;
     try {
       final p = await engine.get('/api/ps/progress');
@@ -58,11 +128,7 @@ class AppState extends ChangeNotifier {
     try {
       final s = await engine.get('/api/ps/status');
       if (_disposed) return;
-      final running = Map<String, bool>.from((s['running'] as Map?)?.map((k, v) => MapEntry('$k', v == true)) ?? {});
-      if (_wasRunning.entries.any((e) => e.value && running[e.key] == false)) scansDone.value++;
-      _wasRunning = running;
-      status = s;
-      error = null;
+      _apply(s);
     } catch (e) {
       error = e.toString();
     } finally {
@@ -75,14 +141,22 @@ class AppState extends ChangeNotifier {
   Map<String, dynamic> get settings => Map<String, dynamic>.from(status['settings'] as Map? ?? {});
 
   /// "stream" or "poll": where the stock's latest price came from (empty without a broker).
-  String? source(String symbol) => (status['sources'] as Map?)?[symbol] as String?;
+  String? source(String symbol) => (sources.value)[symbol] as String?;
+
+  /// The sources on their own: they change every few seconds, and only the small source pills need them, so a
+  /// change in them does not rebuild every screen (the status compared for that leaves them out).
+  final ValueNotifier<Map> sources = ValueNotifier(const {});
 
   @override
   void dispose() {
     _disposed = true;
     _timer?.cancel();
     _fast?.cancel();
+    _retryEvents?.cancel();
+    _events?.cancel();
     scansDone.dispose();
+    lastEvent.dispose();
+    sources.dispose();
     super.dispose();
   }
 }

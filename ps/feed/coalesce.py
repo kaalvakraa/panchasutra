@@ -9,12 +9,19 @@ class Coalescer:
         self.latest, self.sent, self.dirty = {}, {}, set()
         self.lock = threading.Lock()
         self.version = 0
+        self.stamp = {}            # symbol -> the version of its latest value (what changed since a given version)
 
     def put(self, sym, value):
         with self.lock:
             self.latest[sym] = value
             self.dirty.add(sym)
             self.version += 1
+            self.stamp[sym] = self.version
+
+    def changed_since(self, version, symbols):
+        """Which of `symbols` have had a new value since `version` (cheap: no quote is built)."""
+        st = self.stamp
+        return [s for s in symbols if st.get(s, 0) > version]
 
     def drain(self, only=None):
         """The symbols with a new value whose last send was at least `every` seconds ago."""
