@@ -23,7 +23,12 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayName=Panchasutra
+UninstallDisplayIcon={app}\Panchasutra.exe
 LicenseFile=..\LICENSE
+; the owner's logo (branding/): the mark up to 64 px, the full logo from 128 px; wizard pictures at 100% and 200%
+SetupIconFile=..\flutter_app\windows\runner\resources\app_icon.ico
+WizardImageFile=wizard_image.bmp,wizard_image_200.bmp
+WizardSmallImageFile=wizard_small.bmp,wizard_small_200.bmp
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"

@@ -119,6 +119,7 @@ class _FirstRunState extends State<FirstRun> {
     final t = Theme.of(context);
     const titles = ['Connect a broker (optional)', 'Set capital and risk', 'Download the stocks', 'What the tags mean'];
     return AlertDialog(
+      icon: step == 0 ? Image.asset('assets/branding/logo_256.png', width: 96, height: 96, filterQuality: FilterQuality.medium) : null,
       title: Text('Step ${step + 1} of 4 · ${titles[step]}'),
       content: SizedBox(width: 520, child: SingleChildScrollView(child: _body(t))),
       actions: [

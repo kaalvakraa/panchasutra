@@ -798,9 +798,17 @@ class Handler(SimpleHTTPRequestHandler):
     def _get(self):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
-        if u.path == "/favicon.ico":                 # pages have no icon; answer quietly instead of a 404 in the log
-            self.send_response(204)
+        if u.path == "/favicon.ico":                 # the logo's mark, for the browser tab (web/favicon.ico)
+            ico = ROOT / "web" / "favicon.ico"
+            body = ico.read_bytes() if ico.exists() else b""
+            self.send_response(200 if body else 204)
+            if body:
+                self.send_header("Content-Type", "image/x-icon")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "max-age=86400")
             self.end_headers()
+            if body:
+                self.wfile.write(body)
             return
         if not self._local_host():
             return self.send_json({"error": "forbidden"}, 403)

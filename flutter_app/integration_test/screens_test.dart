@@ -1,6 +1,10 @@
 // Clicks through every section of the real app against a real engine (CI starts engine.py first and passes its
 // address in PANCHASUTRA_ENGINE, or the app starts its own). Each section must open without an error, and the
 // start-up progress must reach the main window.
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,6 +20,22 @@ Future<void> pumpFor(WidgetTester tester, Duration d) async {
   }
 }
 
+/// A picture of what [f] shows, saved in ../shots (CI keeps that folder as an artifact).
+Future<void> saveShot(WidgetTester tester, Finder f, String name) async {
+  RenderObject? r = tester.renderObject(f);
+  while (r != null && r is! RenderRepaintBoundary) {
+    r = r.parent;
+  }
+  if (r is! RenderRepaintBoundary) return;
+  final boundary = r;
+  await tester.runAsync(() async {
+    final ui.Image img = await boundary.toImage(pixelRatio: 1);
+    final png = await img.toByteData(format: ui.ImageByteFormat.png);
+    final dir = Directory('../shots')..createSync(recursive: true);
+    File('${dir.path}/$name').writeAsBytesSync(png!.buffer.asUint8List());
+  });
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -27,6 +47,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
     }
     expect(find.text('Top 10'), findsWidgets, reason: 'the main window never appeared');
+    expect(find.byKey(const Key('brand-mark')), findsOneWidget, reason: 'the sidebar does not show the logo');
+    await saveShot(tester, find.byType(NavigationRail), 'sidebar.png');
     for (final s in sections) {
       await tester.tap(find.text(s).first);
       await pumpFor(tester, const Duration(seconds: 4));

@@ -73,6 +73,8 @@ class _AboutCardState extends State<AboutCard> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('About', style: t.textTheme.titleMedium),
           const SizedBox(height: 8),
+          Image.asset('assets/branding/logo_256.png', width: 128, height: 128, filterQuality: FilterQuality.medium),
+          const SizedBox(height: 8),
           Text('Panchasutra $_version', key: const Key('about-version'), style: t.textTheme.bodyMedium),
           if (error != null) Text(error!, style: t.textTheme.bodySmall?.copyWith(color: t.colorScheme.error)),
           for (final f in fp)
