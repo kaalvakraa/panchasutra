@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'presence.dart';
 import 'state.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -15,8 +16,11 @@ import 'widgets.dart';
 /// update per stock per second); if that channel drops, the app asks every second instead and tries the push
 /// channel again every 30 seconds. Each price carries its freshness tag (live, polled, delayed, last close, stale).
 class LiveQuotes extends ChangeNotifier {
-  LiveQuotes(this.engine);
+  LiveQuotes(this.engine) {
+    AppPresence.value.addListener(_apply);
+  }
   final Engine engine;
+  bool _want = false;
   Timer? _timer, _retry, _report, _debounce;
   StreamSubscription<Map<String, dynamic>>? _sub;
   bool _busy = false, _on = false;
@@ -46,8 +50,14 @@ class LiveQuotes extends ChangeNotifier {
     });
   }
 
-  /// Receive prices while [on]; stop while the screen is hidden.
-  set active(bool on) {
+  /// Receive prices while [on] (the screen is in front) and the window can be seen; stop while either is not.
+  set active(bool want) {
+    _want = want;
+    _apply();
+  }
+
+  void _apply() {
+    final on = _want && AppPresence.shown;
     if (on == _on) return;
     _on = on;
     _stop();
@@ -172,6 +182,7 @@ class LiveQuotes extends ChangeNotifier {
 
   @override
   void dispose() {
+    AppPresence.value.removeListener(_apply);
     _stop();
     super.dispose();
   }
@@ -262,12 +273,10 @@ class _TickingPriceState extends State<TickingPrice> {
 
   @override
   Widget build(BuildContext context) {
-    final st = (widget.style ?? const TextStyle()).copyWith(fontFeatures: tabular);
-    return AnimatedDefaultTextStyle(
-      duration: const Duration(milliseconds: 250),
-      style: DefaultTextStyle.of(context).style.merge(st).copyWith(color: flash ?? st.color),
-      child: Text(widget.value == null ? '–' : '${widget.prefix}${fmtNum(widget.value, widget.digits)}'),
-    );
+    // a plain colour change and one rebuild 600 ms later (no implicit animation: dozens of ticking rows would keep
+    // Flutter drawing every frame)
+    final st = (widget.style ?? const TextStyle()).copyWith(fontFeatures: tabular, color: flash ?? widget.style?.color);
+    return Text(widget.value == null ? '–' : '${widget.prefix}${fmtNum(widget.value, widget.digits)}', style: st);
   }
 }
 

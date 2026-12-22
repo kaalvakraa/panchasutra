@@ -175,7 +175,11 @@ class SourcePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = AppScope.of(context).source(symbol);
+    final app = AppScope.read(context);                    // only its own notifier: a status change rebuilds no row
+    return ValueListenableBuilder<Map>(valueListenable: app.sources, builder: (context, _, _) => _pill(app.source(symbol)));
+  }
+
+  Widget _pill(String? s) {
     if (s == 'stream') {
       return Tooltip(message: "Price from your broker's live stream, every second", child: Pill('live stream', color: liveColor));
     }

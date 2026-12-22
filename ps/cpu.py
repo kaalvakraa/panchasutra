@@ -164,9 +164,17 @@ _LOCAL = threading.local()
 
 
 def mode():
-    """The performance mode in effect: light, balanced (the default) or full."""
+    """The performance mode in effect: light, balanced (the default) or full. Battery saver makes it Light (a
+    setting), and the watchdog may have stepped it down for a while (POLICY["mode"])."""
     if POLICY["mode"]:
         return POLICY["mode"]
+    if POLICY.get("saver"):
+        try:
+            from . import scanner as SC
+            if SC.settings().get("perf_battery_light", True):
+                return "light"
+        except Exception:
+            return "light"
     try:
         from . import scanner as SC
         m = SC.settings().get("performance", "balanced")
@@ -365,6 +373,307 @@ def background_allowed(explicit=False, now=None, mode=None):
         return True
     idle, busy = idle_seconds(), system_busy()
     return idle is not None and idle >= IDLE_S and busy is not None and busy < IDLE_BUSY
+
+
+def market_hours(now=None):
+    """09:10 to 15:35 IST on a trading day: when the live feed matters most."""
+    try:
+        from sm import market as M
+        now = now or M.now_ist()
+        m = now.hour * 60 + now.minute
+        return M.is_trading_day(now.date()) and 9 * 60 + 10 <= m < 15 * 60 + 35
+    except Exception:
+        return False
+
+
+def eco_policy(ui, now=None, mode_=None):
+    """Efficiency mode for the engine (design D3): on while the app is hidden or the market is shut (scans and
+    training then take a little longer, using less power and heat); explicitly off while you are watching prices in
+    market hours, so the feed is never slowed then; always off in Full."""
+    if (mode_ or mode()) == "full":
+        return False
+    shown = ui in ("visible", "unfocused")
+    return not (shown and market_hours(now))
+
+
+def apply_eco(ui=None):
+    ui = ui or STATE.get("ui") or "visible"
+    STATE["ui"] = ui
+    want = eco_policy(ui)
+    if STATE["eco_qos"] != want:
+        eco_qos(want)
+    return want
+
+
+# ---------------------------------------------------------------- the watchdog (design section 4.2)
+
+ORDER = ("full", "balanced", "light", "light+cap")
+# mode in effect -> (share of the machine, cores, seconds): step down when the app stays at or above the smaller of
+# the two for that long. Balanced also steps down when the whole PC is 90% busy for 30 s while the app takes at
+# least min(15%, 0.6 core): someone else needs the machine.
+TRIGGER = {"full": (0.60, 3.0, 120), "balanced": (0.35, 1.5, 60), "light": (0.20, 0.8, 60)}
+BUSY_PC, BUSY_FOR, BUSY_APP = 0.90, 30, (0.15, 0.6)
+HOLD_S = 600                 # at least 10 minutes at each level, and 10 quiet minutes before stepping back up
+GRACE_S = 300                # nothing in the first 5 minutes after start
+WD = {"step": None, "since": 0.0, "until": None, "pinned_day": None, "samples": [], "why": "", "started": None,
+      "last": {}, "hold_down": False}
+
+
+class _Sampler:
+    """CPU of the engine, the app window and its WebView2 processes, and of the whole PC, once a second."""
+    def __init__(self, parent=None):
+        self.parent, self.last, self.handles, self.tree, self.tree_at = parent, {}, {}, {}, 0.0
+        self.logical = os.cpu_count() or 1
+
+    def _proc_seconds(self, pid):
+        if not WIN:
+            return None
+        from ctypes import wintypes as W
+        k = ctypes.windll.kernel32
+        h = self.handles.get(pid)
+        if h is None:
+            h = k.OpenProcess(0x1000, False, pid)            # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                return None
+            self.handles[pid] = h
+        a, b, c, d = W.FILETIME(), W.FILETIME(), W.FILETIME(), W.FILETIME()
+        if not k.GetProcessTimes(h, ctypes.byref(a), ctypes.byref(b), ctypes.byref(c), ctypes.byref(d)):
+            k.CloseHandle(h)
+            self.handles.pop(pid, None)
+            return None
+        ft = lambda f: (f.dwHighDateTime << 32 | f.dwLowDateTime) / 1e7
+        return ft(c) + ft(d)
+
+    def _webviews(self):
+        """msedgewebview2.exe processes under the app window, read again every 5 s (Toolhelp32)."""
+        import time
+        if not WIN or not self.parent:
+            return []
+        if time.time() - self.tree_at < 5:
+            return list(self.tree)
+        self.tree_at = time.time()
+        from ctypes import wintypes as W
+
+        class PE(ctypes.Structure):
+            _fields_ = [("dwSize", W.DWORD), ("cntUsage", W.DWORD), ("th32ProcessID", W.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+                        ("th32ModuleID", W.DWORD), ("cntThreads", W.DWORD), ("th32ParentProcessID", W.DWORD),
+                        ("pcPriClassBase", ctypes.c_long), ("dwFlags", W.DWORD), ("szExeFile", ctypes.c_wchar * 260)]
+        k = ctypes.windll.kernel32
+        snap = k.CreateToolhelp32Snapshot(0x2, 0)
+        kids, names = {}, {}
+        try:
+            e = PE()
+            e.dwSize = ctypes.sizeof(PE)
+            ok = k.Process32FirstW(snap, ctypes.byref(e))
+            while ok:
+                kids.setdefault(e.th32ParentProcessID, []).append(e.th32ProcessID)
+                names[e.th32ProcessID] = e.szExeFile.lower()
+                ok = k.Process32NextW(snap, ctypes.byref(e))
+        finally:
+            k.CloseHandle(snap)
+        out, todo = [], list(kids.get(self.parent, []))
+        while todo:
+            p = todo.pop()
+            if names.get(p) == "msedgewebview2.exe":
+                out.append(p)
+            todo += kids.get(p, [])
+        for pid in [p for p in self.handles if p not in out and p != self.parent]:
+            k.CloseHandle(self.handles.pop(pid))
+        self.tree = set(out)
+        return out
+
+    def sample(self):
+        """{engine, ui, webview, app, system} in cores since the last call (None the first time)."""
+        import time
+        now = time.perf_counter()
+        t = os.times()
+        cur = {"engine": t.user + t.system}
+        if self.parent:
+            cur["ui"] = self._proc_seconds(self.parent)
+            cur["webview"] = sum(x for x in (self._proc_seconds(p) for p in self._webviews()) if x is not None)
+        busy = system_busy()
+        prev, self.last = self.last, {"t": now, **cur}
+        if not prev:
+            return None
+        dt = max(1e-3, now - prev["t"])
+        out = {k: max(0.0, (cur[k] - prev[k]) / dt) for k in cur if cur.get(k) is not None and prev.get(k) is not None}
+        out["app"] = sum(out.get(k, 0.0) for k in ("engine", "ui", "webview"))
+        out["system"] = busy * self.logical if busy is not None else None
+        return out
+
+
+def _threshold(m, logical):
+    share, cores, secs = TRIGGER[m]
+    return min(share * logical, cores), secs
+
+
+def decide(samples, current, chosen, logical, now, ui="visible", engine_cores=None):
+    """One look at the last samples (newest last, one a second): the level to be at, and why. Steps down one level
+    at a time, never above the level you chose, and back up only after 10 quiet minutes at the lower level."""
+    lvl = current if current in ORDER else chosen
+    if lvl != chosen and WD["since"] and now - WD["since"] < HOLD_S:
+        return lvl, ""                                # at least 10 minutes at each level
+    if lvl in TRIGGER:
+        limit, secs = _threshold(lvl, logical)
+        win = samples[-secs:]
+        if len(win) >= secs and all(x.get("app", 0) >= limit for x in win) and (lvl != "light" or ui in ("visible", "unfocused")):
+            return ORDER[ORDER.index(lvl) + 1], f"the app used {sum(x['app'] for x in win) / len(win):.2f} cores for {secs} s"
+        if lvl == "balanced":
+            share, cores = BUSY_APP
+            w = samples[-BUSY_FOR:]
+            if (len(w) >= BUSY_FOR and all((x.get("system") or 0) >= BUSY_PC * logical for x in w)
+                    and all(x.get("app", 0) >= min(share * logical, cores) for x in w)):
+                return "light", f"the computer was {BUSY_PC:.0%} busy for {BUSY_FOR} s and the app took a share of it"
+    if lvl != chosen:
+        up = ORDER[ORDER.index(lvl) - 1]
+        ref = up if up in TRIGGER else "light"
+        limit, _ = _threshold(ref, logical)
+        quiet = samples[-HOLD_S:]
+        if len(quiet) >= HOLD_S * 0.9 and all(x.get("app", 0) < limit / 2 for x in quiet):
+            return up, "the app has been quiet for 10 minutes"
+    return lvl, ""
+
+
+def watchdog(parent=None, log=print, stop=None):
+    """The watchdog thread: once a second, the app's CPU; steps the performance mode down when it stays too high
+    (logged in Health, with Undo), and back up when it has been quiet. Also keeps the efficiency mode right as the
+    market opens and closes."""
+    import time
+    name_thread("ps:rt:watchdog")
+    from . import clock
+    if clock.TEST and os.environ.get("PANCHASUTRA_WATCH_PARENT") != "1":
+        parent = None                                # the CPU harness is not the app window: count the engine only
+    smp = _Sampler(parent)
+    WD["started"] = time.time()
+    last_eco = 0.0
+    while not (stop and stop.is_set()):
+        time.sleep(1.0)
+        try:
+            x = smp.sample()
+            if time.time() - last_eco >= 60:
+                last_eco = time.time()
+                apply_eco()
+            if x is None:
+                continue
+            WD["last"] = x
+            WD["samples"].append(x)
+            del WD["samples"][:-HOLD_S - 5]
+            step_once(log, smp.logical)
+        except Exception as e:                       # the watchdog must never take the engine down
+            log(f"processor watchdog: {e}")
+
+
+def step_once(log=print, logical=None, now=None):
+    import time
+    from datetime import date
+    now = now or time.time()
+    logical = logical or os.cpu_count() or 1
+    try:
+        from . import scanner as SC
+        st = SC.settings()
+        chosen = st.get("performance", "balanced") if st.get("performance") in DUTY else "balanced"
+        auto = st.get("perf_auto", True)
+    except Exception:
+        chosen, auto = "balanced", True
+    if WD["pinned_day"] == date.today().isoformat() or not auto:
+        if WD["step"]:
+            _set_step(None, "", log, now, logical)
+        return None
+    if now - (WD["started"] or now) < GRACE_S or INTERACTIVE["n"] or _user_job():
+        return None
+    cur = WD["step"] or chosen
+    if ORDER.index(cur) < ORDER.index(chosen):
+        cur = chosen
+    lvl, why = decide(WD["samples"], cur, chosen, logical, now, ui=STATE.get("ui", "visible"))
+    if lvl != cur:
+        _set_step(None if lvl == chosen else lvl, why, log, now, logical)
+    return lvl
+
+
+USER = {"t": 0.0}            # the last time you asked for work (Run now, Train now, PDF export, a Pine run)
+
+
+def user_action():
+    import time
+    USER["t"] = time.time()
+
+
+def _user_job():
+    """For two minutes after you asked for work, its processor use is yours: the watchdog does not step down."""
+    import time
+    return time.time() - USER["t"] < 120
+
+
+def _set_step(step, why, log, now, logical):
+    """Take the watchdog's level into effect (None: back to your own choice)."""
+    import time
+    old = WD["step"]
+    WD.update(step=step, since=now, why=why, until=now + HOLD_S if step else None)
+    POLICY["mode"] = None if step is None else ("light" if step == "light+cap" else step)
+    eng = (WD["last"] or {}).get("engine", 0)
+    if step == "light+cap" and STATE.get("ui", "visible") in ("visible", "unfocused") and eng > 0.5 and JOB is not None:
+        JOB.cap(50.0 / logical)                     # half a core for the whole engine: the last resort
+    elif STATE.get("cap") is not None and JOB is not None:
+        JOB.cap(None)
+    try:
+        from . import heal as HEAL
+        until = time.strftime("%H:%M", time.localtime(now + HOLD_S))
+        if step:
+            HEAL.event("performance", f"{why[:1].upper() + why[1:]} (engine {(WD['last'] or {}).get('engine', 0):.2f}, "
+                       f"window {(WD['last'] or {}).get('ui', 0) or 0:.2f}, web views {(WD['last'] or {}).get('webview', 0) or 0:.2f} cores)",
+                       f"switched to {step.replace('+cap', ', with a cap on the engine')} until at least {until}", level="warn")
+        elif old:
+            HEAL.event("performance", why or "back to your own setting", "back to your performance setting", level="info")
+    except Exception:
+        pass
+    log(f"processor: performance step {old or 'none'} -> {step or 'none'}: {why}")
+
+
+def undo(today=None):
+    """The Undo in Health and the status bar: back to your own setting for the rest of the day."""
+    from datetime import date
+    WD["pinned_day"] = today or date.today().isoformat()
+    if WD["step"]:
+        _set_step(None, "you chose Undo", print, __import__("time").time(), os.cpu_count() or 1)
+    return status()
+
+
+def status():
+    """GET /api/ps/perf: the mode in effect, the watchdog's step, the latest CPU figures and the jobs."""
+    import time
+    last = WD["last"] or {}
+    return {"mode": mode(), "step": WD["step"], "why": WD["why"], "until": WD["until"], "pinned": WD["pinned_day"],
+            "priority": STATE["priority"], "eco_qos": STATE["eco_qos"], "blas_threads": STATE["blas"], "cap": STATE["cap"],
+            "logical": os.cpu_count(), "now": {k: (round(v, 3) if isinstance(v, float) else v) for k, v in last.items()},
+            "jobs": STATS, "ui": STATE.get("ui", "visible"), "t": time.time()}
+
+
+def burn(cores, secs):
+    """Test builds only (PANCHASUTRA_TEST=1): busy threads for the watchdog check (T14)."""
+    import time
+    from . import clock
+    if not clock.TEST:
+        raise PermissionError("only in a test run")
+    cores, secs = max(0.1, min(4.0, float(cores))), max(1.0, min(600.0, float(secs)))
+    end = time.time() + secs
+
+    def spin(share):
+        while time.time() < end:
+            t = time.perf_counter()
+            while time.perf_counter() - t < 0.01 * share:
+                pass
+            time.sleep(0.01 * (1 - share))
+    n = int(cores) + (1 if cores % 1 else 0)
+    for i in range(n):
+        share = 1.0 if i < int(cores) else cores % 1
+        threading.Thread(target=spin, args=(share,), daemon=True, name="ps:test:burn").start()
+    return {"ok": True, "threads": n, "until": end}
+
+
+def start_watchdog(parent=None, log=print):
+    t = threading.Thread(target=watchdog, args=(parent, log), daemon=True)
+    t.start()
+    return t
 
 
 def boot():

@@ -23,13 +23,21 @@ from . import xai as XAI
 TFL = {"5m": "5-minute", "15m": "15-minute", "30m": "30-minute", "1h": "1-hour", "1d": "daily", "1wk": "weekly", "1mo": "monthly"}
 
 
+def _perf_line():
+    """The performance mode in effect, for the status bar (the watchdog's step shows with its Undo)."""
+    from . import cpu
+    return {"chosen": SC.settings().get("performance", "balanced"), "mode": cpu.mode(), "step": cpu.WD["step"],
+            "why": cpu.WD["why"], "until": cpu.WD["until"], "saver": bool(cpu.POLICY.get("saver"))}
+
+
 def status():
     st = SC.settings()
     src = LIVE.describe() if LIVE.active() else ("broker selected but not connected: Yahoo, delayed" if AN.enabled() else "Yahoo (free, delayed about 15 minutes)")
     return {"data": {**D.STATE}, "source": src, "broker_history": {**BD.STATE},
             "broker_state": AN.STATUS.get("state"), "broker": _broker_line(), "running": dict(SC.RUNNING), "next_intraday": SCH.STATE["next_intraday"],
             "last": {k: S.latest_scan(k) for k in ("intraday", "eod")}, "settings": st, "explainer": XAI.status(),
-            "error": SC.ERRORS["eod"] or SC.ERRORS["intraday"] or SCH.STATE["last_error"], "nse": _nse_state(), "jobs": jobs(), "stream": AN.public_status().get("stream"), "sources": AN.sources(), "live": _live_line(), "today": _today(),
+            "error": SC.ERRORS["eod"] or SC.ERRORS["intraday"] or SCH.STATE["last_error"], "nse": _nse_state(), "jobs": jobs(),
+            "perf": _perf_line(), "stream": AN.public_status().get("stream"), "sources": AN.sources(), "live": _live_line(), "today": _today(),
             "market_check": _market()}
 
 
@@ -270,6 +278,9 @@ def get(path, q):
         return status()
     if path == "/api/ps/progress":
         return {"jobs": jobs()}
+    if path == "/api/ps/perf":
+        from . import cpu
+        return cpu.status()
     if path == "/api/ps/filters":
         return {"filters": filter_list(), "match": {k: v for k, v in chartink_match().items() if k != "filters"}}
     if path == "/api/ps/scan":
@@ -383,6 +394,35 @@ def get(path, q):
     return None
 
 
+CLIENT = {"ui": "visible", "lab": False, "saver": False, "at": None}
+UI_STATES = ("visible", "unfocused", "minimized", "locked", "tray")
+
+
+def client(body):
+    """What the app is now (lib/presence.dart): visible, unfocused, minimised, locked or in the tray, whether its
+    Market Lab section is on screen, and battery saver. Market Lab's lease follows it, and so does the engine's
+    efficiency mode (ps/cpu.eco_policy)."""
+    import time
+    from lab import demand as DEMAND
+    from . import cpu
+    ui = body.get("ui", CLIENT["ui"])
+    if ui not in UI_STATES:
+        raise ValueError(f"ui must be one of {', '.join(UI_STATES)}")
+    CLIENT.update(ui=ui, at=time.time())
+    if "lab" in body:
+        CLIENT["lab"] = bool(body["lab"])
+    if "saver" in body:
+        CLIENT["saver"] = bool(body["saver"])
+        cpu.POLICY["saver"] = CLIENT["saver"]
+    shown = ui in ("visible", "unfocused")
+    if CLIENT["lab"] and shown:
+        DEMAND.touch()
+    elif "lab" in body or not shown:
+        DEMAND.release()                  # a Market Lab page open in a browser takes it back at its next poll
+    cpu.apply_eco(ui)
+    return {"ok": True, "eco_qos": cpu.STATE["eco_qos"], "mode": cpu.mode(), "lab": DEMAND.status()}
+
+
 def post(path, body):
     if path == "/api/ps/live/latency":                 # the app's tick-to-screen delays, for Health
         from .feed.hub import HUB
@@ -426,6 +466,9 @@ def post(path, body):
             raise ValueError("Send confirm: reset to clear every paper trade.")
         PAPER.reset()
         return {"ok": True}
+    if path in ("/api/ps/run", "/api/ps/ai/train", "/api/ps/pdf", "/api/ps/pine/run"):
+        from . import cpu
+        cpu.user_action()                             # you asked for this: the watchdog does not step down meanwhile
     if path == "/api/ps/run":
         kind = body.get("kind")
         if kind not in ("intraday", "eod"):
@@ -438,10 +481,12 @@ def post(path, body):
         ch = {k: body[k] for k in ("apply_fixes", "disabled", "free_intraday_universe", "eod_time", "record_ticks", "heal", "heal_hold",
                                    "early_forming", "seal_grace", "eod_fresh_pct", "stream_all_brokers", "tray_until_eod",
                                    "tray_notice_seen", "shap_expand_auc", "feed_apart_pct",
-                                   "market_sizing") if k in body}
-        for k in ("stream_all_brokers", "tray_until_eod", "tray_notice_seen", "market_sizing"):
+                                   "market_sizing", "performance", "perf_auto", "perf_battery_light") if k in body}
+        for k in ("stream_all_brokers", "tray_until_eod", "tray_notice_seen", "market_sizing", "perf_auto", "perf_battery_light"):
             if k in ch and not isinstance(ch[k], bool):
                 raise ValueError(f"{k} must be true or false")
+        if "performance" in ch and ch["performance"] not in ("light", "balanced", "full"):
+            raise ValueError("performance must be light, balanced or full")
         if "seal_grace" in ch:
             try:
                 ch["seal_grace"] = int(ch["seal_grace"])
@@ -484,6 +529,17 @@ def post(path, body):
         if not isinstance(raw, list):
             raise ValueError("Send the stocks to stream as a list.")
         return {"ok": True, "list": AN.set_stream_list(raw)}
+    if path == "/api/ps/client":
+        return client(body)
+    if path == "/api/ps/perf/undo":
+        from . import cpu
+        return cpu.undo()
+    if path == "/api/ps/debug/burn":                 # test builds only (PANCHASUTRA_TEST=1): the watchdog check
+        from . import cpu
+        try:
+            return cpu.burn(body.get("cores", 1.5), body.get("s", 120))
+        except PermissionError as e:
+            raise ValueError(str(e))
     if path == "/api/ps/ai/train":
         from . import ai_intraday as AI
         return {"ok": True, "started": AI.train_in_background()}

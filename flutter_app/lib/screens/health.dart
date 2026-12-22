@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../presence.dart';
 import '../scroll.dart';
 import '../state.dart';
 import '../theme.dart';
@@ -30,7 +31,19 @@ class _HealthScreenState extends State<HealthScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => load());
-    timer = Timer.periodic(const Duration(seconds: 15), (_) => load());
+    timer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (_front && AppPresence.shown) load();               // nothing while the section or the window is hidden
+    });
+  }
+
+  bool _front = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final f = TickerMode.valuesOf(context).enabled;
+    if (f && !_front) WidgetsBinding.instance.addPostFrameCallback((_) => load());
+    _front = f;
   }
 
   @override

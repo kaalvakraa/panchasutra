@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../presence.dart';
 import '../appearance.dart';
 import '../first_run.dart';
 import '../scroll.dart';
@@ -74,8 +75,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
       allBrokers = st['stream_all_brokers'] != false;
       marketSizing = st['market_sizing'] != false;
       await loadBrokers();
-      _rtTimer = Timer.periodic(const Duration(seconds: 4), (_) => loadRt());
+      _rtTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+        if (_front && AppPresence.shown) loadRt();           // nothing while the section or the window is hidden
+      });
     });
+  }
+
+  bool _front = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _front = TickerMode.valuesOf(context).enabled;
   }
 
   @override
@@ -234,6 +245,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const _Group('Scans'),
           _scanCard(context),
           const _ExplainerCard(),
+          const _Group('Performance'),
+          const PerformanceCard(),
           const _Group('Appearance'),
           const _AppearanceCard(),
           const _Group('About'),
@@ -702,6 +715,110 @@ class _MoneyCardState extends State<_MoneyCard> {
 }
 
 /// The look: light or dark, both checked for contrast, and the formats numbers and times use.
+/// How much of the computer Panchasutra may take (docs/perf): Light, Balanced (the default) or Full, the automatic
+/// step-down when it runs hot, and Light on battery saver. Saved at once.
+class PerformanceCard extends StatelessWidget {
+  const PerformanceCard({super.key});
+
+  static const modes = {
+    'light': ('Light', 'For an older laptop or a busy PC. Scans and training take longer; Market Lab draws less.'),
+    'balanced': ('Balanced', 'The default. Live prices and scans on time, everything else when the computer has room.'),
+    'full': ('Full', 'For a fast PC: training and downloads may run in market hours, at full speed.'),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final t = Theme.of(context);
+    final st = app.settings;
+    final chosen = modes.containsKey(st['performance']) ? '${st['performance']}' : 'balanced';
+    final perf = Map<String, dynamic>.from(app.status['perf'] as Map? ?? const {});
+    Future<void> save(Map<String, dynamic> ch) async {
+      try {
+        await app.engine.post('/api/ps/settings', ch);
+        await app.refresh();
+      } on ApiError catch (e) {
+        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    }
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Performance', style: t.textTheme.titleMedium),
+          const SizedBox(height: 8),
+          SegmentedButton<String>(
+            segments: [for (final e in modes.entries) ButtonSegment(value: e.key, label: Text(e.value.$1))],
+            selected: {chosen},
+            showSelectedIcon: false,
+            onSelectionChanged: (v) => save({'performance': v.first}),
+          ),
+          const SizedBox(height: 6),
+          Text(modes[chosen]!.$2, style: t.textTheme.bodySmall),
+          if (perf['step'] != null) ...[
+            const SizedBox(height: 6),
+            PerfStepLine(perf: perf),
+          ],
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Step down automatically when the app uses too much processor'),
+            subtitle: Text('Checked once a second. Each step is noted in Health, with an Undo, and the setting comes back by itself '
+                'after ten quiet minutes. Never higher than your choice.', style: t.textTheme.bodySmall),
+            value: st['perf_auto'] != false,
+            onChanged: (v) => save({'perf_auto': v}),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Light on battery saver'),
+            subtitle: Text('While Windows battery saver is on, Panchasutra runs as Light.', style: t.textTheme.bodySmall),
+            value: st['perf_battery_light'] != false,
+            onChanged: (v) => save({'perf_battery_light': v}),
+          ),
+          Text('In every mode the scanner runs below your other programs, so they get the processor first, and it pauses '
+              'what you cannot see: a minimised window, the tray, a hidden section.', style: t.textTheme.bodySmall),
+        ]),
+      ),
+    );
+  }
+}
+
+/// "Light (automatic, until 14:05) · Undo": the watchdog's step, with the way back to your own setting.
+class PerfStepLine extends StatelessWidget {
+  const PerfStepLine({super.key, required this.perf, this.dense = false});
+  final Map<String, dynamic> perf;
+  final bool dense;
+
+  static String label(Map<String, dynamic> perf) {
+    final step = '${perf['step'] ?? ''}';
+    final name = step.startsWith('light') ? 'Light' : step == 'balanced' ? 'Balanced' : step;
+    final until = perf['until'] is num
+        ? DateTime.fromMillisecondsSinceEpoch(((perf['until'] as num) * 1000).round()).toLocal()
+        : null;
+    final at = until == null ? '' : ', until ${until.hour.toString().padLeft(2, '0')}:${until.minute.toString().padLeft(2, '0')}';
+    return '$name (automatic$at)${step.endsWith('+cap') ? ', Market Lab paused' : ''}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.read(context);
+    final t = Theme.of(context);
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(Icons.speed, size: dense ? 14 : 16, color: Palette.warn),
+      const SizedBox(width: 4),
+      Flexible(child: Text(label(perf), style: t.textTheme.bodySmall, overflow: TextOverflow.ellipsis)),
+      TextButton(
+        onPressed: () async {
+          await app.engine.post('/api/ps/perf/undo', {}).catchError((_) => <String, dynamic>{});
+          await app.refresh();
+        },
+        child: const Text('Undo'),
+      ),
+    ]);
+  }
+}
+
 class _AppearanceCard extends StatelessWidget {
   const _AppearanceCard();
 

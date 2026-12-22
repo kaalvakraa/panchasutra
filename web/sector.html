@@ -620,14 +620,15 @@ async function mload() {
       localization: {timeFormatter: t => new Date(t * 1000).toLocaleString("en-IN", {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"})}});
     MS = MC.addCandlestickSeries({upColor: "#22a05a", downColor: "#dc3f54", borderVisible: false, wickUpColor: "#22a05a", wickDownColor: "#dc3f54"});
     MV = MC.addLineSeries({color: "#2563eb", lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false});
-    new ResizeObserver(() => MC.applyOptions({width: $("mc").clientWidth, height: $("mc").clientHeight})).observe($("mc"));
-    requestAnimationFrame(mover);
+    new ResizeObserver(() => { MC.applyOptions({width: $("mc").clientWidth, height: $("mc").clientHeight}); moverNow(); }).observe($("mc"));
+    // the overlay is redrawn when the chart moves, the mouse moves or the data changes, not every frame
+    MC.timeScale().subscribeVisibleLogicalRangeChange(moverNow); MC.subscribeCrosshairMove(moverNow);
   }
   TR = null; SMK = []; MS.setMarkers([]);
   MS.setData(d.candles.map(({volume, ...c}) => c));
   MS.priceScale().applyOptions({autoScale: true}); MC.priceScale("right").applyOptions({autoScale: true});
   const n = d.candles.length; MC.timeScale().setVisibleLogicalRange({from: Math.max(0, n - ({"1m": 220, "3m": 200, "5m": 150, "15m": 130, "30m": 130, "60m": 120, "2h": 120, "4h": 120, "1d": 200, "1wk": 160, "1mo": 120}[MTF] || 150)), to: n + 6});
-  mprice(d.ltp, d.prev); mlayers(); mlevels(); tload(); rload();
+  mprice(d.ltp, d.prev); mlayers(); mlevels(); tload(); rload(); moverNow();
 }
 function mprice(l, p) { if (l == null) return; const c = p ? (l / p - 1) * 100 : null; $("mprice").innerHTML = `${rs(l)} <span class="${cls(c)}">${pc(c)}</span>`; }
 window.addEventListener("rt", e => { const k = e.detail[MSYM]; if (k && MSYM && $("modal").style.display === "flex") mlive({ltp: k.ltp}); });
@@ -641,7 +642,7 @@ async function mlive(given) {
     else if (MTF === "1d") { if (day(now) !== day(last.time)) return; b = last.time; }      // today's daily candle only
     else { const sec = {"1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "60m": 3600, "2h": 7200, "4h": 14400}[MTF], off = 13500 % sec; b = Math.floor((now - off) / sec) * sec + off; }
     if (b > last.time) MD.candles.push({time: b, open: q.ltp, high: q.ltp, low: q.ltp, close: q.ltp}); else { last.high = Math.max(last.high, q.ltp); last.low = Math.min(last.low, q.ltp); last.close = q.ltp; }
-    const c = MD.candles.at(-1); MS.update({time: c.time, open: c.open, high: c.high, low: c.low, close: c.close}); mprice(q.ltp, MD.prev); } catch (e) {}
+    const c = MD.candles.at(-1); MS.update({time: c.time, open: c.open, high: c.high, low: c.low, close: c.close}); mprice(q.ltp, MD.prev); moverNow(); } catch (e) {}
 }
 let PL = [];
 function mlayers() {
@@ -663,8 +664,10 @@ function mover() {
     if (LAY.fvg) (ch.fvgs || []).forEach(z => zone(z, "rgba(124,92,230,.14)", "#7c5ce6", `FVG ${z.lo}–${z.hi} · ${z.status}`));
     tdraw(x, pw);
     x.restore(); }
-  requestAnimationFrame(mover);
 }
+let MOVQ = 0;
+function moverNow() { if (!MOVQ && $("modal").style.display === "flex") MOVQ = requestAnimationFrame(() => { MOVQ = 0; mover(); }); }
+setInterval(moverNow, 1000);               // a safety net for anything that moved without telling us
 function mlevels() {
   const r = MD.read; if (!r) { $("mlv").innerHTML = '<div class="muted">Not enough bars for a read.</div>'; $("mev").innerHTML = ""; return; }
   const st = r.structure.last, lq = r.liquidity || {};
@@ -741,6 +744,7 @@ function tmarks() {
 function tdraw(x, pw) {
   if (!LAY.trades || !TR || !TR.trades || !MS || TR.sym !== MSYM) return;
   const ts = MC.timeScale(), now = performance.now(), grow = Math.min(1, (now - TT0) / 520), ease = 1 - Math.pow(1 - grow, 3);
+  if (grow < 1) requestAnimationFrame(moverNow);  // frames only while the trades grow in
   const st = TR.state;
   if (st && st.state === "FORMING") {          // the setup is ready: show where it would trigger
     [[st.trigger, "#2563eb", `BUY ABOVE ${st.trigger} · ${st.dist_pct}% away`], [st.stop, "#dc2626", `STOP ${st.stop}`], [st.target, "#16a34a", `TARGET ${st.target} (3R)`]].forEach(([p, col, lab]) => {

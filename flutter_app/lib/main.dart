@@ -18,6 +18,7 @@ import 'screens/health.dart';
 import 'screens/settings.dart';
 import 'scroll.dart';
 import 'shortcuts.dart';
+import 'presence.dart';
 import 'state.dart';
 import 'theme.dart';
 import 'tray.dart';
@@ -128,6 +129,8 @@ class _StartUpState extends State<StartUp> {
       );
       final a = AppState(e)..start();
       tray = AppTray(a, navigatorKey)..start();
+      AppPresence.instance.start(e);                       // one visibility state for the screens, web views and engine
+      AppPresence.value.addListener(() => a.hidden = !AppPresence.shown);
       if (mounted) setState(() => app = a);
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
@@ -415,6 +418,11 @@ class StatusBar extends StatelessWidget {
                 style: t.textTheme.bodySmall?.copyWith(color: err != null ? t.colorScheme.error : null),
               ),
             ),
+            if ((s['perf'] as Map?)?['step'] != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 16),
+                child: PerfStepLine(perf: Map<String, dynamic>.from(s['perf'] as Map), dense: true),
+              ),
             for (final j in jobs.take(2))
               Flexible(
                 child: Padding(

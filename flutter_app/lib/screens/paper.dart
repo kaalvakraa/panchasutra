@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../presence.dart';
 import '../scroll.dart';
 import '../state.dart';
 import '../theme.dart';
@@ -41,7 +42,9 @@ class _PaperScreenState extends State<PaperScreen> {
       _timer = null;
       if (on) {
         WidgetsBinding.instance.addPostFrameCallback((_) => load());
-        _timer = Timer.periodic(const Duration(seconds: 1), (_) => load());
+        _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+          if (AppPresence.shown) load();                     // nothing while the window is hidden
+        });
       }
     }
   }
@@ -196,7 +199,7 @@ class _PaperScreenState extends State<PaperScreen> {
         child: error != null && d == null
             ? Message(error!, error: true, onRetry: load)
             : ScrollArea(
-                builder: (_, sc) => ListView(controller: sc, padding: const EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, Gap.xl), children: [
+                builder: (_, sc) => _lazyList(sc, [
                   Wrap(spacing: Gap.sm, runSpacing: Gap.sm, children: [
                     _Money('Today', tot['day'] as num?, big: true),
                     _Money('Open trades', tot['unrealized'] as num?),
@@ -552,3 +555,10 @@ Future<Map<String, dynamic>?> paperMoneyDialog(BuildContext context, Map s, Stri
   return out;
 }
 
+/// A list that builds only the parts on screen (the Paper section refreshes every second while it is shown).
+Widget _lazyList(ScrollController sc, List<Widget> items) => ListView.builder(
+      controller: sc,
+      padding: const EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, Gap.xl),
+      itemCount: items.length,
+      itemBuilder: (_, i) => items[i],
+    );

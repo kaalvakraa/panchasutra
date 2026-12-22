@@ -307,7 +307,7 @@ class Fake {
 }
 
 Future<(AppState, Fake)> pumpApp(WidgetTester t) async {
-  UiState.reset();   // each test starts as a first run: Market Lab, nothing folded
+  UiState.reset();   // each test starts as a first run: Top 10, nothing folded
   t.view.physicalSize = const Size(1500, 1000);
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
@@ -543,7 +543,7 @@ void main() {
     expect(find.text('Dark'), findsOneWidget);                     // still on the same screen, at the same place
     final brand = t.widget<Icon>(find.byIcon(Icons.settings).last);
     expect(brand.color ?? Palette.accent, isNot(Shades.light.accent));
-    await t.tap(find.text('Light'));
+    await t.tap(find.text('Light').last);                          // the Appearance card's (Performance has a Light too)
     await t.pumpAndSettle();
     expect(back(), Shades.light.bg);
   });
@@ -819,7 +819,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 300));
     await t.pumpAndSettle();
     expect(find.text('TATAMOTORS'), findsOneWidget);
-    expect(find.text('Paper trade'), findsOneWidget);
+    expect(find.text('Paper trade'), findsWidgets);                 // the search's, over Top 10 (the first section now)
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pumpAndSettle();
     expect(find.text('Search a stock by name or symbol'), findsNothing);

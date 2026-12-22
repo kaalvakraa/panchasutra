@@ -9,6 +9,7 @@ import 'package:screen_retriever/screen_retriever.dart' show screenRetriever;
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'presence.dart';
 import 'state.dart';
 import 'ui_state.dart';
 
@@ -112,6 +113,7 @@ class AppTray with WindowListener, TrayListener {
     }
     await windowManager.hide();
     _hidden = true;
+    AppPresence.instance.tray = true;
     _watch ??= Timer.periodic(const Duration(seconds: 30), (_) {
       if (_hidden && !_stay) _quit();
     });
@@ -137,6 +139,7 @@ class AppTray with WindowListener, TrayListener {
 
   Future<void> _open() async {
     _hidden = false;
+    AppPresence.instance.tray = false;
     await windowManager.show();
     await windowManager.focus();
   }

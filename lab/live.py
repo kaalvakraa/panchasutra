@@ -208,6 +208,12 @@ def run(log=print):
             if now.weekday() < 5 and mins >= 960 and last_extend != now.date():
                 last_extend = now.date()
                 syms = [s for s in sorted(p.stem for p in (B.ROOT / "5m").glob("*.pkl"))]
+                try:                                  # F11: the scanner's 16:15 refresh owns its stocks' daily data (the same
+                    from ps import data as PSD        # files): only what it does not cover (the indices, others) is extended here
+                    owned = set(PSD.universe()["cash"])
+                    syms = [s for s in syms if s not in owned]
+                except Exception:
+                    pass
                 log(f"extending 5-minute history for {len(syms)} symbols")
                 from ps import cpu
                 with cpu.job("lab.history", "background"):

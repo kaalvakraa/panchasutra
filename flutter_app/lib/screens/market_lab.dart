@@ -9,11 +9,25 @@ import 'package:webview_windows/webview_windows.dart';
 
 import '../api.dart';
 import '../appearance.dart';
+import '../presence.dart';
 import '../state.dart';
 import '../ui_state.dart';
 import '../widgets.dart';
 
 /// WebView2, shared by Market Lab and the stock window.
+/// Suspend or resume a page viewer, and tell the page (inside the app's WebView2 `document.hidden` never changes,
+/// so web/polish.js listens for __psHidden to stop its timers, streams and drawing loops). Failures are logged:
+/// WebView2 refuses to suspend a viewer it still thinks is visible.
+Future<void> webShow(WebviewController c, bool on, String what) async {
+  try {
+    if (on) await c.resume();
+    await c.executeScript('window.__psHidden && window.__psHidden(${on ? 'false' : 'true'})');
+    if (!on) await c.suspend();
+  } catch (e) {
+    debugPrint('$what: could not ${on ? 'resume' : 'suspend'} the page viewer: $e');
+  }
+}
+
 class WebSetup {
   /// The page viewer is a Windows-only native view; widget tests have no such view, so they skip it.
   static bool get available => Platform.isWindows && !Platform.environment.containsKey('FLUTTER_TEST');
@@ -59,6 +73,8 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
   void initState() {
     super.initState();
     Appearance.dark.addListener(_restyle);
+    AppPresence.value.addListener(_update);
+    AppPresence.stockWindowsOpen.addListener(_update);
     if (useWebView) WidgetsBinding.instance.addPostFrameCallback((_) => _start());
   }
 
@@ -88,8 +104,8 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
       }));
       final last = UiState.get<String>('lab_path');
       await c.loadUrl(await app.engine.signedUrl(last != null && last.startsWith('/') && !last.startsWith('//') ? last : widget.path));
-      if (!_shown) await c.suspend().catchError((Object _) {});
       if (mounted) setState(() => web = c);
+      if (!_shown) await webShow(c, false, 'Market Lab');
     } catch (e) {
       if (mounted) {
         setState(() => error = 'Market Lab needs Microsoft Edge WebView2, which is part of Windows 10 and 11. '
@@ -98,24 +114,34 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
     }
   }
 
-  /// Market Lab sits in a stack with the other sections. When another section is in front, the page viewer is
-  /// suspended (its timers and polls stop, and it uses no processor time); it resumes when Market Lab is shown.
-  bool _shown = true;
+  /// Market Lab sits in a stack with the other sections. While another section is in front, the window is
+  /// minimised, locked or in the tray, or a stock window covers it, the page viewer is suspended (its timers and
+  /// polls stop, and it uses no processor time); it resumes when Market Lab can be seen again.
+  bool _shown = true, _front = true, _paused = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final shown = TickerMode.valuesOf(context).enabled;
+    _front = TickerMode.valuesOf(context).enabled;
+    // the watchdog's last step (the app kept using too much processor even in Light): Market Lab waits, with a Resume
+    _paused = (AppScope.of(context).status['perf'] as Map?)?['step'] == 'light+cap';
+    _update();
+  }
+
+  void _update() {
+    final shown = _front && !_paused && AppPresence.shown && AppPresence.stockWindowsOpen.value == 0;
+    AppPresence.instance.lab = _front && AppPresence.shown;     // the engine keeps Market Lab's analytics running meanwhile
     if (shown == _shown) return;
     _shown = shown;
     final c = web;
-    if (c == null) return;
-    (shown ? c.resume() : c.suspend()).catchError((Object _) {});
+    if (c != null) webShow(c, shown, 'Market Lab');
   }
 
   @override
   void dispose() {
     Appearance.dark.removeListener(_restyle);
+    AppPresence.value.removeListener(_update);
+    AppPresence.stockWindowsOpen.removeListener(_update);
     for (final s in subs) {
       s.cancel();
     }
@@ -159,6 +185,37 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
       body = const Center(child: SizedBox(width: 260, child: LinearProgressIndicator()));
     } else {
       body = Webview(c);
+    }
+    if (_paused) {
+      body = Stack(children: [
+        Positioned.fill(child: body),
+        Positioned.fill(
+          child: ColoredBox(
+            color: t.colorScheme.surface.withValues(alpha: 0.85),
+            child: Center(
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text('Paused to save processor', style: t.textTheme.titleMedium),
+                    const SizedBox(height: 6),
+                    Text('The app kept using too much of the computer, so Market Lab waits for now.', style: t.textTheme.bodySmall),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () async {
+                        final a = AppScope.read(context);
+                        await a.engine.post('/api/ps/perf/undo', {}).catchError((_) => <String, dynamic>{});
+                        await a.refresh();
+                      },
+                      child: const Text('Resume'),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ]);
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       bar,

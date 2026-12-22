@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:webview_windows/webview_windows.dart';
 
 import 'api.dart';
+import 'presence.dart';
 import 'appearance.dart';
 import 'screens/market_lab.dart';
 import 'state.dart';
@@ -20,11 +21,15 @@ import 'widgets.dart';
 Future<void> openStockWindow(BuildContext context, String symbol, {String? sub, String? strat, String? tf}) {
   final engine = AppScope.read(context).engine;   // dialogs sit above the app's scope, so the engine is handed over
   engine.post('/api/ps/live/focus', {'window': symbol}).catchError((_) => <String, dynamic>{});   // stream it first
+  AppPresence.stockWindowsOpen.value++;                    // Market Lab underneath is suspended meanwhile
   return showDialog<void>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.55),
     builder: (_) => StockWindow(engine: engine, symbol: symbol, sub: sub, strat: strat, tf: tf),
-  ).whenComplete(() => engine.post('/api/ps/live/focus', {'window': null}).catchError((_) => <String, dynamic>{}));
+  ).whenComplete(() {
+    AppPresence.stockWindowsOpen.value = (AppPresence.stockWindowsOpen.value - 1).clamp(0, 99);
+    engine.post('/api/ps/live/focus', {'window': null}).catchError((_) => <String, dynamic>{});
+  });
 }
 
 /// The stock window's page on the engine (path and query; opened through a one-time sign-in code).
@@ -62,7 +67,19 @@ class _StockWindowState extends State<StockWindow> {
   @override
   void initState() {
     super.initState();
+    AppPresence.value.addListener(_presence);
     if (WebSetup.available) WidgetsBinding.instance.addPostFrameCallback((_) => _start());
+  }
+
+  /// Minimised, locked or in the tray: the page is suspended (its timers, its live candle and its drawing stop);
+  /// back on screen it resumes and catches up.
+  bool _awake = true;
+  void _presence() {
+    final c = web;
+    final on = AppPresence.shown;
+    if (c == null || on == _awake) return;
+    _awake = on;
+    webShow(c, on, 'stock window');
   }
 
   Future<void> _start() async {
@@ -105,6 +122,7 @@ class _StockWindowState extends State<StockWindow> {
     for (final s in subs) {
       s.cancel();
     }
+    AppPresence.value.removeListener(_presence);
     if (StockWindow.testController == web) StockWindow.testController = null;
     web?.dispose();
     super.dispose();

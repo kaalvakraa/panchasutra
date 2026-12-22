@@ -2,7 +2,8 @@
 
 The Panchasutra app (the Flutter front end in flutter_app/) starts this program in the background and talks to
 it at http://127.0.0.1:<port>/api/... . Keeping the scans in their own program means the app window never
-waits for them, so it stays smooth while a scan or a history download runs.
+waits for them, so it stays smooth while a scan or a history download runs. The engine also runs below normal
+priority (ps/cpu.py), so the programs you are using get the processor first.
 
     python engine.py [--port 8810] [--parent-pid PID]
 
@@ -125,6 +126,7 @@ def main(argv=None):
     app.PORT = BR.PORT = port                            # the callback address shown in Settings is the real one
     stage("Loading stock lists and starting Market Lab", 50)
     srv = app.serve(port, scanner_only=a.scanner_only)
+    cpu.start_watchdog(parent=a.parent_pid or None, log=lambda m: print(m, flush=True))   # steps down when the app runs hot
     stage("Ready", 100, port=port, token=app.TOKEN, preferred_port=8810)
     print(f"{APP} engine running at http://127.0.0.1:{port}", flush=True)
     srv.serve_forever()
