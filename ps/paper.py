@@ -322,9 +322,9 @@ def _an():
         return None
 
 
-def broker_quote(sym):
+def broker_quote(sym, _checked=False):
     AN = _an()
-    if AN is None or not AN.enabled():
+    if AN is None or not (_checked or AN.enabled()):
         return None
     v = AN.HUB.get(sym)
     if not v or not v.get("ltp"):
@@ -432,11 +432,25 @@ def watch(sym):
     _WATCH[sym] = _now()
 
 
+_CLOSE = {}                  # symbol -> (time, last-close quote): the stored bars change a few times a day at most
+CLOSE_TTL = 60.0
+
+
+def _last_close_cached(sym, now):
+    hit = _CLOSE.get(sym)
+    if hit is None or now - hit[0] > CLOSE_TTL:
+        hit = _CLOSE[sym] = (now, _last_close(sym))
+    return hit[1]
+
+
 def quotes(symbols):
-    """Prices for many stocks at once, without asking any website (for the scan screens, every second)."""
-    out = {}
+    """Prices for many stocks at once, without asking any website (for the scan screens and the push channel, which
+    asks four times a second). Whether a broker is on is checked once per call, and last-close prices (read from the
+    stored bars, a file look-up each) are kept for a minute."""
+    AN, now, out = _an(), _now(), {}
+    live = AN is not None and AN.enabled()
     for s in symbols[:600]:
-        q = broker_quote(s) or _QUOTES.get(s) or _last_close(s)
+        q = (broker_quote(s, _checked=True) if live else None) or _QUOTES.get(s) or _last_close_cached(s, now)
         if q:
             out[s] = _public_quote(q)
     return out

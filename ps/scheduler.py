@@ -54,7 +54,35 @@ def priority(u):
     return fno + [x for x in u["cash"] if x not in set(fno)]
 
 
+_RANKED = {}       # what -> (latest scan ids, list): the rankings below change only when a new scan is saved
+
+
+def _latest_ids():
+    out = []
+    for k in ("intraday", "eod"):
+        try:
+            x = S.scans(k, 1)
+            out.append(x[0]["id"] if x else None)
+        except Exception:
+            out.append(None)
+    return (M.now_ist().date(), *out)
+
+
+def _ranked(what, fn):
+    key = _latest_ids()
+    hit = _RANKED.get(what)
+    if hit and hit[0] == key:
+        return list(hit[1])
+    v = fn()
+    _RANKED[what] = (key, v)
+    return list(v)
+
+
 def stream_priority():
+    return _ranked("stream", _stream_priority)
+
+
+def _stream_priority():
     """Which stocks get your broker's live stream first (after the indices and your own list): the latest top 10
     of the end-of-day and intraday scores, today's intraday hits, the stocks one condition short of an intraday
     filter (nearest a trigger), then F&O stocks, then the rest. The broker reads
@@ -89,7 +117,7 @@ def _start_feed(log):
     from . import score as SCORE
     from .feed import runtime as RT
 
-    def top10():
+    def _top10():
         out = []
         for kind in ("intraday", "eod"):
             try:
@@ -97,6 +125,9 @@ def _start_feed(log):
             except Exception:
                 pass
         return out
+
+    def top10():
+        return _ranked("top10", _top10)
 
     def hits():
         try:

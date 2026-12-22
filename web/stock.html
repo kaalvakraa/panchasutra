@@ -381,7 +381,7 @@ async function loadChart() {
   const d = await (await fetch(`/api/sm/chart?sym=${encodeURIComponent(MSYM)}&tf=${MTF}`)).json();
   if (d.error) { $("mlv").innerHTML = `<div class="down">${esc(d.error)}</div>`; return; }
   MD = d;
-  if (!KC.ready) { KC.open($("mc"), C); KC.levels(tlevels); requestAnimationFrame(over); }
+  if (!KC.ready) { KC.open($("mc"), C); KC.levels(tlevels); overWatch(); over(); }
   TR = null; SMK = []; MARKS = [];
   KC.load(MSYM, MTF, d.candles);
   const n = d.candles.length; KC.view(Math.max(0, n - ({"1m": 220, "3m": 200, "5m": 150, "15m": 130, "30m": 130, "60m": 120, "2h": 120, "4h": 120, "1d": 200, "1wk": 160, "1mo": 120}[MTF] || 150)), n + 6);
@@ -414,7 +414,39 @@ function layers() {
   const lq = r.liquidity || {};
   if (LAY.liquidity) [["pdh", "PDH", "#c05621"], ["pdl", "PDL", "#c05621"], ["or_hi", "Opening range", "#6b7385"], ["or_lo", "", "#6b7385"]].forEach(([k, t, c]) => { if (lq[k] != null) PL.push(KC.line(lq[k], {color: c, dash: true, title: t})); });
 }
+// The overlay (zones, trades, marks) is redrawn only when something it shows has moved: the chart's size, scroll or
+// zoom, the last price, the layers, the trades. A redraw every frame kept the page, WebView2 and the app's window
+// repainting 60 times a second while nothing changed.
+const OV = {key: "", until: 0, raf: 0, watching: false};
+function ovKey() {
+  if (!(MD && KC.ready && $("modal").style.display === "flex")) return "off";
+  const r = KC.range(), last = MD.candles.at(-1) || {};
+  return [$("mcw").clientWidth, $("mcw").clientHeight, devicePixelRatio, KC.width(), KC.height(), r.realFrom, r.realTo, KC.xi(0), KC.y(last.close),
+          last.close, MD.candles.length, JSON.stringify(LAY), TR && TR.sym, TR && TR.trades && TR.trades.length, TR && TR.state && TR.state.state,
+          MARKS.length, SMK.length, typeof PINE === "object" ? [...PINE.on].join() + ":" + Object.keys(PINE.res || {}).length : ""].join("|");
+}
+// One frame is asked for when something may have moved (a drag, the wheel, a resize, new candles, layers, trades);
+// a check once a second catches anything else. While an animation runs (a trade growing in, the AI's pulsing label)
+// frames keep coming until it ends.
 function over() {
+  if (OV.raf) return;
+  OV.raf = requestAnimationFrame(() => {
+    OV.raf = 0;
+    const k = ovKey(), now = performance.now();
+    if (k !== OV.key || now <= OV.until) { OV.key = k; overDraw(); }
+    if (performance.now() <= OV.until) over();
+  });
+}
+function overWatch() {
+  if (OV.watching) return;
+  OV.watching = true;
+  const box = $("mcw");
+  ["pointerdown", "pointermove", "wheel", "pointerup"].forEach(t => box.addEventListener(t, over, {passive: true, capture: true}));
+  new ResizeObserver(over).observe(box);
+  ["load", "update", "view", "setType", "levels"].forEach(f => { const g = KC[f]; if (typeof g === "function") KC[f] = function () { const r = g.apply(this, arguments); over(); return r; }; });
+  setInterval(() => { if (ovKey() !== OV.key) over(); }, 1000);
+}
+function overDraw() {
   const cv = $("mo"), w = $("mcw"), dpr = devicePixelRatio || 1, W = w.clientWidth, Hh = w.clientHeight;
   if (cv.width !== W * dpr || cv.height !== Hh * dpr) { cv.width = W * dpr; cv.height = Hh * dpr; cv.style.width = W + "px"; cv.style.height = Hh + "px"; }
   const x = cv.getContext("2d"); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, Hh);
@@ -429,7 +461,6 @@ function over() {
     markdraw(x, pw);
     x.restore();
   }
-  requestAnimationFrame(over);
 }
 function levels() {
   const r = MD.read; if (!r) { $("mlv").innerHTML = '<div class="muted">Not enough bars for a read.</div>'; $("mev").innerHTML = ""; return; }
@@ -519,6 +550,7 @@ function tmarks() {
 function tdraw(x, pw) {
   if (!LAY.trades || !TR || !TR.trades || !KC.ready || TR.sym !== MSYM) return;
   const now = performance.now(), grow = Math.min(1, (now - TT0) / 520), ease = 1 - Math.pow(1 - grow, 3);
+  if (grow < 1) { OV.until = Math.max(OV.until, TT0 + 560); over(); }
   const st = TR.state;
   if (st && st.state === "FORMING") {          // the setup is ready: show where it would trigger
     [[st.trigger, "#2563eb", `BUY ABOVE ${st.trigger} · ${st.dist_pct}% away`], [st.stop, "#dc2626", `STOP ${st.stop}`], [st.target, "#16a34a", `TARGET ${st.target} (3R)`]].forEach(([p, col, lab]) => {

@@ -354,6 +354,104 @@ def sweep(symbols, bars_fn, now=None, stored_fn=None, fetch=None):
               source="broker", now=t)
     return {"gaps": holes, "apart": apart}
 
+def gaps_raw(minutes, now, min_gap=3):
+    """gaps() on today's 1-minute bar starts as epoch seconds (sorted), without building a table: [(start epoch, minutes)]."""
+    if not len(minutes):
+        return []
+    m = np.asarray(minutes, dtype=np.int64)
+    day0 = (int(m[-1]) + 19800) // 86400 * 86400 - 19800
+    end = min(int(now) // 60 * 60, day0 + 15 * 3600 + 29 * 60)
+    m = m[m <= end]
+    if not len(m):
+        return []
+    out = []
+    step = np.diff(m) // 60 - 1                  # missing minutes between two bars
+    for i in np.flatnonzero(step >= min_gap):
+        out.append((int(m[i]) + 60, int(step[i])))
+    tail = (end - int(m[-1])) // 60              # minutes missing after the last bar, up to `end`
+    if tail >= min_gap and tail - 1 > min_gap:
+        out.append((int(m[-1]) + 60, int(tail)))
+    return out
+
+
+def _closes5(minutes, closes):
+    """5-minute closes (the last 1-minute close in each 5-minute slot from 09:15) from raw 1-minute bars: {slot start: close}."""
+    out = {}
+    for t, c in zip(minutes, closes):
+        off = (t + 19800) % 86400 - 33300
+        out[t - off % 300] = c
+    return out
+
+
+_STORED5 = {}         # symbol -> (stored table, {slot start epoch: close} for its last day): today's stored closes, cut once
+
+
+def _stored_closes(sym, stored):
+    hit = _STORED5.get(sym)
+    if hit is not None and hit[0] is stored:
+        return hit[1]
+    d = {}
+    if stored is not None and len(stored):
+        idx = stored.index
+        last_day = idx[-1].normalize()
+        part = stored[idx >= last_day]
+        d = dict(zip((int(x.timestamp()) for x in part.index), part["close"].to_numpy(dtype=float).tolist()))
+    _STORED5[sym] = (stored, d)
+    return d
+
+
+def sweep_raw(symbols, raw_fn, now=None, stored_fn=None, fetch=None):
+    """sweep() without tables: raw_fn(sym) -> (sorted minute starts, closes) of today's live 1-minute bars. The same
+    checks (gaps refilled from Yahoo, spot checks, broker against Yahoo closes), about 20 times cheaper."""
+    if not on():
+        return {"gaps": [], "apart": []}
+    from . import data as D
+    t = now if now is not None else time.time()
+    stored_fn = stored_fn or (lambda s: D._load(s, "5m"))
+    holes, apart = [], []
+    for s in symbols:
+        mins, closes = raw_fn(s)
+        if not mins:
+            continue
+        if gaps_raw(mins, t):
+            holes.append(s)
+        try:
+            st = _stored_closes(s, stored_fn(s))
+        except Exception:
+            st = {}
+        lv5 = _closes5(mins, closes)
+        if len(lv5) < 2 or not st:
+            continue
+        slots = sorted(lv5)[:-1]                           # the forming candle is left out
+        both = [k for k in slots if k in st][-12:]
+        if len(both) < 3:
+            continue
+        diff = float(np.median([abs(lv5[k] / st[k] - 1) for k in both]))
+        cur = SUSPECT.get(s, {}).get("why", "")
+        if diff > APART:
+            apart.append(s)
+            if not cur.startswith("broker and Yahoo"):
+                mark_suspect(s, f"broker and Yahoo prices differ by {diff:.1%}", now=t, until=t + 3600)
+                event("sources_apart", f"{s}: the broker's candles differ from Yahoo's by {diff:.1%}",
+                      "marked its signals as suspect until they agree again", symbol=s, source="broker", now=t)
+        elif cur.startswith("broker and Yahoo"):
+            clear_suspect(s)
+            event("sources_agree", f"{s}: the broker's and Yahoo's candles agree again", "cleared the suspect mark",
+                  symbol=s, level="info", now=t)
+    asked = refill(holes, now=t, fetch=fetch)
+    syms = sorted(symbols)
+    if syms:
+        i = _SPOT["i"] % len(syms)
+        spot = (syms[i:] + syms[:i])[:SPOT]
+        _SPOT["i"] = i + SPOT
+        refill([x for x in spot if x not in holes], now=t, fetch=fetch)
+    if asked:
+        event("gaps_found", f"today's live candles have gaps for {len(asked)} stock{'s' if len(asked) > 1 else ''}"
+              f" ({', '.join(asked[:5])}{'…' if len(asked) > 5 else ''})", "asked Yahoo for their candles to fill them",
+              source="broker", now=t)
+    return {"gaps": holes, "apart": apart}
+
+
 def gaps(live_1m, now, min_gap=3):
     """Runs of at least `min_gap` missing minutes inside today's live candles, up to `now`: [(start, minutes)]."""
     if live_1m is None or not len(live_1m):

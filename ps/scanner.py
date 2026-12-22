@@ -53,11 +53,29 @@ def seal_grace(cfg=None):
     return float(cfg.get("seal_grace", 20))
 
 
+_SET = {"key": None, "d": None, "looked": 0.0}
+SETTINGS_LOOK_EVERY = 1.0      # seconds between two looks at the file for a change made outside the app
+
+
 def settings():
-    try:
-        return {**DEFAULTS, **json.loads(SETTINGS.read_text())}
-    except Exception:
-        return dict(DEFAULTS)
+    """The scan settings. Read from disk only when the file has changed, and looked at no more than once a second:
+    the live feed asks for them with every price (through heal.on()), hundreds of times a second."""
+    now = time.monotonic()
+    d = _SET["d"]
+    if d is None or now - _SET["looked"] >= SETTINGS_LOOK_EVERY or _SET["key"] is None or _SET["key"][0] != str(SETTINGS):
+        try:
+            st = SETTINGS.stat()
+            key = (str(SETTINGS), st.st_mtime_ns, st.st_size)
+        except OSError:
+            key = (str(SETTINGS), None)
+        if d is None or key != _SET["key"]:
+            try:
+                d = {**DEFAULTS, **json.loads(SETTINGS.read_text())} if key[1] is not None else dict(DEFAULTS)
+            except Exception:
+                d = dict(DEFAULTS)
+            _SET.update(key=key, d=d)
+        _SET["looked"] = now
+    return dict(d)                 # a copy: callers may change what they get
 
 
 def save_settings(changes):
@@ -66,6 +84,7 @@ def save_settings(changes):
         if k in changes:
             s[k] = changes[k]
     SETTINGS.write_text(json.dumps(s, indent=1))
+    _SET.update(d=None)            # read again at the next question
     return s
 
 

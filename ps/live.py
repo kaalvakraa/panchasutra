@@ -119,6 +119,19 @@ def bars_1m(sym, final_only=False, now=None):
     return df
 
 
+def raw_bars(sym, final_only=False, now=None):
+    """(sorted minute starts, closes) of today's bars, without a table (the minute's self-healing sweep reads these)."""
+    with _LOCK:
+        d = BARS.get(sym)
+        if not d:
+            return [], []
+        items = sorted(d.items())
+    if final_only:
+        cut = (now if now is not None else time.time()) - 60 - GRACE
+        items = [kv for kv in items if kv[0] <= cut]
+    return [k for k, _ in items], [v[3] for _, v in items]
+
+
 def active():
     """True when your broker feed is connected and sending prices (and, with self-healing on, has not gone silent)."""
     from . import heal as HEAL
@@ -192,7 +205,7 @@ def run(log=print, every=0.5):
                     HEAL.watch(snapshot=AN.snapshot(), market_open=True)
                 if time.time() - last_sweep > 60:
                     last_sweep = time.time()
-                    HEAL.sweep(symbols(), bars_1m)
+                    HEAL.sweep_raw(symbols(), raw_bars)
                 if time.time() - last_save > 60:
                     _save()
                     last_save = time.time()

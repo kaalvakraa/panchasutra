@@ -305,9 +305,9 @@ liveCandle = async function (given) {
 };
 
 // background colours (bgcolor) and the AI's suggested levels, drawn on the chart's overlay
-const _over = over;
-over = function () {
-  _over();
+const _overDraw = overDraw;
+overDraw = function () {
+  _overDraw();
   if (!MD || !KC.ready) return;
   const x = $("mo").getContext("2d"), pw = KC.width(), H = KC.height();
   x.save(); x.beginPath(); x.rect(0, 0, pw, H); x.clip();
@@ -324,6 +324,7 @@ over = function () {
       x.setLineDash([6, 4]); x.strokeStyle = col; x.lineWidth = 1.2; x.beginPath(); x.moveTo(pw * .55, y); x.lineTo(pw, y); x.stroke(); x.setLineDash([]);
       x.font = "700 10px JetBrains Mono, monospace"; const w = x.measureText(lab).width + 10;
       x.globalAlpha = .6 + .4 * Math.abs(Math.sin(now / 500)); x.fillStyle = col; x.fillRect(pw * .55, y - 15, w, 14); x.globalAlpha = 1;
+      OV.until = Math.max(OV.until, now + 100); over();  // the label pulses while a signal is on
       x.fillStyle = "#fff"; x.textBaseline = "middle"; x.fillText(lab, pw * .55 + 5, y - 8);
     });
   }
