@@ -264,6 +264,7 @@ class job:
         t = time.perf_counter()
         while INTERACTIVE["n"] and time.perf_counter() - t < INTERACTIVE_PAUSE:
             time.sleep(0.05)
+        self.paused = getattr(self, "paused", 0.0) + (time.perf_counter() - t)
         if self.cls == "background" and not self.nested and _SLOTS["periodic_waiting"]:
             self._give()                         # a scan is due: it goes first, this resumes after it
             self._take()
@@ -283,6 +284,7 @@ class job:
         s["wall_s"] = round(s["wall_s"] + wall, 3)
         s["last_ms"] = int(cpu_s * 1000)
         s["max_ms"] = max(s["max_ms"], s["last_ms"])
+        s["paused_s"] = round(s.get("paused_s", 0.0) + getattr(self, "paused", 0.0), 3)   # stepped aside for the screen
         if not self.nested:
             try:
                 threading.current_thread().name = self._old

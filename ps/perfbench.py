@@ -361,6 +361,12 @@ def run(name, sc, seed_dir, out_dir, secs, warm, n, exe=None, compete=False, pro
                      "prices": len(cl.delay_recv)},
             "client_errors": cl.stats["errors"],
         })
+        try:                                       # the engine's own accounting per job (CPU against wall time)
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            c.request("GET", "/api/ps/perf", headers={"X-Panchasutra-Token": token})
+            res["jobs"] = json.loads(c.getresponse().read()).get("jobs")
+        except (OSError, ValueError):
+            res["jobs"] = None
         cl.stop.set()
         time.sleep(1.5 if not keep else 0)
     finally:
