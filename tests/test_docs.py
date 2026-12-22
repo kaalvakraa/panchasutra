@@ -9,8 +9,8 @@ DOC = (ROOT / "docs" / "APP_DESCRIPTION.md").read_text(encoding="utf-8")
 
 def test_version_matches_the_installer_build():
     wf = (ROOT / ".github" / "workflows" / "windows-installer.yml").read_text()
-    assert "Version: 0.2.0" in DOC
-    assert "--build-name 0.2.0" in wf and 'v="0.2.0.' in wf
+    assert "Version: 0.3.0" in DOC
+    assert "--build-name 0.3.0" in wf and 'v="0.3.0.' in wf
 
 
 def test_chartink_figures_match_the_measured_file():
@@ -34,7 +34,8 @@ def test_broker_limits_in_the_doc_match_the_limits_file():
 
 
 def test_the_owner_steps_are_listed():
-    for need in ("static IP with IIFL", "SEBI", "code-signing", "Yahoo Finance's and Chartink's terms", "screener author"):
+    for need in ("static IP with IIFL", "SEBI", "code-signing", "Yahoo Finance's and Chartink's terms", "screener author",
+                 "tools/daily-email/README.md", "merge v0.3 into main", "Daily end-of-day email", "notifications appear"):
         assert need in DOC, need
 
 

@@ -1,6 +1,6 @@
 # Panchasutra: complete application description
 
-Version: 0.2.0 (Setup 0.2.0.&lt;build&gt;, December 2026)
+Version: 0.3.0 (Setup 0.3.0.&lt;build&gt;, December 2026)
 Code: github.com/kaalvakraa/panchasutra, branch `panchasutra-v0.2`, pull request #2
 
 ## 1. What it is
@@ -223,10 +223,12 @@ order, the last Market Lab page and whether the stock window fills the app.
 **First run:** four steps: connect a broker (optional), set capital and risk, the stock list and history download,
 and what the freshness tags mean. Again from Settings > Appearance.
 
-**Sidebar:** logo, Market Lab, Top 10, Intraday, End of day, Paper trading, 28 filters, Connectors, Health, Settings.
+**Sidebar:** the logo's mark (the bull's head in its gold ring), Market Lab, Top 10, Intraday, End of day, Paper trading, 28 filters, Connectors, Health, Settings.
 
 - **Market Lab:** the full Market Lab dashboard; Back, Forward, Home, Reload and "Open in browser" (through the
-  one-time sign-in code). Opens on the last page used; paused while another section is open.
+  one-time sign-in code). Opens on the last page used. Suspended (no timers, streams or drawing) while another
+  section is open, the window is minimised, locked or in the tray, or a stock window covers it; its analytics in the
+  engine run only while it is looked at. New installs open on Top 10.
 - **Market condition:** one line over the Top 10, Intraday and End of day lists: Nifty's trend, whether it is above its
   200-day average, and India VIX, at the last close. Buys get half the suggested quantity while Nifty is in a
   downtrend, shorts while VIX is in the top fifth of its past year, and the plan says so; a setting turns this off. It
@@ -284,16 +286,20 @@ On made-up data (`docs/reports/performance_520.md`, `docs/reports/feed_soak.md`)
 
 - **Scans, 520 stocks:** intraday 3.7 s (3.5 s after the first), end of day 4.4 s (4.3 s), on GitHub's Linux runner;
   4.4 s and 5.8 s on the development machine. Loading 1,560 price tables: 0.45 s.
-- **Simulated live feed, 520 stocks, a full 375-minute session:** 22.3 million ticks (about 990 a second) in 161 s of
-  processor time (0.7% of real time), 234 MB peak memory, tick-to-push delay p50 0.15 s and p95 0.71 s, 194,480
-  candles built.
-- **Screen updates, 520 stocks:** one pass of the push channel takes 6 ms on a Windows 11 PC (it runs four times a
-  second); it took 2.8 s before the settings were kept in memory.
+- **Simulated live feed, 520 stocks, a full 375-minute session:** the feed hub alone handled 22.3 million ticks
+  (about 990 a second) in 161 s of processor time, 234 MB peak memory, tick-to-push delay p50 0.15 s and p95 0.71 s,
+  194,480 candles built. That figure is one component on its own: the whole engine (WebSocket, parsing, candles,
+  sweeps, push, scans) used 7 to 10% of a core at steady state on a fast machine in the CPU review, before Windows
+  overheads.
+- **Processor use of the whole engine (v0.3, `python -m ps.perfbench`, 520 stocks, about 950 ticks a second, on a
+  Ryzen 7 4800H laptop):** 0.35 cores before v0.3 and 0.21 to 0.24 after with a broker, 0.48 and 0.06 without one,
+  the busiest 5 seconds 0.86 and 0.46 cores. Details and the targets: `docs/perf/after.md`.
+- **Screen updates:** the push channel sends changes once a second (it rebuilt every quote four times a second).
 - **Full-day soak, 120 stocks with scans:** memory about 350 to 375 MB, scans about 1.6 s.
 
 ## 10. Testing
 
-- 520 engine tests and 40 app tests, analyzer clean. Tests never reach the network; a test that tries fails the run.
+- 652 engine tests and 43 app tests, analyzer clean. Tests never reach the network; a test that tries fails the run.
 - Market replay, Chartink match (both directions), full-day soak, simulated live feed soak, look-ahead check, fault
   injection, self-healing benchmark, paper-only guard, clean install (Windows Server 2022 and 2025: install, first
   start, update, uninstall), automated clicks through every screen and the in-app stock window.
@@ -327,6 +333,10 @@ On made-up data (`docs/reports/performance_520.md`, `docs/reports/feed_soak.md`)
   published and are set conservatively. Dhan and IIFL limits could not be read from their pages and are unverified.
 - The installer is unsigned, so SmartScreen warns on every build. No public release on GitHub yet.
 
+**Not built in v0.3:** the separate low-priority worker process (the brief's step 6; see `docs/perf/after.md`,
+T13), incremental indicator tables in the scans (F5b), one owner for daily data across Market Lab (F11, partly done),
+Market Lab's page-side filtering of its stream (F10, the engine side is done), screenshot goldens in all six themes.
+
 **Not built (by decision):** real orders, a chatbot or language model, a Mac build, news and RAG memory, Telegram
 alerts, model v2 with champion and challenger, Today and Ideas screens.
 
@@ -334,7 +344,46 @@ alerts, model v2 with champion and challenger, Today and Ideas screens.
 sharing signals with others; a code-signing certificate; checking Yahoo Finance's and Chartink's terms for use in a
 distributed app; checking whether the "Panchasutra" screener author agrees to the use of the screeners and the name.
 
-## 12. Cautions
+**Owner's steps for v0.3:**
+
+1. The daily email's one-time relay setup in `tools/daily-email/README.md` (about 10 minutes: a Google Apps Script in
+   your account, and two GitHub secrets, `PS_RELAY_URL` and `PS_RELAY_TOKEN`).
+2. Merge v0.3 into main (you must merge v0.3 into main for the schedule): GitHub runs scheduled jobs only from the default branch, so the daily email starts then.
+3. Run the "Daily end-of-day email" workflow once by hand (Actions, Run workflow, tick force) to confirm a summary
+   arrives.
+4. Check that notifications appear on your own PC (an intraday scan with new hits, the window minimised).
+5. The Windows installer now builds by hand (Actions > Windows installer > Run workflow, on any branch), on v* tags and
+   on main. Each December, add next year's NSE holidays to `ps/data/nse_holidays.json` (Health reminds you).
+
+**GitHub Actions minutes for the daily email:** most days the 17:47 run finds a trading day, scans in about 5 to 8
+minutes (the first run, which downloads two years of daily bars, about 15) and sends; the later three runs see that
+it went out and stop in under a minute. About 8 to 10 minutes a trading day, 2 to 3 a holiday or weekend: roughly
+200 to 260 minutes a month, inside a private repository's free 2,000. The installer and the tests no longer run on
+every pull-request push.
+
+## 12. New in v0.3
+
+- **Processor use:** the engine runs below normal priority with one maths thread; candles close by the exchange's
+  time, so a busy PC gives the same candles later; Market Lab's analytics run only while it is looked at; training,
+  deep backfills and the swing scan wait for 15:35 or an idle PC (or Train now); one batch slot with duty cycles;
+  scans with no new candle carry the last result forward; the live day file saves only what changed; the push channel
+  sends changes once a second and the status arrives as events; minimised, locked or in the tray, the app stops its
+  timers, live prices and both web views; Settings > Performance (Light, Balanced, Full) with a watchdog that steps
+  down when the app runs hot (with Undo); normal priority again while the live feed lags on a saturated PC.
+- **Logo:** the owner's logo in the exe, window, taskbar, tray, installer, sidebar, start-up, About, PDF and every web
+  page's tab; the Android launcher on its own branch.
+- **Themes:** Light, Dark, Lavender, Light Purple, Emerald Gold and Midnight Purple, all WCAG AA; a new one each time
+  the app opens (which ones are ticked), or always one; the web pages and charts follow the app's theme.
+- **Intraday scanning:** a switch on the Intraday screen, in the status bar, the tray menu and Settings; scans every
+  1, 3, 5, 10, 15, 30 or 60 minutes; 1, 3 and 10-minute timeframes; a built-in filter can run on another timeframe
+  (then marked not comparable with Chartink).
+- **Notifications:** one Windows toast per scheduled intraday scan with new hits (Open, Mute for today), a banner
+  instead on the Intraday screen, today's alerts behind the bell, settings for filters, side, families, sound and
+  suspect prices.
+- **Daily email:** every NSE trading day, the end-of-day summary from your PC or, when it is off, from GitHub's
+  servers, through your own Apps Script relay (one a day; an alert if none went out). `engine.py --eod-once`.
+
+## 13. Cautions
 
 Signals, plans, scores and the AI suggestion are rule- and model-based suggestions, not advice. Paper trading only.
 Past backtest results do not predict future returns.

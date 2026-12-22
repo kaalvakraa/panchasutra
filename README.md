@@ -33,7 +33,7 @@ Panchasutra checks NSE stocks against the 28 "panchasutra" screeners from Charti
 - **Paper trading only.** Nothing in this app places, changes or cancels real orders; a guard refuses every broker
   order, position and funds address.
 
-The full description of version 0.2.0 is in [docs/APP_DESCRIPTION.md](docs/APP_DESCRIPTION.md), and what changed in
+The full description of version 0.3.0 is in [docs/APP_DESCRIPTION.md](docs/APP_DESCRIPTION.md), and what changed in
 [CHANGELOG.md](CHANGELOG.md).
 
 Every scan is kept in a local SQLite file (`data/ps/panchasutra.db`), so any result can be looked at again.

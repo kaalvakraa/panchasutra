@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.3.0 (December 2026)
+
+### Part 1: processor use (the client's complaint)
+- A CPU harness: `python -m ps.perfbench` runs the real engine on a simulated Angel One stream for 520 stocks on a
+  shifted clock; `packaging/cpu_ci.ps1` measures the installed app on GitHub's Windows runner (by hand).
+- The review's tested patch (redraw on change, a cheap self-healing sweep, settings in memory, cheaper push and
+  ranking).
+- Candles and live bars close by the exchange's time, so a busy PC gives the same candles later.
+- The engine runs below normal priority with one maths thread; normal again only while the live feed lags.
+- Market Lab's analytics run only while it is looked at; training and deep backfills wait for 15:35 or an idle PC
+  (Train now on the AI panel); end-of-day retries check coverage first and download only what is missing.
+- One batch slot with duty cycles and an interactive pause; scans with no new candle carry the last one forward; the
+  live day file saves only what changed; the trainer is faster and samples 100,000 rows at most.
+- The push channel sends changes once a second; the status arrives on an events channel.
+- One visibility state (visible, unfocused, minimised, locked, tray) stops timers, live prices and both web views;
+  efficiency mode follows it. Settings > Performance (Light, Balanced, Full) and a watchdog with Undo.
+- New installs open on Top 10. Numbers: `docs/perf/baseline.md`, `docs/perf/after.md`.
+
+### Part 2: logo
+- The owner's logo in the exe, window, taskbar, tray, installer, sidebar, start-up, first run, About, PDF and every
+  web page's tab; the Android launcher on its own branch.
+
+### Part 3: themes
+- Lavender, Light Purple, Emerald Gold and Midnight Purple next to Light and Dark, all WCAG AA (Dark's muted grey
+  lifted slightly); a new theme each launch or always one; the web pages and charts follow the app.
+- No colour literal outside `theme.dart`, and none outside the web pages' theme blocks (tests).
+
+### Part 4: intraday controls
+- Intraday scanning on or off in four places; back on at the next open; scans every 1 to 60 minutes; 1, 3 and
+  10-minute timeframes; a per-filter timeframe, marked not comparable with Chartink.
+
+### Part 5: notifications
+- One Windows toast per scheduled intraday scan with new hits (Open, Mute for today); a banner on the Intraday
+  screen; today's alerts behind the bell; settings for filters, side, families, sound and suspect prices.
+
+### Part 6: daily email
+- The end-of-day summary every trading day from the PC or GitHub's servers through the owner's Apps Script relay;
+  `engine.py --eod-once`; NSE bhavcopy in the cloud; committed holiday and stock-list fallbacks; the installer
+  builds by hand, on tags and on main.
+
+### Parts 7 and 8
+- The click-through covers the IIFL card and pastes, tries and saves a screener, then finds it in the next scan.
+- Version 0.3.0; the app description corrected (the 0.7% feed figure was one component; Market Lab's pause).
+
 ## 0.2.0 (December 2026)
 
 ### Part 1: live, per-second broker data

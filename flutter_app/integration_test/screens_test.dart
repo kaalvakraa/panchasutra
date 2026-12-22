@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:panchasutra/api.dart';
 import 'package:panchasutra/main.dart' as app;
 import 'package:panchasutra/stock_window.dart';
 
@@ -109,5 +110,47 @@ void main() {
     await tester.tap(find.byTooltip('Close the chart'));
     await pumpFor(tester, const Duration(seconds: 2));
     expect(tester.takeException(), isNull);
+
+    // v0.3 part 7: the IIFL Capital card opens in Settings, still marked untested on a real account
+    await tester.tap(find.text('Settings').first);
+    await pumpFor(tester, const Duration(seconds: 3));
+    final brokerPick = find.byType(DropdownButton<String>).first;
+    await tester.ensureVisible(brokerPick);
+    await tester.tap(brokerPick);
+    await pumpFor(tester, const Duration(seconds: 1));
+    await tester.tap(find.text('IIFL Capital').last);
+    await pumpFor(tester, const Duration(seconds: 2));
+    expect(tester.takeException(), isNull, reason: 'the IIFL card raised an error');
+    expect(find.textContaining('untested'), findsWidgets, reason: 'the IIFL card lost its untested mark');
+    await saveShot(tester, find.byType(NavigationRail), 'iifl-card.png');
+
+    // v0.3 part 7: Add screener, paste a Chartink clause, try it, save it: it is in the next scan's results
+    await tester.tap(find.text('28 filters').first);
+    await pumpFor(tester, const Duration(seconds: 3));
+    await tester.tap(find.text('Add screener'));
+    await pumpFor(tester, const Duration(seconds: 2));
+    await tester.tap(find.text('Paste from Chartink'));
+    await pumpFor(tester, const Duration(seconds: 1));
+    await tester.enterText(find.byType(TextField).last, '( {cash} ( latest close > 0 ) )');
+    await tester.tap(find.text('Read it'));
+    await pumpFor(tester, const Duration(seconds: 3));
+    expect(find.textContaining('Read 1 condition'), findsWidgets, reason: 'the pasted clause was not read');
+    await tester.enterText(find.widgetWithText(TextField, 'Name of the screener'), 'Click-through check');
+    await tester.tap(find.text('Try it now'));
+    await pumpFor(tester, const Duration(seconds: 8));
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Save screener'));
+    await pumpFor(tester, const Duration(seconds: 3));
+    expect(find.textContaining('Click-through check'), findsWidgets, reason: 'the saved screener is not in the list');
+    final engine = await Engine.connect();                // the running engine, with this launch's key
+    final saved = ((await engine.get('/api/ps/filters'))['filters'] as List).cast<Map>().firstWhere((f) => f['title'] == 'Click-through check');
+    await engine.post('/api/ps/run', {'kind': 'eod', 'refresh': false});
+    var found = false;
+    for (var i = 0; i < 90 && !found; i++) {
+      await pumpFor(tester, const Duration(seconds: 2));
+      final scan = await engine.get('/api/ps/scan', {'kind': 'eod'}).catchError((_) => <String, dynamic>{});
+      found = ((scan['hits'] as List?) ?? const []).any((h) => h['filter_id'] == saved['id']);
+    }
+    expect(found, isTrue, reason: "the saved screener's hits were not in the next scan");
   });
 }
