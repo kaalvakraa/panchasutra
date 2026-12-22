@@ -21,6 +21,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: chartink-match-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   match:
     runs-on: ubuntu-latest

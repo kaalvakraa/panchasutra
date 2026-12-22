@@ -24,6 +24,20 @@ TFL = {"1m": "1-minute", "3m": "3-minute", "5m": "5-minute", "10m": "10-minute",
        "1d": "daily", "1wk": "weekly", "1mo": "monthly"}
 
 
+def holiday_reminder(today=None):
+    """Each December: next year's NSE holiday list must be in ps/data/nse_holidays.json (the cloud's fallback)."""
+    today = today or M.now_ist().date()
+    try:
+        years = json.loads((Path(__file__).resolve().parent / "data" / "nse_holidays.json").read_text(encoding="utf-8")).get("years", {})
+    except Exception:
+        years = {}
+    nxt = str(today.year + 1)
+    if today.month == 12 and nxt not in years:
+        return {"warn": True, "text": f"NSE's holiday list for {nxt} is not in ps/data/nse_holidays.json yet: add it from NSE's circular, "
+                                      f"or the cloud's daily email may run on a {nxt} holiday when NSE does not answer."}
+    return {"warn": False, "text": f"Holiday lists in the fallback: {', '.join(sorted(years)) or 'none'}"}
+
+
 def _intraday_line():
     """The intraday scanning switch and interval, for the Intraday header, the status bar, the tray and Settings."""
     st = SC.settings()
@@ -289,6 +303,9 @@ def get(path, q):
         return status()
     if path == "/api/ps/progress":
         return {"jobs": jobs()}
+    if path == "/api/ps/email":
+        from . import eod_once as EO
+        return {**EO.pc_settings(), "today": EO.today_line()}
     if path == "/api/ps/alerts":
         from . import alerts as AL
         return {"alerts": AL.today(), "settings": AL.settings()}
@@ -364,8 +381,9 @@ def get(path, q):
         from . import heal as HEAL
         from . import symbols as SYM
         from . import verify as VER
+        from . import eod_once as EO
         return {**HEAL.view(), "symbols": SYM.view(), "adjustments": ADJ.recent(days=30)[::-1],
-                "verify": {k: v for k, v in VER.STATE.items()}}
+                "verify": {k: v for k, v in VER.STATE.items()}, "holidays": holiday_reminder(), "email": EO.pc_settings()}
     if path == "/api/ps/ledger":
         from . import ledger as LED
         return {**LED.scorecard(), "state": dict(LED.STATE)}
@@ -573,6 +591,25 @@ def post(path, body):
         return {"ok": True, "list": AN.set_stream_list(raw)}
     if path == "/api/ps/client":
         return client(body)
+    if path == "/api/ps/email":                      # Settings > Email: the relay URL and token (DPAPI), on/off
+        from . import eod_once as EO
+        return EO.save_pc(url=body.get("relay_url"), token=body.get("relay_secret"), on=body.get("on"))
+    if path in ("/api/ps/email/test", "/api/ps/email/resend"):
+        from . import eod_once as EO
+        from . import relay as RL
+        rel = EO.pc_relay()
+        if rel is None:
+            raise ValueError("Set the relay URL and token and switch the email on first.")
+        day = M.now_ist().date()
+        try:
+            if path.endswith("test"):
+                return {"ok": True, **rel.test(day.isoformat(), "Panchasutra test email", "If you can read this, your PC can send the daily email.")}
+            from . import report as REP
+            u = D.universe()
+            have, total, _ = D.eod_coverage(sorted(set(u["cash"])), day)
+            return {"ok": True, **rel.summary(day.isoformat(), REP.build(REP.gather(day, "pc", (have, total), "stored daily bars")), force=True)}
+        except RL.RelayError as e:
+            raise ValueError(f"The relay did not take it: {e.kind}")
     if path == "/api/ps/alerts/mute":                # "Mute for today" on a toast
         from . import alerts as AL
         return AL.mute_today()

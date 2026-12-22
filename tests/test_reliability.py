@@ -34,7 +34,7 @@ def test_failed_holiday_download_is_not_retried_every_call(monkeypatch, tmp_path
     monkeypatch.setattr(M, "get_json", boom)
     monkeypatch.setattr(M, "_HOLI_MEM", {"days": None, "until": 0.0})
     for _ in range(50):
-        assert M.holidays() == set()
+        assert M.holidays() == M.fallback_holidays()          # v0.3: the committed NSE list when nothing else answers
     assert len(calls) == 1
 
 

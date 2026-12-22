@@ -249,6 +249,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const _ExplainerCard(),
           const _Group('Notifications'),
           const NotificationsCard(),
+          const _Group('Email'),
+          const EmailCard(),
           const _Group('Performance'),
           const PerformanceCard(),
           const _Group('Appearance'),
@@ -719,6 +721,93 @@ class _MoneyCardState extends State<_MoneyCard> {
 }
 
 /// The look: light or dark, both checked for contrast, and the formats numbers and times use.
+/// The daily end-of-day email through your own Apps Script relay (tools/daily-email/README.md). The URL and token
+/// are kept with Windows Data Protection and never shown again; empty on a fresh install.
+class EmailCard extends StatefulWidget {
+  const EmailCard({super.key});
+  @override
+  State<EmailCard> createState() => _EmailCardState();
+}
+
+class _EmailCardState extends State<EmailCard> {
+  final relayUrl = TextEditingController(), relaySecret = TextEditingController();
+  Map<String, dynamic> st = const {};
+  String msg = '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => load());
+  }
+
+  @override
+  void dispose() {
+    relayUrl.dispose();
+    relaySecret.dispose();
+    super.dispose();
+  }
+
+  Future<void> load() async {
+    try {
+      final d = await AppScope.read(context).engine.get('/api/ps/email');
+      if (mounted) setState(() => st = d);
+    } catch (_) {}
+  }
+
+  Future<void> post(String path, Map<String, dynamic> body, String done) async {
+    try {
+      await AppScope.read(context).engine.post(path, body);
+      if (mounted) setState(() => msg = done);
+      relayUrl.clear();
+      relaySecret.clear();
+      await load();
+    } on ApiError catch (e) {
+      if (mounted) setState(() => msg = e.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final today = (st['today'] as Map?)?['text'];
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Daily end-of-day email', style: t.textTheme.titleMedium),
+          const SizedBox(height: 4),
+          Text('Your PC sends the summary through your own relay (Google Apps Script) after the end-of-day scan; the cloud job sends '
+              'it when the PC is off. The relay sends one a day. Set it up once with tools/daily-email/README.md.', style: t.textTheme.bodySmall),
+          if (today != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text('$today', key: const Key('email-today'))),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Send the daily summary from this PC'),
+            value: st['on'] == true,
+            onChanged: (v) => post('/api/ps/email', {'on': v}, v ? 'On.' : 'Off.'),
+          ),
+          TextField(controller: relayUrl, decoration: InputDecoration(isDense: true, labelText: st['url_set'] == true ? 'Relay URL (saved; type to replace)' : 'Relay URL')),
+          const SizedBox(height: 6),
+          TextField(controller: relaySecret, obscureText: true, decoration: InputDecoration(isDense: true, labelText: st['token_set'] == true ? 'Relay token (saved; type to replace)' : 'Relay token')),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            FilledButton(
+              onPressed: () => post('/api/ps/email', {
+                if (relayUrl.text.trim().isNotEmpty) 'relay_url': relayUrl.text.trim(),
+                if (relaySecret.text.trim().isNotEmpty) 'relay_secret': relaySecret.text.trim(),
+              }, 'Saved (encrypted on this PC).'),
+              child: const Text('Save'),
+            ),
+            OutlinedButton(onPressed: () => post('/api/ps/email/test', {}, 'Test email sent: check your inbox.'), child: const Text('Send a test email')),
+            OutlinedButton(onPressed: () => post('/api/ps/email/resend', {}, "Today's summary sent again."), child: const Text("Send today's summary again")),
+          ]),
+          if (msg.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(msg, style: t.textTheme.bodySmall)),
+        ]),
+      ),
+    );
+  }
+}
+
 /// Intraday notifications: one Windows toast per scheduled scan with new hits (saved at once).
 class NotificationsCard extends StatefulWidget {
   const NotificationsCard({super.key});

@@ -105,8 +105,21 @@ def holidays():
         _HOLI_MEM.update(days=set(days), until=time.time() + 600)
         return _HOLI_MEM["days"]
     except Exception:
-        _HOLI_MEM.update(days=set(d["days"]) if d else set(), until=time.time() + 3600)
+        _HOLI_MEM.update(days=set(d["days"]) if d else fallback_holidays(), until=time.time() + 3600)
         return _HOLI_MEM["days"]
+
+
+FALLBACK = Path(__file__).resolve().parent.parent / "ps" / "data" / "nse_holidays.json"
+
+
+def fallback_holidays():
+    """NSE's holidays as committed in ps/data/nse_holidays.json: used when NSE does not answer and nothing is cached
+    (the cloud's first run)."""
+    try:
+        d = json.loads(FALLBACK.read_text(encoding="utf-8"))
+        return {x for days in d.get("years", {}).values() for x in days}
+    except Exception:
+        return set()
 
 
 def now_ist():

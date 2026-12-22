@@ -1,11 +1,17 @@
 name: Windows installer
 
+# Builds only by hand (Actions > Windows installer > Run workflow, on any branch), for v* tags and on pushes to main:
+# not on every pull-request push, so the Actions minutes last for the daily email's schedule (docs/APP_DESCRIPTION.md).
 on:
   push:
     branches: [main]
     tags: ["v*"]
-  pull_request:
   workflow_dispatch:
+    inputs:
+      cpu:
+        description: "Also measure processor use (packaging/cpu_ci.ps1, about 25 minutes)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # only used to attach the installer to a release when a v* tag is pushed
@@ -212,3 +218,29 @@ jobs:
         with:
           name: frame-timings
           path: ${{ runner.temp }}/perf-*.json
+
+  # Processor use (docs/perf, targets T1-T14) on the built app, by hand only.
+  cpu:
+    if: github.event_name == 'workflow_dispatch' && inputs.cpu
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt psutil
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Panchasutra-Setup-*
+          path: dist
+          merge-multiple: true
+      - name: Engine harness and the installed app's processes
+        shell: pwsh
+        run: ./packaging/cpu_ci.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cpu
+          path: ${{ runner.temp }}/cpu/*.*

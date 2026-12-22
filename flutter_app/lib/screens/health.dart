@@ -141,6 +141,18 @@ class _HealthScreenState extends State<HealthScreen> {
                 padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.xs, Gap.xl, 0),
                 sliver: SliverList.list(
                   children: [
+                    if ((d['holidays'] as Map?)?['warn'] == true || (d['email'] as Map?)?['on'] == true)
+                      Card(
+                        child: Column(children: [
+                          if ((d['holidays'] as Map?)?['warn'] == true)
+                            ListTile(
+                              dense: true,
+                              leading: Icon(Icons.event_busy, color: Palette.warn, size: 20),
+                              title: Text('${(d['holidays'] as Map)['text']}', key: const Key('holiday-reminder')),
+                            ),
+                          if ((d['email'] as Map?)?['on'] == true) const _EmailToday(),
+                        ]),
+                      ),
                     Card(
                       child: Column(
                         children: [
@@ -429,4 +441,29 @@ class BudgetMeter extends StatelessWidget {
       PercentBar(dense: true, fraction: day[1] > 0 ? (day[0] / day[1]).clamp(0, 1).toDouble() : 0, label: 'today'),
     ]);
   }
+}
+
+/// "Today's summary: sent by your PC at 16:31 / by the cloud at 18:47 / not yet" (asks the relay once).
+class _EmailToday extends StatefulWidget {
+  const _EmailToday();
+  @override
+  State<_EmailToday> createState() => _EmailTodayState();
+}
+
+class _EmailTodayState extends State<_EmailToday> {
+  String text = "Today's summary: asking the relay…";
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        final d = await AppScope.read(context).engine.get('/api/ps/email');
+        if (mounted) setState(() => text = '${(d['today'] as Map?)?['text'] ?? text}');
+      } catch (_) {}
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => ListTile(dense: true, leading: Icon(Icons.mail_outline, color: Palette.accent, size: 20), title: Text(text));
 }

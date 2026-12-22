@@ -91,6 +91,9 @@ def main(argv=None):
     ap.add_argument("--scanner-only", action="store_true",
                     help="run only live prices and the Panchasutra scans, without Market Lab's Sector Map, Smart Money, "
                          "Strategy Lab and news")
+    ap.add_argument("--eod-once", action="store_true", help="one end-of-day run and its email, no window or server (v0.3)")
+    ap.add_argument("--source", choices=("cloud", "pc"), default="pc", help="with --eod-once: who sends the summary")
+    ap.add_argument("--last-attempt", choices=("true", "false"), default="false", help="with --eod-once: send whatever there is")
     a = ap.parse_args(argv)
 
     d = data_dir()
@@ -106,6 +109,9 @@ def main(argv=None):
     if lock is None:
         print(f"{APP} engine is already running for this data folder; the app uses that one", flush=True)
         return 3
+    if a.eod_once:                                       # the daily email's headless run (cloud job or PC)
+        from ps import eod_once
+        return eod_once.run(a.source, a.last_attempt == "true", log=lambda m: print(m, flush=True))
     st = cpu.boot()                                      # below normal priority: your programs get the processor first
     print(f"processor: priority {st['priority'] or 'unchanged'}, {st['blas']} maths thread", flush=True)
     if a.parent_pid:

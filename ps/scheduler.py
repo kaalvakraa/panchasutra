@@ -140,6 +140,30 @@ def _intraday(now, log=print):
         return {"error": str(e)[:200]}
 
 
+def _email(what, now, log=print, stage="", note=""):
+    """The PC's part of the daily email (Settings > Email): a status at each end-of-day attempt, the summary after the
+    scan. The relay sends at most one summary a day, so the PC and the cloud never both send."""
+    try:
+        from . import eod_once as EO
+        rel = EO.pc_relay()
+        if rel is None:
+            return
+        date = now.date().isoformat()
+        if what == "status":
+            rel.status(date, stage, note)
+            return
+        from . import report as REP
+        u = D.universe()
+        have, total, _ = D.eod_coverage(sorted(set(u["cash"])), now.date())
+        pct = float(SC.settings().get("eod_fresh_pct", 95.0))
+        rep = REP.build(REP.gather(now.date(), "pc", (have, total), "your broker or NSE, then Yahoo",
+                                   partial=not (total and 100.0 * have / total >= pct)))
+        r = rel.summary(date, rep)
+        log("panchasutra: daily email " + ("sent" if r.get("sent") else "already sent today"))
+    except Exception as e:
+        log(f"panchasutra: daily email: {type(e).__name__}")
+
+
 def _notify(scan_id, filters, log=print):
     """The scan's new hits today: one toast (ps/alerts.py)."""
     try:
@@ -341,8 +365,14 @@ def tick(st, now, log=print, clock=time.time):
     if _eod_due(now) and not SC.RUNNING["eod"] and clock() - st["eod_tried"] > EOD_RETRY:
         st["eod_tried"] = clock()                  # a failed run (network down, say) is retried later, not every 5 s
         from . import cpu
-        with cpu.job("scan.eod", "periodic"):
-            SC.run_now("eod", log=log)
+        _bg(_email, "status", now, log, stage="starting")
+        try:
+            with cpu.job("scan.eod", "periodic"):
+                SC.run_now("eod", log=log)
+        except SC.NotOutYet as e:
+            _bg(_email, "status", now, log, stage="waiting for data", note=str(e)[:200])
+            raise
+        _bg(_email, "summary", now, log)
         STATE["last_error"] = None
         _bg(_models, log)
 
