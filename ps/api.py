@@ -289,6 +289,9 @@ def get(path, q):
         return status()
     if path == "/api/ps/progress":
         return {"jobs": jobs()}
+    if path == "/api/ps/alerts":
+        from . import alerts as AL
+        return {"alerts": AL.today(), "settings": AL.settings()}
     if path == "/api/ps/perf":
         from . import cpu
         return cpu.status()
@@ -493,7 +496,19 @@ def post(path, body):
                                    "early_forming", "seal_grace", "eod_fresh_pct", "stream_all_brokers", "tray_until_eod",
                                    "tray_notice_seen", "shap_expand_auc", "feed_apart_pct",
                                    "market_sizing", "performance", "perf_auto", "perf_battery_light",
-                                   "intraday_on", "intraday_auto_on", "intraday_every", "tf_override") if k in body}
+                                   "intraday_on", "intraday_auto_on", "intraday_every", "tf_override",
+                                   "notify_on", "notify_filters", "notify_side", "notify_min_families", "notify_sound",
+                                   "notify_skip_suspect", "notify_mute_day") if k in body}
+        for k in ("notify_on", "notify_sound", "notify_skip_suspect"):
+            if k in ch and not isinstance(ch[k], bool):
+                raise ValueError(f"{k} must be true or false")
+        if "notify_side" in ch and ch["notify_side"] not in ("long", "short", "both"):
+            raise ValueError("notify_side must be long, short or both")
+        if "notify_filters" in ch:
+            if not isinstance(ch["notify_filters"], list) or not all(isinstance(x, int) for x in ch["notify_filters"]):
+                raise ValueError("notify_filters is a list of filter numbers (empty: all)")
+        if "notify_min_families" in ch and (not isinstance(ch["notify_min_families"], int) or not 0 <= ch["notify_min_families"] <= 10):
+            raise ValueError("notify_min_families must be a whole number from 0 to 10")
         for k in ("intraday_on", "intraday_auto_on"):
             if k in ch and not isinstance(ch[k], bool):
                 raise ValueError(f"{k} must be true or false")
@@ -558,6 +573,9 @@ def post(path, body):
         return {"ok": True, "list": AN.set_stream_list(raw)}
     if path == "/api/ps/client":
         return client(body)
+    if path == "/api/ps/alerts/mute":                # "Mute for today" on a toast
+        from . import alerts as AL
+        return AL.mute_today()
     if path == "/api/ps/intraday":                   # the intraday scanning switch
         if not isinstance(body.get("on"), bool):
             raise ValueError("on must be true or false")

@@ -133,10 +133,21 @@ def _intraday(now, log=print):
             r = SC.run_quiet("intraday", log=log)
         if isinstance(r, dict) and r.get("id"):
             LAST.update(day=now.date(), keys=keys, ver=ver, id=r["id"])
+            _notify(r["id"], fl, log)
         return r
     except Exception as e:
         log(f"panchasutra: intraday scan failed: {e}")
         return {"error": str(e)[:200]}
+
+
+def _notify(scan_id, filters, log=print):
+    """The scan's new hits today: one toast (ps/alerts.py)."""
+    try:
+        from . import alerts as AL
+        from . import plan as PLAN
+        AL.on_scan(scan_id, S.hits(scan_id), filters, plan=lambda sym, bias: PLAN.for_symbol(sym, "intraday", bias))
+    except Exception as e:
+        log(f"panchasutra: notifications: {e}")
 
 
 def _eod_due(now):

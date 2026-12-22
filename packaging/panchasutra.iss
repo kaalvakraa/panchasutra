@@ -39,7 +39,8 @@ Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreve
 Source: "..\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Panchasutra"; Filename: "{app}\Panchasutra.exe"
+; the AppUserModelID lets an unpackaged app show Windows notifications (the app sets the same ID at start-up)
+Name: "{group}\Panchasutra"; Filename: "{app}\Panchasutra.exe"; AppUserModelID: "Kaalvakra.Panchasutra"
 Name: "{group}\Uninstall Panchasutra"; Filename: "{uninstallexe}"
 Name: "{userdesktop}\Panchasutra"; Filename: "{app}\Panchasutra.exe"; Tasks: desktopicon
 

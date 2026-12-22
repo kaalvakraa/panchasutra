@@ -18,6 +18,8 @@ import 'screens/health.dart';
 import 'screens/settings.dart';
 import 'scroll.dart';
 import 'shortcuts.dart';
+import 'stock_window.dart';
+import 'alerts.dart';
 import 'intraday_switch.dart';
 import 'presence.dart';
 import 'state.dart';
@@ -219,6 +221,38 @@ class _ShellState extends State<Shell> {
     }
   }
 
+  Alerts? _alerts;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_alerts != null) return;
+    final app = AppScope.read(context);
+    _alerts = Alerts(
+      app,
+      openIntraday: (_) => _go(2),
+      openStock: (s) => openStockWindow(context, s, sub: 'From an intraday alert'),
+      onIntraday: () => tab == 2,
+      banner: (m) {
+        if (!mounted) return;
+        final t = toastText(m);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('${t.title}\n${t.body}'),
+          duration: const Duration(seconds: 10),
+          action: (m['symbols'] as List? ?? const []).length == 1
+              ? SnackBarAction(label: 'Open', onPressed: () => openStockWindow(context, '${(m['symbols'] as List).first}'))
+              : null,
+        ));
+      },
+    )..start();
+  }
+
+  @override
+  void dispose() {
+    _alerts?.stop();
+    super.dispose();
+  }
+
   void _go(int i) {
     if (i != tab && i >= 0 && i < _dests.length) {
       setState(() => tab = i);
@@ -310,7 +344,7 @@ class _ShellState extends State<Shell> {
                   ],
                 ),
               ),
-              StatusBar(onTap: () => _go(7)),
+              StatusBar(onTap: () => _go(7), onBell: () => showTodaysAlerts(context, AppScope.read(context), (s) => openStockWindow(context, s))),
             ],
           ),
         ),
@@ -381,7 +415,10 @@ class BrokerBanner extends StatelessWidget {
 
 /// One line at the bottom: where prices come from, the next intraday scan, downloads and problems.
 class StatusBar extends StatelessWidget {
-  const StatusBar({super.key, this.onTap});
+  const StatusBar({super.key, this.onTap, this.onBell});
+
+  /// Opens today's alerts.
+  final VoidCallback? onBell;
 
   /// Opens Health.
   final VoidCallback? onTap;
@@ -422,6 +459,16 @@ class StatusBar extends StatelessWidget {
               ),
             ),
             const Padding(padding: EdgeInsets.only(left: 16), child: IntradaySwitch(dense: true)),
+            IconButton(
+              key: const Key('alerts-bell'),
+              tooltip: "Today's alerts",
+              iconSize: 16,
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(maxHeight: 24, maxWidth: 32),
+              padding: EdgeInsets.zero,
+              onPressed: onBell,
+              icon: const Icon(Icons.notifications_none),
+            ),
             if ((s['perf'] as Map?)?['step'] != null)
               Padding(
                 padding: const EdgeInsets.only(left: 16),

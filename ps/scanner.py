@@ -31,7 +31,9 @@ DEFAULTS = {"apply_fixes": False, "disabled": [], "free_intraday_universe": "fno
             "stream_all_brokers": True, "feed_apart_pct": 0.5, "market_sizing": True, "shap_expand_auc": 0.55,
             "tray_until_eod": True, "tray_notice_seen": False, "min_daily_bars": 200,
             "performance": "balanced", "perf_auto": True, "perf_battery_light": True,
-            "intraday_on": True, "intraday_auto_on": False, "intraday_off_day": None, "intraday_every": 5, "tf_override": {}}
+            "intraday_on": True, "intraday_auto_on": False, "intraday_off_day": None, "intraday_every": 5, "tf_override": {},
+            "notify_on": True, "notify_filters": [], "notify_side": "both", "notify_min_families": 0, "notify_sound": True,
+            "notify_skip_suspect": True, "notify_mute_day": None}
 EVERY = (1, 3, 5, 10, 15, 30, 60)            # minutes between intraday scans (Settings > Scans)
 OVERRIDE_TFS = {"1m": "m1", "3m": "m3", "5m": "m5", "10m": "m10", "15m": "m15", "30m": "m30", "1h": "h1"}
 RUNNING = {"intraday": False, "eod": False}

@@ -247,6 +247,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const IntradayCard(),
           _scanCard(context),
           const _ExplainerCard(),
+          const _Group('Notifications'),
+          const NotificationsCard(),
           const _Group('Performance'),
           const PerformanceCard(),
           const _Group('Appearance'),
@@ -717,6 +719,116 @@ class _MoneyCardState extends State<_MoneyCard> {
 }
 
 /// The look: light or dark, both checked for contrast, and the formats numbers and times use.
+/// Intraday notifications: one Windows toast per scheduled scan with new hits (saved at once).
+class NotificationsCard extends StatefulWidget {
+  const NotificationsCard({super.key});
+  @override
+  State<NotificationsCard> createState() => _NotificationsCardState();
+}
+
+class _NotificationsCardState extends State<NotificationsCard> {
+  List<Map<String, dynamic>> filters = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        final d = await AppScope.read(context).engine.get('/api/ps/filters');
+        if (mounted) {
+          setState(() => filters = [for (final f in (d['filters'] as List? ?? const [])) if (f['scan'] == 'intraday') Map<String, dynamic>.from(f as Map)]);
+        }
+      } catch (_) {}
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final t = Theme.of(context);
+    final st = app.settings;
+    final chosen = [for (final x in (st['notify_filters'] as List? ?? const [])) (x as num).toInt()];
+    Future<void> save(Map<String, dynamic> ch) async {
+      try {
+        await app.engine.post('/api/ps/settings', ch);
+        await app.refresh();
+      } on ApiError catch (e) {
+        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    }
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Notifications', style: t.textTheme.titleMedium),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('A Windows notification when an intraday scan finds new hits'),
+            subtitle: Text('New means the first time today a stock appears for a filter (your screeners too). One per scan, '
+                'also while the window is in the tray; a banner instead when you are looking at the Intraday screen. '
+                "Missed ones are behind the bell in the status bar.", style: t.textTheme.bodySmall),
+            value: st['notify_on'] != false,
+            onChanged: (v) => save({'notify_on': v}),
+          ),
+          Row(children: [
+            const SizedBox(width: 200, child: Text('Long, short or both')),
+            DropdownButton<String>(
+              value: const ['long', 'short', 'both'].contains(st['notify_side']) ? '${st['notify_side']}' : 'both',
+              items: const [
+                DropdownMenuItem(value: 'both', child: Text('Both')),
+                DropdownMenuItem(value: 'long', child: Text('Long only')),
+                DropdownMenuItem(value: 'short', child: Text('Short only')),
+              ],
+              onChanged: (v) => save({'notify_side': v ?? 'both'}),
+            ),
+          ]),
+          Row(children: [
+            const SizedBox(width: 200, child: Text('At least this many families')),
+            DropdownButton<int>(
+              value: ((st['notify_min_families'] as num?) ?? 0).toInt().clamp(0, 5),
+              items: [for (final n in const [0, 1, 2, 3, 4, 5]) DropdownMenuItem(value: n, child: Text(n == 0 ? 'Any' : '$n or more'))],
+              onChanged: (v) => save({'notify_min_families': v ?? 0}),
+            ),
+          ]),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Sound'),
+            value: st['notify_sound'] != false,
+            onChanged: (v) => save({'notify_sound': v}),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Skip hits on suspect prices'),
+            value: st['notify_skip_suspect'] != false,
+            onChanged: (v) => save({'notify_skip_suspect': v}),
+          ),
+          Text(chosen.isEmpty ? 'Filters: all of them. Untick one to leave it out.' : 'Filters: only the ticked ones.', style: t.textTheme.bodySmall),
+          const SizedBox(height: 4),
+          Wrap(spacing: Gap.sm, runSpacing: Gap.xs, children: [
+            for (final f in filters)
+              FilterChip(
+                label: Text(f['custom'] == true ? '${f['title']}' : '#${f['id']} ${f['title']}'),
+                selected: chosen.isEmpty || chosen.contains((f['id'] as num).toInt()),
+                onSelected: (on) {
+                  final all = [for (final x in filters) (x['id'] as num).toInt()];
+                  final now = chosen.isEmpty ? [...all] : [...chosen];
+                  final id = (f['id'] as num).toInt();
+                  on ? now.add(id) : now.remove(id);
+                  save({'notify_filters': now.toSet().length == all.length ? <int>[] : now.toSet().toList()});
+                },
+              ),
+          ]),
+          const SizedBox(height: 4),
+          Text('Hits after the 15:15 paper cutoff still show, marked "info only". Nothing is shown while intraday scanning is off.',
+              style: t.textTheme.bodySmall),
+        ]),
+      ),
+    );
+  }
+}
+
 /// Intraday scanning: on or off, back on at the next open, and how often (saved at once).
 class IntradayCard extends StatelessWidget {
   const IntradayCard({super.key});
