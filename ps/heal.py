@@ -298,9 +298,13 @@ _FILLED = {}          # symbol -> candles filled from stored candles since the l
 _FILLED_SEEN = {}     # symbol -> how many were already reported today
 
 
+FILL_VER = {"n": 0}   # goes up whenever candles were filled in (scans that would otherwise be carried run again)
+
+
 def note_filled(sym, n):
     with _LOCK:
         _FILLED[sym] = n
+        FILL_VER["n"] += 1
 
 
 def take_filled():
@@ -409,7 +413,9 @@ def sweep_raw(symbols, raw_fn, now=None, stored_fn=None, fetch=None):
     t = now if now is not None else time.time()
     stored_fn = stored_fn or (lambda s: D._load(s, "5m"))
     holes, apart = [], []
+    from . import cpu
     for s in symbols:
+        cpu.gate()
         mins, closes = raw_fn(s)
         if not mins:
             continue

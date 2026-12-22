@@ -122,6 +122,8 @@ def fetch_many(syms, jobs, workers=6, label="", log=print, pause=0.1):
     """jobs: [(tf, range)]. Runs a few symbols at a time over reused connections, with a short pause per request;
     a 429 (too many requests) pauses every thread for a minute."""
     STATE.update(done=0, total=len(syms), progress=label, running=True)
+    from . import cpu
+    workers = max(1, min(workers, {"light": 2, "balanced": 4, "full": 6}[cpu.mode()]))   # downloads per performance mode
 
     def one(s):
         for tf, rng in jobs:

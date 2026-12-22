@@ -27,6 +27,7 @@ from sx import news as N
 from sx import smc
 from sx import universe as U
 from lab import demand as DEMAND
+from ps import cpu as CPU
 from lab import live as LV
 from lab import swing_live as SW
 from lab import research as RS
@@ -671,7 +672,19 @@ class Handler(SimpleHTTPRequestHandler):
         ok_origin = origin is None or urlparse(origin).hostname in ("localhost", "127.0.0.1")
         return ok_host and ok_origin and self.headers.get("X-Requested-With") == "marketlab"
 
+    STREAMS = ("/api/ps/live/stream", "/api/rt/stream", "/api/ps/events")
+
     def do_POST(self):
+        with CPU.interactive():                      # the screen is waiting: batch work steps aside (ps/cpu.py)
+            return self._post()
+
+    def do_GET(self):
+        if urlparse(self.path).path.startswith("/api/") and urlparse(self.path).path not in self.STREAMS:
+            with CPU.interactive():
+                return self._get()
+        return self._get()
+
+    def _post(self):
         u = urlparse(self.path)
         try:
             n = int(self.headers.get("Content-Length") or 0)
@@ -721,7 +734,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json({"ok": False, "error": f"Something went wrong: {str(e)[:120]}"}, 500)
         return self.send_json({"error": "not found"}, 404)
 
-    def do_GET(self):
+    def _get(self):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path == "/favicon.ico":                 # pages have no icon; answer quietly instead of a 404 in the log

@@ -2,8 +2,10 @@
 
 Every tick from every connected broker reaches ps/feed's hub as a normalised Tick. This takes each one (not a
 sample every few seconds) by the exchange's own time, turns it into 1-minute bars (volume is the change in the
-day's cumulative volume; pre-open ticks before 09:15 never form a bar) and saves the day to disk every minute, so
-a restart keeps it. Scans read only bars that have closed: their end plus a 2-second grace, measured on the feed's
+day's cumulative volume; pre-open ticks before 09:15 never form a bar) and keeps the day on disk, so a restart keeps
+it: the minutes that changed are appended to <day>.log every 5 minutes (every minute in the Full performance mode),
+and the whole day is written to <day>.pkl every 30 minutes and at the close (about 2 GB of writes a day became a
+few hundred MB). Scans read only bars that have closed: their end plus a 2-second grace, measured on the feed's
 own clock (the newest exchange time processed, see watermark()), so a computer too busy to keep up gives the same
 bars, later."""
 import collections
@@ -27,6 +29,8 @@ _LAST_T = {}       # symbol -> time of the newest price seen
 _FEED = {"t": 0.0}  # time of the newest price of any stock
 GAP = 300.0        # no price of any stock for this long: the feed was out, or the app was closed, for more than a candle
 _DAY = {"d": None}
+_DIRTY = set()     # (symbol, minute) changed since the last save
+SNAPSHOT_EVERY = 1800.0
 _LOCK = threading.Lock()
 _WM = {"t": 0.0}   # the newest exchange time taken when the queue was last emptied (the watermark)
 WATERMARK_LIMIT = 60.0   # bars count as closed at the latest this long after their time, whatever the watermark
@@ -37,29 +41,82 @@ def _file(day):
     return LIVE / f"{day.isoformat()}.pkl"
 
 
+def _log_file(day):
+    return LIVE / f"{day.isoformat()}.log"
+
+
+def read_day(day):
+    """A saved day: the last snapshot with the changed minutes appended after it applied on top."""
+    d = {"bars": {}, "vol": None, "t": 0.0}
+    p, lg = _file(day), _log_file(day)
+    if p.exists():
+        try:
+            d.update(pickle.loads(p.read_bytes()))
+        except Exception:
+            pass
+    if lg.exists():
+        try:
+            with open(lg, "rb") as f:
+                while True:
+                    try:
+                        rec = pickle.load(f)
+                    except EOFError:
+                        break
+                    for sym, rows in rec.get("bars", {}).items():
+                        d["bars"].setdefault(sym, {}).update(rows)
+                    d["vol"] = rec.get("vol", d["vol"])
+                    d["t"] = max(float(d.get("t") or 0.0), float(rec.get("t") or 0.0))
+        except Exception:
+            pass                           # a record cut short by a crash: everything before it is kept
+    return d
+
+
 def _load_day(day):
     BARS.clear()
     _LAST_VOL.clear()
     _LAST_T.clear()
+    _DIRTY.clear()
     _FEED["t"] = 0.0
-    p = _file(day)
-    if p.exists():
-        try:
-            d = pickle.loads(p.read_bytes())
-            BARS.update(d.get("bars", {}))
-            _LAST_VOL.load(d.get("vol"))
-            _FEED["t"] = float(d.get("t") or 0.0)
-        except Exception:
-            pass
+    d = read_day(day)
+    BARS.update(d.get("bars", {}))
+    try:
+        _LAST_VOL.load(d.get("vol"))
+    except Exception:
+        pass
+    _FEED["t"] = float(d.get("t") or 0.0)
     _DAY["d"] = day
 
 
 def _save():
+    """The whole day, then an empty log."""
     with _LOCK:
         blob = pickle.dumps({"bars": BARS, "vol": _LAST_VOL.state(), "t": _FEED["t"]})
+        _DIRTY.clear()
     tmp = _file(_DAY["d"]).with_suffix(".tmp")
     tmp.write_bytes(blob)
     tmp.replace(_file(_DAY["d"]))
+    try:
+        _log_file(_DAY["d"]).unlink()
+    except OSError:
+        pass
+
+
+def _save_changes():
+    """Only the minutes that changed since the last save, appended to the day's log."""
+    with _LOCK:
+        if not _DIRTY:
+            return 0
+        rows = {}
+        for sym, m in _DIRTY:
+            bar = BARS.get(sym, {}).get(m)
+            if bar is not None:
+                rows.setdefault(sym, {})[m] = list(bar)
+        n = len(_DIRTY)
+        _DIRTY.clear()
+        blob = pickle.dumps({"bars": rows, "vol": _LAST_VOL.state(), "t": _FEED["t"]})
+    with open(_log_file(_DAY["d"]), "ab") as f:
+        f.write(blob)
+    return n
 
 
 OPEN_S, CLOSE_S = 9 * 3600 + 15 * 60, 15 * 3600 + 30 * 60
@@ -93,12 +150,14 @@ def take(sym, ltp, cumvol, t, session_only=False, source=""):
             if row is not None:
                 row[1] = max(row[1], ltp)
                 row[2] = min(row[2], ltp)
+                _DIRTY.add((sym, m))
             return
         _LAST_T[sym] = t
         if t - _FEED["t"] > GAP:
             _LAST_VOL.clear()
         _FEED["t"] = max(_FEED["t"], t)
         dv = _LAST_VOL.add(sym, source, cumvol)[0] if cumvol else 0.0
+        _DIRTY.add((sym, m))
         if row is None:
             bars[m] = [ltp, ltp, ltp, ltp, dv]
         else:
@@ -184,7 +243,8 @@ def run(log=print, every=0.5):
     from . import replay as RP
     from .feed.hub import HUB
     HUB.listeners.append(_on_tick)
-    last_save = 0
+    from . import clock, cpu
+    last_save = last_snap = time.time()
     last_sweep = 0
     last_watch = 0
     unsaved = False
@@ -194,7 +254,8 @@ def run(log=print, every=0.5):
             if _DAY["d"] != now.date():
                 _load_day(now.date())
             if M.market_status(now) != "open" and unsaved:
-                _save()                       # the last minute before the close
+                _save()                       # the whole day at the close
+                last_snap = time.time()
                 RP.RECORDER.close()
                 unsaved = False
             n = len(_Q)
@@ -218,12 +279,21 @@ def run(log=print, every=0.5):
                 if time.time() - last_watch > 3:
                     last_watch = time.time()
                     HEAL.watch(snapshot=AN.snapshot(), market_open=True)
-                if time.time() - last_sweep > 60:
+                # spread out across the minute so they never land on a scan's mark (design 2.5): the sweep at about
+                # second 30, the save at about second 15
+                sweep_every = 120 if cpu.mode() == "light" else 60
+                if time.time() - last_sweep > sweep_every - 5 and 28 <= now.second <= 40:
                     last_sweep = time.time()
-                    HEAL.sweep_raw(symbols(), raw_bars)
-                if time.time() - last_save > 60:
-                    _save()
+                    with cpu.job("heal.sweep", "periodic"):
+                        HEAL.sweep_raw(symbols(), raw_bars)
+                save_every = 60 if cpu.mode() == "full" or clock.TEST else 300     # the CPU harness compares saved candles
+                if time.time() - last_save > save_every - 5 and 13 <= now.second <= 25:
                     last_save = time.time()
+                    if time.time() - last_snap >= SNAPSHOT_EVERY:
+                        _save()
+                        last_snap = time.time()
+                    else:
+                        _save_changes()
                     unsaved = False
         except Exception as e:
             log(f"panchasutra live bars: {e}")

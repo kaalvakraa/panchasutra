@@ -52,6 +52,63 @@ def _sealed(now):
     return LIVE.watermark() >= mark + LIVE.GRACE
 
 
+TF_MIN = {"m1": 1, "m3": 3, "m5": 5, "m10": 10, "m15": 15, "m30": 30, "h1": 60}
+LAST = {"day": None, "keys": None, "ver": None, "id": None}   # what the last full intraday scan read
+
+
+def closed_keys(now, tfs):
+    """For each intraday timeframe, how many of today's candles (anchored at 09:15) have closed at `now`. A scan
+    with the same keys as the last one would read the same candles."""
+    m = now.hour * 60 + now.minute - (9 * 60 + 15)
+    out = {}
+    for tf in tfs:
+        k = TF_MIN.get(tf)
+        if k is None:
+            continue
+        out[tf] = -(-375 // k) if m >= 375 else max(0, m // k)      # at 15:30 the day's short last candle closes too
+    return out
+
+
+def _data_ver():
+    """Anything besides the clock that changes what a scan reads: settings, your screeners, filled-in candles."""
+    from . import heal as HEAL
+    from . import userfilters as UF
+    try:
+        uf = UF.FILE.stat().st_mtime_ns if UF.FILE.exists() else 0
+    except Exception:
+        uf = 0
+    return (SC.settings_version(), uf, HEAL.FILL_VER["n"], BD.STATE.get("done_at"))
+
+
+def _intraday(now, log=print):
+    """The intraday scan at a mark. Only when at least one filter has a candle that closed since the last full scan
+    (or something it reads changed) does it scan; otherwise the last scan is carried forward (design D7): at a
+    5-minute interval two marks in three see no new 15-minute candle."""
+    from . import cpu
+    try:
+        fl = [f for f in SC.filters() if f["scan"] == "intraday"]
+        keys, ver = closed_keys(now, {SC._base_tf(f) for f in fl}), _data_ver()
+        prev = S.latest_scan("intraday", now.date().isoformat())
+        same = (LAST["day"] == now.date() and LAST["keys"] == keys and LAST["ver"] == ver and prev is not None
+                and LAST["id"] is not None and not SC.settings().get("early_forming"))
+        if same:
+            src = S.latest_scan("intraday", now.date().isoformat())
+            at = (src.get("as_of") or "")[11:16]
+            names = sorted({f["timeframe"] for f in fl}, key=lambda t: TF_MIN.get(SC._base_tf({"timeframe": t}), 99))
+            with cpu.job("scan.intraday.carry", "periodic"):
+                r = SC.carry("intraday", src, f"carried from {at} (no new {' or '.join(names)} candle)", now)
+            log(f"panchasutra: intraday scan carried forward: {r}")
+            return r
+        with cpu.job("scan.intraday", "periodic"):
+            r = SC.run_quiet("intraday", log=log)
+        if isinstance(r, dict) and r.get("id"):
+            LAST.update(day=now.date(), keys=keys, ver=ver, id=r["id"])
+        return r
+    except Exception as e:
+        log(f"panchasutra: intraday scan failed: {e}")
+        return {"error": str(e)[:200]}
+
+
 def _eod_due(now):
     hh, mm = (int(x) for x in SC.settings()["eod_time"].split(":"))
     return M.is_trading_day(now.date()) and now.hour * 60 + now.minute >= hh * 60 + mm and not S.latest_scan("eod", now.date().isoformat())
@@ -151,7 +208,9 @@ def _start_feed(log):
 
 
 def _broker_fill(u, log):
-    BD.fill_today(priority(u), log=log)
+    from . import cpu
+    with cpu.job("backfill.today", "periodic"):
+        BD.fill_today(priority(u), log=log)
 
 
 def _deep_history(u, log):
@@ -230,10 +289,12 @@ def tick(st, now, log=print, clock=time.time):
     slot = _slot(now) if M.is_trading_day(now.date()) else None
     if slot and slot not in st["done"] and now.second >= _grace() and _sealed(now):   # the candle that closed on the mark has sealed
         st["done"].add(slot)
-        _bg(SC.run_quiet, "intraday", log=log)
+        _bg(_intraday, now, log)
     if _eod_due(now) and not SC.RUNNING["eod"] and clock() - st["eod_tried"] > EOD_RETRY:
         st["eod_tried"] = clock()                  # a failed run (network down, say) is retried later, not every 5 s
-        SC.run_now("eod", log=log)
+        from . import cpu
+        with cpu.job("scan.eod", "periodic"):
+            SC.run_now("eod", log=log)
         STATE["last_error"] = None
         _bg(_models, log)
 

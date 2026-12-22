@@ -202,12 +202,16 @@ def run(log=print):
             mins = now.hour * 60 + now.minute
             if now.weekday() < 5 and 555 <= mins <= 935 and (DEMAND.wanted() or time.time() - last_tick >= 900):
                 last_tick = time.time()
-                paper_tick()
+                from ps import cpu
+                with cpu.job("lab.paper_tick", "periodic"):
+                    paper_tick()
             if now.weekday() < 5 and mins >= 960 and last_extend != now.date():
                 last_extend = now.date()
                 syms = [s for s in sorted(p.stem for p in (B.ROOT / "5m").glob("*.pkl"))]
                 log(f"extending 5-minute history for {len(syms)} symbols")
-                B.fetch_all(syms, tfs=("5m", "60m", "1d"), fresh_hours=10, log=lambda m: None)
+                from ps import cpu
+                with cpu.job("lab.history", "background"):
+                    B.fetch_all(syms, tfs=("5m", "60m", "1d"), fresh_hours=10, log=lambda m: None)
                 log("history extended")
         except Exception as e:
             log(f"lab loop error: {e}")

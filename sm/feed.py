@@ -215,7 +215,9 @@ def cycle(stocks_too, structure):
     now_m = M.minute_now()
     if stocks_too:
         stocks = {}
+        from ps import cpu
         for s in syms:
+            cpu.gate()
             g, nse, dly = GOT.get(s + ".NS"), meta[s], STATE["daily"].get(s)
             ltp = (g or {}).get("ltp") or nse.get("ltp")
             prev = nse.get("prev") or (g or {}).get("prev")
@@ -438,7 +440,9 @@ def run(log=print):
             every = 12 if live and not slow else 60 if live else 300
             if time.time() - last["stocks"] >= every:
                 st = time.time() - last["struct"] >= 60
-                cycle(True, st)
+                from ps import cpu
+                with cpu.job("lab.smart_money", "periodic"):
+                    cycle(True, st)
                 last["stocks"] = time.time()
                 if st:
                     last["struct"] = time.time()

@@ -145,6 +145,7 @@ def fill_today(symbols, log=print, history=None, budget=None, save=B.save, now=N
         log(f"panchasutra: broker history stopped: {e}")
     finally:
         STATE["running"] = False
+        STATE["done_at"] = time.time()          # scans read the filled candles: a scan carried forward runs again
     return n
 
 

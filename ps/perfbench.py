@@ -400,9 +400,23 @@ def scans(data, offset, t0, secs):
 
 def candle_digest(data):
     """A fingerprint of every finished 1-minute candle the engine saved: {minute (HH:MM): sha1 of all stocks' bars}."""
+    d = {}
     try:
         d = pickle.loads((data / "ps" / "live" / f"{DAY}.pkl").read_bytes())["bars"]
     except (OSError, KeyError, pickle.UnpicklingError, EOFError):
+        pass
+    try:                                       # minutes saved since the snapshot (v0.3 saves only what changed)
+        with open(data / "ps" / "live" / f"{DAY}.log", "rb") as f:
+            while True:
+                try:
+                    rec = pickle.load(f)
+                except EOFError:
+                    break
+                for sym, rows in rec.get("bars", {}).items():
+                    d.setdefault(sym, {}).update(rows)
+    except (OSError, pickle.UnpicklingError):
+        pass
+    if not d:
         return {}
     by_min = {}
     for sym, bars in d.items():

@@ -242,7 +242,9 @@ def train(symbols=None, loader=None, log=print):
         syms = symbols if symbols is not None else _symbols()
         STATE["total"] = len(syms) + 2 * TREES
         rows = []
+        from . import cpu
         for k, s in enumerate(syms):
+            cpu.gate()
             STATE.update(done=k, progress=f"reading {s}")
             try:
                 r = stock_rows(loader(s))

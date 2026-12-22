@@ -161,7 +161,9 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
     session = today if (kind != "eod" or need_today) else None
     prog = PROGRESS.get(kind, {})
     prog.update(done=0, total=len(by_sym))
+    from . import cpu
     for sym, fs in sorted(by_sym.items()):
+        cpu.gate()                         # a batch job: keeps to its share of the processor (ps/cpu.py)
         prog["done"] = prog.get("done", 0) + 1
         tfs = set().union(*(E.timeframes(f) for f in fs))
         try:
@@ -280,6 +282,24 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
         LED.STATE["error"] = f"could not record signals: {e}"[:200]
     return {"id": sid, "hits": len(hits), "symbols": len(stats), "held": len(held), "missing": len(missing),
             "seconds": round(time.time() - started, 1)}
+
+
+def carry(kind, prev, note, now=None):
+    """A scan with nothing new to read (no filter's candle has closed since `prev`, and no data or setting changed):
+    the previous scan's hits and stock figures are filed again under this mark, after the suspect-price hold is
+    checked again. A full scan of the same candles would find exactly the same, at many times the cost."""
+    from . import heal as HEAL
+    started = time.time()
+    now = now or M.now_ist()
+    hits, stats = S.hits(prev["id"]), S.stats(prev["id"])
+    hits, held = HEAL.guard_hits(hits, kind, now=pd.Timestamp(now).timestamp())
+    for h in hits:
+        h["is_new"] = 0
+    note = ", ".join(x for x in (note, f"{len(held)} held back" if held else "") if x)
+    sid = S.save_scan(kind, started, now.isoformat(timespec="seconds"), prev.get("source") or "", hits, stats, note=note,
+                      missing=prev.get("missing") or [])
+    return {"id": sid, "hits": len(hits), "symbols": len(stats), "held": len(held), "carried": prev["id"],
+            "seconds": round(time.time() - started, 2)}
 
 
 BAR_MIN = {"5m": 5, "15m": 15, "30m": 30, "1h": 60}
@@ -412,7 +432,9 @@ def run_now(kind, log=print, refresh=True):
         if kind == "eod":
             try:                       # the nightly job: outcomes the day's bars now settle
                 from . import ledger as LED
-                n = LED.resolve()
+                from . import cpu
+                with cpu.job("ledger.resolve", "background"):
+                    n = LED.resolve()
                 LED.STATE.update(resolved=LED.STATE["resolved"] + n, last_resolve=M.now_ist().isoformat(timespec="seconds"), error=None)
                 log(f"panchasutra: signal ledger: {n} outcomes added")
             except Exception as e:
