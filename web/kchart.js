@@ -41,7 +41,7 @@ const KC = (() => {
       crosshair: {horizontal: {line: {color: C.guide}, text: {family: FONT, size: 12, backgroundColor: C.ink, color: C.chartBg, borderColor: C.ink}},
                   vertical: {line: {color: C.guide}, text: {family: FONT, size: 12, backgroundColor: C.ink, color: C.chartBg, borderColor: C.ink}}},
       overlay: {point: {color: C.blue, borderColor: "rgba(59,91,219,.25)", activeColor: C.blue, activeBorderColor: "rgba(59,91,219,.35)"}, line: {color: C.blue, size: 1.5},
-                rect: {color: "rgba(59,91,219,.12)", borderColor: C.blue}, text: {color: "#fff", backgroundColor: C.blue, borderColor: C.blue, family: FONT, size: 12}},
+                rect: {color: "rgba(59,91,219,.12)", borderColor: C.blue}, text: {color: CV("--x-ffffff"), backgroundColor: C.blue, borderColor: C.blue, family: FONT, size: 12}},
     };
   }
   function legend({prev, current: k}) {
@@ -116,7 +116,7 @@ const KC = (() => {
       return out;
     },
     createYAxisFigures: ({overlay: o, coordinates: [p]}) => ({type: "text", ignoreEvent: true, attrs: {x: 0, y: p.y, text: inr(o.points[0].value), align: "left", baseline: "middle"},
-      styles: {color: "#fff", backgroundColor: o.extendData.color, borderColor: o.extendData.color, size: 12, family: FONT}}),
+      styles: {color: CV("--x-ffffff"), backgroundColor: o.extendData.color, borderColor: o.extendData.color, size: 12, family: FONT}}),
   });
   const line = (price, d) => chart.createOverlay({name: "psLine", groupId: "lines", lock: true, points: [{value: +price}], extendData: d});
   const unline = id => chart.removeOverlay({id});
@@ -236,7 +236,7 @@ const KC = (() => {
       const zone = (a, b, rgb) => out.push({type: "rect", attrs: {x: x0, y: Math.min(a, b), width: w, height: Math.abs(b - a)}, styles: {style: "fill", color: `rgba(${rgb},.18)`}});
       zone(e.y, s.y, C.downR); if (t) zone(e.y, t.y, C.upR);
       out.push({type: "line", attrs: {coordinates: [{x: x0, y: e.y}, {x: x0 + w, y: e.y}]}, styles: {color: C.muted, size: 1}});
-      const [E, S, T] = o.points.map(p => p.value), risk = Math.abs(E - S), tag = (yy, text, bg, up) => out.push({type: "text", ignoreEvent: true, attrs: {x: x0 + w / 2, y: yy + (up ? -3 : 3), text, align: "center", baseline: up ? "bottom" : "top"}, styles: {color: "#fff", backgroundColor: bg, borderColor: bg, size: 12, family: FONT}});
+      const [E, S, T] = o.points.map(p => p.value), risk = Math.abs(E - S), tag = (yy, text, bg, up) => out.push({type: "text", ignoreEvent: true, attrs: {x: x0 + w / 2, y: yy + (up ? -3 : 3), text, align: "center", baseline: up ? "bottom" : "top"}, styles: {color: CV("--x-ffffff"), backgroundColor: bg, borderColor: bg, size: 12, family: FONT}});
       if (risk) {
         tag(s.y, `Stop ${inr(S)} · ${(risk / E * 100).toFixed(2)}%`, C.down, s.y < e.y);
         if (t) tag(t.y, `Target ${inr(T)} · ${(Math.abs(T - E) / E * 100).toFixed(2)}% · 1 : ${(Math.abs(T - E) / risk).toFixed(2)}`, C.up, t.y < e.y);

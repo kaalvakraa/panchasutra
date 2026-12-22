@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math';
 import 'dart:ui';
 
@@ -63,20 +64,26 @@ void main() {
       return (max(x, y) + 0.05) / (min(x, y) + 0.05);
     }
 
-    for (final dark in [false, true]) {
-      Palette.use(dark: dark);
-      final texts = {'text': Palette.text, 'text2': Palette.text2, 'accent': Palette.accent, 'bull': Palette.bull, 'bear': Palette.bear, 'live': Palette.live, 'warn': Palette.warn};
+    for (final th in Shades.all) {                                   // all six themes (v0.3)
+      Palette.useTheme(th);
+      final p = Palette.now;
+      final texts = {'text': p.text, 'text2': p.text2, 'muted': p.muted, 'accent': p.accent, 'bull': p.bull, 'bear': p.bear, 'live': p.live, 'warn': p.warn};
+      final grounds = {'bg': p.bg, 'card': p.card, 'card2': p.card2, 'raised': p.raised};
       for (final e in texts.entries) {
-        for (final on in [Palette.bg, Palette.card, Palette.card2, Palette.tint(e.value)]) {
-          expect(contrast(e.value, on), greaterThanOrEqualTo(4.5), reason: '${e.key} in ${dark ? 'dark' : 'light'} on $on');
+        for (final g in {...grounds, 'own pill': Palette.tint(e.value)}.entries) {
+          expect(contrast(e.value, g.value), greaterThanOrEqualTo(4.5), reason: '${e.key} on ${g.key} in ${th.label}');
+        }
+        for (final pill in ['accent', 'bull', 'bear', 'live', 'warn']) {   // and on each tinted pill
+          expect(contrast(e.value, Palette.tint(texts[pill]!)), greaterThanOrEqualTo(4.5), reason: '${e.key} on the $pill pill in ${th.label}');
         }
       }
-      expect(contrast(Palette.muted, Palette.card), greaterThanOrEqualTo(4.5));
-      for (final solid in [Palette.accent, Palette.bull, Palette.bear]) {
-        expect(contrast(Palette.onSolid, solid), greaterThanOrEqualTo(4.5));
+      for (final solid in {'accent': p.accent, 'bull': p.bull, 'bear': p.bear}.entries) {
+        expect(contrast(p.onSolid, solid.value), greaterThanOrEqualTo(4.5), reason: 'onSolid on ${solid.key} in ${th.label}');
       }
+      expect(contrast(p.onBox, p.box), greaterThanOrEqualTo(4.5), reason: 'onBox in ${th.label}');
+      expect(contrast(p.onErrorBox, p.errorBox), greaterThanOrEqualTo(4.5), reason: 'onErrorBox in ${th.label}');
     }
-    Palette.use(dark: false);
+    Palette.useTheme(Shades.light);
   });
 
   test('light is the default; a chart keeps the look picked in it until the app is changed', () {
@@ -112,5 +119,43 @@ void main() {
     expect(stockWindowPath('TCS', tf: '1h'), contains('tf=60m'));
     expect(stockWindowPath('TCS', tf: '5m'), contains('tf=5m'));
     expect(stockWindowPath('TCS'), isNot(contains('tf=')));
+  });
+
+  test('a new theme each launch: six in order with all ticked, two alternate, never the same twice', () {
+    UiState.reset();
+    final seen = <String>[];
+    for (var i = 0; i < 6; i++) {
+      Appearance.reload();                                         // a launch
+      seen.add(Appearance.theme.value);
+    }
+    expect(seen, ['light', 'dark', 'lavender', 'lightPurple', 'emeraldGold', 'midnightPurple']);
+    Appearance.setPool(['lavender', 'emeraldGold']);
+    final two = <String>[];
+    for (var i = 0; i < 4; i++) {
+      Appearance.reload();
+      two.add(Appearance.theme.value);
+    }
+    expect(two, ['lavender', 'emeraldGold', 'lavender', 'emeraldGold']);
+    Appearance.setRotate(false);                                   // always use the one in use
+    Appearance.reload();
+    expect(Appearance.theme.value, 'emeraldGold');
+    Appearance.choose('midnightPurple');
+    Appearance.reload();
+    expect(Appearance.theme.value, 'midnightPurple');
+    expect(Appearance.tokens()['bull'], '#2dd4bf');
+    UiState.reset();
+    Appearance.reload();
+  });
+
+  test('colours come only from the theme: no Color(0x…) outside theme.dart', () {
+    final bad = <String>[];
+    for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart'))) {
+      if (f.path.replaceAll('\\', '/').endsWith('lib/theme.dart')) continue;
+      final lines = f.readAsLinesSync();
+      for (var i = 0; i < lines.length; i++) {
+        if (lines[i].contains('Color(0x')) bad.add('${f.path}:${i + 1}');
+      }
+    }
+    expect(bad, isEmpty);
   });
 }

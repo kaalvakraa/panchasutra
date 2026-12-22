@@ -68,8 +68,11 @@ class _StockWindowState extends State<StockWindow> {
   void initState() {
     super.initState();
     AppPresence.value.addListener(_presence);
+    Appearance.theme.addListener(_retheme);
     if (WebSetup.available) WidgetsBinding.instance.addPostFrameCallback((_) => _start());
   }
+
+  void _retheme() => web?.executeScript(Appearance.script(follow: Appearance.chartFollows)).catchError((Object _) => null);
 
   /// Minimised, locked or in the tray: the page is suspended (its timers, its live candle and its drawing stop);
   /// back on screen it resumes and catches up.
@@ -102,11 +105,17 @@ class _StockWindowState extends State<StockWindow> {
           // the page's ✕ button and the Escape key close the window
           final kind = m is Map ? m['type'] : (m is String ? m : null);
           if (kind == 'close' && mounted) Navigator.of(context).maybePop();
-          if (kind == 'theme' && m is Map) Appearance.chart = '${m['value']}';     // the page's own light or dark button
+          if (kind == 'theme' && m is Map) {                // the page's own light or dark button: the chart stops following the app
+            Appearance.chart = '${m['value']}';
+            c.executeScript(Appearance.script(follow: false)).catchError((Object _) => null);
+          }
         }),
       );
       await c.setBackgroundColor(Colors.transparent);
       await c.setPopupWindowPolicy(WebviewPopupWindowPolicy.deny);
+      subs.add(c.loadingState.listen((s) {        // the app's theme once the page is in (unless the chart has its own)
+        if (s == LoadingState.navigationCompleted) c.executeScript(Appearance.script(follow: Appearance.chartFollows)).catchError((Object _) => null);
+      }));
       await c.loadUrl(await signed());
       StockWindow.testController = c;
       if (mounted) setState(() => web = c);
@@ -123,6 +132,7 @@ class _StockWindowState extends State<StockWindow> {
       s.cancel();
     }
     AppPresence.value.removeListener(_presence);
+    Appearance.theme.removeListener(_retheme);
     if (StockWindow.testController == web) StockWindow.testController = null;
     web?.dispose();
     super.dispose();

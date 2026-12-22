@@ -9,7 +9,14 @@ class Shades {
     required this.bg, required this.card, required this.card2, required this.raised, required this.border, required this.line, required this.rail,
     required this.text, required this.text2, required this.muted, required this.accent, required this.bull, required this.bear, required this.live,
     required this.warn, required this.onSolid, required this.box, required this.onBox, required this.errorBox, required this.onErrorBox, required this.inverse,
+    this.name = 'light', this.label = 'Light', this.isDark = false, this.deepest,
   });
+  /// The theme's key (saved in ui_state.json), its name on screen, and whether it is a dark one.
+  final String name, label;
+  final bool isDark;
+
+  /// The deepest surface (below bg) for dark themes; the card colour otherwise.
+  final Color? deepest;
   final Color bg, card, card2, raised, border, line, rail, text, text2, muted, accent, bull, bear, live, warn;
 
   /// Text on a solid accent, bull or bear button.
@@ -25,18 +32,35 @@ class Shades {
   );
   static const dark = Shades(
     bg: Color(0xFF0B0E14), card: Color(0xFF121722), card2: Color(0xFF182030), raised: Color(0xFF1E2840), border: Color(0xFF2A3550),
-    line: Color(0xFF1A2236), rail: Color(0xFF0F131C), text: Color(0xFFE6EAF2), text2: Color(0xFFA3ADC2), muted: Color(0xFF8691A6),
+    line: Color(0xFF1A2236), rail: Color(0xFF0F131C), text: Color(0xFFE6EAF2), text2: Color(0xFFA3ADC2), muted: Color(0xFF8C97AC),
     accent: Color(0xFF7AA2FF), bull: Color(0xFF2DD4BF), bear: Color(0xFFFB923C), live: Color(0xFF60A5FA), warn: Color(0xFFFBBF24),
     onSolid: Color(0xFF07110C), box: Color(0xFF1F3266), onBox: Color(0xFFDCE5FF), errorBox: Color(0xFF4A1C1C), onErrorBox: Color(0xFFFFDAD6),
-    inverse: Color(0xFF2856D8),
+    inverse: Color(0xFF2856D8), name: 'dark', label: 'Dark', isDark: true, deepest: Color(0xFF080A0F),
   );
+  static const lavender = Shades(bg: Color(0xFFF4F2FB), card: Color(0xFFFFFFFF), card2: Color(0xFFF1EEFA), raised: Color(0xFFE6E0F6), border: Color(0xFFD6CEEE), line: Color(0xFFE7E2F5), rail: Color(0xFFECE8F8), text: Color(0xFF1C1530), text2: Color(0xFF4A4166), muted: Color(0xFF5A5176), accent: Color(0xFF5B3FC4), bull: Color(0xFF0B6B61), bear: Color(0xFF9C4207), live: Color(0xFF4338CA), warn: Color(0xFF7A4F00), onSolid: Color(0xFFFFFFFF), box: Color(0xFFE4DCFF), onBox: Color(0xFF2A1B66), errorBox: Color(0xFFFFE3D3), onErrorBox: Color(0xFF5A2603), inverse: Color(0xFFB9A8FF),
+    name: 'lavender', label: 'Lavender', isDark: false,
+  );
+  static const lightPurple = Shades(bg: Color(0xFFF8F1F9), card: Color(0xFFFFFFFF), card2: Color(0xFFF6EEF8), raised: Color(0xFFEEDDF1), border: Color(0xFFE0CBE6), line: Color(0xFFF0E3F3), rail: Color(0xFFF3E8F5), text: Color(0xFF24132A), text2: Color(0xFF553E5E), muted: Color(0xFF634C6C), accent: Color(0xFF8A2BAE), bull: Color(0xFF0B6B61), bear: Color(0xFF9C4207), live: Color(0xFF6D28D9), warn: Color(0xFF7A4F00), onSolid: Color(0xFFFFFFFF), box: Color(0xFFF3DDFB), onBox: Color(0xFF4A1260), errorBox: Color(0xFFFFE3D3), onErrorBox: Color(0xFF5A2603), inverse: Color(0xFFE2B4F5),
+    name: 'lightPurple', label: 'Light Purple', isDark: false,
+  );
+  static const emeraldGold = Shades(bg: Color(0xFF06140D), card: Color(0xFF0B2016), card2: Color(0xFF0F2A1D), raised: Color(0xFF153626), border: Color(0xFF2A5A41), line: Color(0xFF123022), rail: Color(0xFF081A11), text: Color(0xFFF3ECD6), text2: Color(0xFFD2C7A4), muted: Color(0xFFADA283), accent: Color(0xFFE2B547), bull: Color(0xFF5EEAD4), bear: Color(0xFFFF9470), live: Color(0xFF8CC8FF), warn: Color(0xFFFFE08A), onSolid: Color(0xFF120D02), box: Color(0xFF1C3A2A), onBox: Color(0xFFF3ECD6), errorBox: Color(0xFF4A1C1C), onErrorBox: Color(0xFFFFDAD6), inverse: Color(0xFF8A6A1E),
+    name: 'emeraldGold', label: 'Emerald Gold', isDark: true,
+  );
+  static const midnightPurple = Shades(bg: Color(0xFF0E0A18), card: Color(0xFF161026), card2: Color(0xFF1D1532), raised: Color(0xFF261C42), border: Color(0xFF3B2E63), line: Color(0xFF1E1734), rail: Color(0xFF110C1E), text: Color(0xFFEDE8F7), text2: Color(0xFFB9AFD1), muted: Color(0xFF9C92B6), accent: Color(0xFFB79CFF), bull: Color(0xFF2DD4BF), bear: Color(0xFFFB923C), live: Color(0xFF93C5FD), warn: Color(0xFFFBBF24), onSolid: Color(0xFF120A22), box: Color(0xFF2E2160), onBox: Color(0xFFE4DCFF), errorBox: Color(0xFF4A1C1C), onErrorBox: Color(0xFFFFDAD6), inverse: Color(0xFF5B3FC4),
+    name: 'midnightPurple', label: 'Midnight Purple', isDark: true,
+  );
+
+  /// The six themes, in the order of the rotation.
+  static const all = [light, dark, lavender, lightPurple, emeraldGold, midnightPurple];
+  static Shades byName(String? n) => all.firstWhere((x) => x.name == n, orElse: () => light);
 }
 
 /// The colours in use. They follow the light or dark choice (appearance.dart), so they are never constants.
 abstract final class Palette {
   static Shades now = Shades.light;
   static void use({required bool dark}) => now = dark ? Shades.dark : Shades.light;
-  static bool get isDark => identical(now, Shades.dark);
+  static void useTheme(Shades s) => now = s;
+  static bool get isDark => now.isDark;
 
   static Color get bg => now.bg;
   static Color get card => now.card;
@@ -95,7 +119,7 @@ ThemeData buildTheme() {
     surface: Palette.bg,
     onSurface: Palette.text,
     onSurfaceVariant: Palette.text2,
-    surfaceContainerLowest: Palette.isDark ? const Color(0xFF080A0F) : p.card,
+    surfaceContainerLowest: Palette.isDark ? (p.deepest ?? p.bg) : p.card,
     surfaceContainerLow: Palette.card,
     surfaceContainer: p.rail,
     surfaceContainerHigh: Palette.card2,

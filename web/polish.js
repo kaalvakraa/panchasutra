@@ -9,6 +9,45 @@
 (function () {
   if (window.__psPolish) return;
   window.__psPolish = true;
+
+  // Colours come only from theme variables (v0.3). CV("--name") reads one for a canvas or a chart; a --x-RRGGBB
+  // variable (a page's fixed accent colour, declared in polish.css) falls back to its own value if it is not found.
+  window.CV = function (n) {
+    var v = getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    return v || (n.indexOf("--x-") === 0 ? "#" + n.slice(4) : "");
+  };
+  // The app's theme (lib/appearance.dart sends its tokens): every page's own variable names are set from them, on the
+  // page and on each Market Lab part's host (their :host rules would otherwise win). null goes back to the page's own.
+  var NAMES = {bg: ["--bg"], card: ["--card", "--chip"], card2: ["--card2"], text: ["--ink"], text2: ["--ink2"], muted: ["--muted", "--mut"],
+               line: ["--line", "--ln"], bull: ["--up", "--bull", "--up2"], bear: ["--down", "--bear", "--down2"], accent: ["--blue", "--acc"],
+               warn: ["--gold", "--warn"]};
+  var rgb = function (h) { h = h.replace("#", ""); return [0, 2, 4].map(function (i) { return parseInt(h.substr(i, 2), 16); }); };
+  var mix = function (h, bg, a) { var c = rgb(h), b = rgb(bg); return "rgb(" + c.map(function (x, i) { return Math.round(x * a + b[i] * (1 - a)); }).join(",") + ")"; };
+  var vars = function (t) {
+    var out = {};
+    Object.keys(NAMES).forEach(function (k) { if (t[k]) NAMES[k].forEach(function (n) { out[n] = t[k]; }); });
+    if (t.bull && t.card) { out["--upbg"] = mix(t.bull, t.card, .14); out["--upmid"] = mix(t.bull, t.card, .45); out["--upR"] = rgb(t.bull).join(","); }
+    if (t.bear && t.card) { out["--downbg"] = mix(t.bear, t.card, .14); out["--downmid"] = mix(t.bear, t.card, .45); out["--downR"] = rgb(t.bear).join(","); }
+    return out;
+  };
+  var applied = [];
+  window.__psTheme = function (t, keep) {
+    var els = [document.documentElement].concat(Array.prototype.filter.call(document.querySelectorAll("*"), function (e) { return e.shadowRoot; }));
+    applied.forEach(function (n) { els.forEach(function (e) { e.style.removeProperty(n); }); });
+    applied = [];
+    if (t) {
+      var v = vars(t);
+      Object.keys(v).forEach(function (n) { els.forEach(function (e) { e.style.setProperty(n, v[n]); }); applied.push(n); });
+      document.documentElement.classList.toggle("dark", !!t.dark);
+      document.documentElement.setAttribute("data-ps-theme", t.name || "app");
+    } else {
+      document.documentElement.removeAttribute("data-ps-theme");
+    }
+    window.__psThemeNow = t || null;
+    if (!keep) { try { t ? localStorage.setItem("ps-theme", JSON.stringify(t)) : localStorage.removeItem("ps-theme"); } catch (e) {} }
+    try { window.dispatchEvent(new CustomEvent("ps-theme", {detail: t})); } catch (e) {}
+  };
+  try { var saved = JSON.parse(localStorage.getItem("ps-theme") || "null"); if (saved) document.addEventListener("DOMContentLoaded", function () { window.__psTheme(saved, true); }); } catch (e) {}
   var hiddenByApp = false;
   var isHidden = function () { return hiddenByApp || document.hidden; };
   window.__psIsHidden = isHidden;

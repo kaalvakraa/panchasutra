@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="/polish.css"><script src="/polish.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -14,61 +17,61 @@
 try { if (localStorage.getItem("ml-theme") === "dark") document.documentElement.classList.add("dark"); } catch (e) {}   // light unless the user chose dark
 </script>
 <style>
-html,body{margin:0;background:#edf0f3}
+html,body{margin:0;background:var(--x-edf0f3)}
 .section{display:block}
-.divider{height:1px;background:#d9dee6;margin:8px 22px 6px}
-#disc{background:#fff7e0;border-bottom:1px solid #f1d58a;color:#6b4e00;font:12px Inter,system-ui,sans-serif;padding:7px 22px;text-align:center}
-#boot{font:13px Inter,system-ui,sans-serif;color:#6b7487;padding:40px;text-align:center}
+.divider{height:1px;background:var(--x-d9dee6);margin:8px 22px 6px}
+#disc{background:var(--x-fff7e0);border-bottom:1px solid var(--x-f1d58a);color:var(--x-6b4e00);font:12px Inter,system-ui,sans-serif;padding:7px 22px;text-align:center}
+#boot{font:13px Inter,system-ui,sans-serif;color:var(--x-6b7487);padding:40px;text-align:center}
 /* Dark mode flips the whole page, charts included: invert the lightness, then turn the hues back,
    so green stays green and red stays red. One rule covers every part and every chart. */
-html.dark,html.dark body{background:#000}
+html.dark,html.dark body{background:var(--x-000000)}
 html.dark .divider{background:rgba(255,255,255,.08)}
 /* Smart Money draws its own true dark theme (black, glow); the other parts still use the inverted look */
 html.dark body>*:not(#smart-host):not(.divider):not(#top):not(#lpm){filter:invert(1) hue-rotate(180deg)}
 /* pure black page in dark mode: the inverted parts get a white base, which turns black */
-html.dark .section:not(#smart-host){background:#fff}
-html.dark #src{background:#000;border-bottom:1px solid rgba(255,255,255,.08)}
-html.dark #disc{background:#050505;border-bottom-color:rgba(255,255,255,.08);color:#c9b26a}
+html.dark .section:not(#smart-host){background:var(--x-ffffff)}
+html.dark #src{background:var(--x-000000);border-bottom:1px solid rgba(255,255,255,.08)}
+html.dark #disc{background:var(--x-050505);border-bottom-color:rgba(255,255,255,.08);color:var(--x-c9b26a)}
 .fab{position:fixed;bottom:16px;z-index:100;display:flex;align-items:center;gap:7px;font:600 12.5px Inter,system-ui,sans-serif;
-  color:#141a26;background:#fff;border:1px solid #d9dee6;border-radius:22px;padding:8px 14px 8px 11px;cursor:pointer;
+  color:var(--x-141a26);background:var(--x-ffffff);border:1px solid var(--x-d9dee6);border-radius:22px;padding:8px 14px 8px 11px;cursor:pointer;
   box-shadow:0 8px 24px -10px rgba(20,26,38,.45)}
-.fab:hover{border-color:#aab3c2}
+.fab:hover{border-color:var(--x-aab3c2)}
 .fab svg{width:16px;height:16px}
 #theme{right:16px}
 /* Live prices source bar: always at the very top, both choices visible */
 #top{position:relative;z-index:60}          /* scrolls away with the page */
-#src{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:#0f172a;color:#cbd5e1;font:13px Inter,system-ui,sans-serif;padding:9px 22px}
-#src .lbl{font:700 11px Inter,system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:#93c5fd}
+#src{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:var(--x-0f172a);color:var(--x-cbd5e1);font:13px Inter,system-ui,sans-serif;padding:9px 22px}
+#src .lbl{font:700 11px Inter,system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--x-93c5fd)}
 #src .seg{display:flex;gap:8px;flex-wrap:wrap}
-#src .ch{display:flex;align-items:center;gap:9px;border:1.5px solid #334155;background:transparent;color:#e2e8f0;border-radius:10px;padding:7px 14px;cursor:pointer;font:600 13px Inter,system-ui,sans-serif;text-align:left}
-#src .ch small{display:block;font-weight:500;font-size:11.5px;color:#94a3b8}
-#src .ch:hover{border-color:#64748b}
+#src .ch{display:flex;align-items:center;gap:9px;border:1.5px solid var(--x-334155);background:transparent;color:var(--x-e2e8f0);border-radius:10px;padding:7px 14px;cursor:pointer;font:600 13px Inter,system-ui,sans-serif;text-align:left}
+#src .ch small{display:block;font-weight:500;font-size:11.5px;color:var(--x-94a3b8)}
+#src .ch:hover{border-color:var(--x-64748b)}
 #src .ch svg{width:18px;height:18px;flex:none}
-#src .ch.on{background:#fff;border-color:#fff;color:#0f172a;box-shadow:0 0 0 3px rgba(147,197,253,.35)}
-#src .ch.on small{color:#475569}
-#src .ch.api{border-color:#3b82f6;background:rgba(37,99,235,.18)}
+#src .ch.on{background:var(--x-ffffff);border-color:var(--x-ffffff);color:var(--x-0f172a);box-shadow:0 0 0 3px rgba(147,197,253,.35)}
+#src .ch.on small{color:var(--x-475569)}
+#src .ch.api{border-color:var(--x-3b82f6);background:rgba(37,99,235,.18)}
 #src .bdg{font:700 10px Inter,system-ui,sans-serif;letter-spacing:.08em;border-radius:5px;padding:2px 6px;margin-left:4px;vertical-align:1px}
-#src .bdg.g{background:#334155;color:#cbd5e1}
-#src .bdg.b{background:#22c55e;color:#052e16}
-#src .ch.api.on{background:#2563eb;border-color:#2563eb;color:#fff;box-shadow:0 0 0 3px rgba(37,99,235,.35)}
-#src .ch.api.on small{color:#dbeafe}
-#src .tick{width:16px;height:16px;border-radius:50%;border:2px solid #64748b;flex:none;display:grid;place-items:center}
+#src .bdg.g{background:var(--x-334155);color:var(--x-cbd5e1)}
+#src .bdg.b{background:var(--x-22c55e);color:var(--x-052e16)}
+#src .ch.api.on{background:var(--x-2563eb);border-color:var(--x-2563eb);color:var(--x-ffffff);box-shadow:0 0 0 3px rgba(37,99,235,.35)}
+#src .ch.api.on small{color:var(--x-dbeafe)}
+#src .tick{width:16px;height:16px;border-radius:50%;border:2px solid var(--x-64748b);flex:none;display:grid;place-items:center}
 #src .ch.on .tick{border-color:currentColor}
 #src .ch.on .tick::after{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
 #src .st{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12.5px}
-#src .st i{width:9px;height:9px;border-radius:50%;background:#f59e0b;display:inline-block}
-#src .st i.on{background:#22c55e;box-shadow:0 0 0 4px rgba(34,197,94,.2)}
+#src .st i{width:9px;height:9px;border-radius:50%;background:var(--x-f59e0b);display:inline-block}
+#src .st i.on{background:var(--x-22c55e);box-shadow:0 0 0 4px rgba(34,197,94,.2)}
 /* once your own broker API is on and connected, the free / API choice disappears; only a small Manage link stays */
 #src.api-on .seg{display:none!important}
-#src.api-on .lbl{color:#e2e8f0;letter-spacing:.05em}
-#src .how{border:0;background:none;color:#93c5fd;font:600 12.5px Inter,system-ui,sans-serif;cursor:pointer;text-decoration:underline;padding:0}
-#src .day{border:0;background:#2563eb;color:#fff;font:600 13px Inter,system-ui,sans-serif;border-radius:9px;padding:8px 14px;cursor:pointer}
-#src .day:hover{background:#1d4ed8}
+#src.api-on .lbl{color:var(--x-e2e8f0);letter-spacing:.05em}
+#src .how{border:0;background:none;color:var(--x-93c5fd);font:600 12.5px Inter,system-ui,sans-serif;cursor:pointer;text-decoration:underline;padding:0}
+#src .day{border:0;background:var(--x-2563eb);color:var(--x-ffffff);font:600 13px Inter,system-ui,sans-serif;border-radius:9px;padding:8px 14px;cursor:pointer}
+#src .day:hover{background:var(--x-1d4ed8)}
 #src .day[hidden]{display:none}
 /* Live prices panel: brokers on the left, one broker's tutorial and form on the right. Has its own light and dark colours. */
-#lpm{--bg:#fff;--bg2:#f6f8fa;--ln:#e1e5ec;--tx:#141a26;--mut:#5b6477;--ac:#2563eb;--acs:#e8efff;--ok:#17603a;--oks:#e7f6ec;--er:#9f1d2c;--ers:#fdecee;
+#lpm{--bg:var(--x-ffffff);--bg2:var(--x-f6f8fa);--ln:var(--x-e1e5ec);--tx:var(--x-141a26);--mut:var(--x-5b6477);--ac:var(--x-2563eb);--acs:var(--x-e8efff);--ok:var(--x-17603a);--oks:var(--x-e7f6ec);--er:var(--x-9f1d2c);--ers:var(--x-fdecee);
   position:fixed;inset:0;z-index:200;display:none;align-items:center;justify-content:center;background:rgba(5,8,14,.6);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);padding:24px;font:14px/1.55 Inter,system-ui,sans-serif;color:var(--tx)}
-html.dark #lpm{--bg:#0a0c10;--bg2:#11141b;--ln:rgba(255,255,255,.1);--tx:#e8ebf1;--mut:#98a1b3;--ac:#3b82f6;--acs:rgba(59,130,246,.16);--ok:#6ee7a0;--oks:rgba(34,197,94,.13);--er:#fda4af;--ers:rgba(244,63,94,.14)}
+html.dark #lpm{--bg:var(--x-0a0c10);--bg2:var(--x-11141b);--ln:rgba(255,255,255,.1);--tx:var(--x-e8ebf1);--mut:var(--x-98a1b3);--ac:var(--x-3b82f6);--acs:rgba(59,130,246,.16);--ok:var(--x-6ee7a0);--oks:rgba(34,197,94,.13);--er:var(--x-fda4af);--ers:rgba(244,63,94,.14)}
 #lpm.on{display:flex}
 #lpm *{box-sizing:border-box}
 #lpm .box{width:min(1080px,100%);height:min(820px,100%);display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--ln);border-radius:16px;overflow:hidden;box-shadow:0 40px 100px -30px rgba(0,0,0,.7)}
@@ -84,7 +87,7 @@ html.dark #lpm{--bg:#0a0c10;--bg2:#11141b;--ln:rgba(255,255,255,.1);--tx:#e8ebf1
 #lpm .it small{display:block;font-weight:500;font-size:12px;color:var(--mut)}
 #lpm .it:hover{background:var(--bg2)}
 #lpm .it.on{background:var(--acs);border-color:var(--ac)}
-#lpm .lg{flex:none;width:30px;height:30px;border-radius:8px;display:grid;place-items:center;font:700 14px Inter,system-ui,sans-serif;color:#fff}
+#lpm .lg{flex:none;width:30px;height:30px;border-radius:8px;display:grid;place-items:center;font:700 14px Inter,system-ui,sans-serif;color:var(--x-ffffff)}
 #lpm .it .tk{margin-left:auto;color:var(--ok);font-size:12px;font-weight:600}
 #lpm .sep{height:1px;background:var(--ln);margin:8px 4px}
 #lpm .det{overflow:auto;padding:22px 26px 28px}
@@ -117,10 +120,10 @@ html.dark #lpm{--bg:#0a0c10;--bg2:#11141b;--ln:rgba(255,255,255,.1);--tx:#e8ebf1
 #lpm .row{display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:14px}
 #lpm .btn{font:600 13.5px Inter,system-ui,sans-serif;border-radius:9px;padding:10px 16px;cursor:pointer;border:1px solid var(--ln);background:var(--bg);color:var(--tx)}
 #lpm .btn:hover{border-color:var(--mut)}
-#lpm .btn.p{background:#2563eb;border-color:#2563eb;color:#fff}
-#lpm .btn.p:hover{background:#1d4ed8}
+#lpm .btn.p{background:var(--x-2563eb);border-color:var(--x-2563eb);color:var(--x-ffffff)}
+#lpm .btn.p:hover{background:var(--x-1d4ed8)}
 #lpm .btn:disabled{opacity:.55;cursor:default}
-#lpm button:focus-visible,#src button:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+#lpm button:focus-visible,#src button:focus-visible{outline:2px solid var(--x-60a5fa);outline-offset:2px}
 #lpm .msg{font-size:13px;border-radius:9px;padding:10px 12px;margin-top:12px;display:none}
 #lpm .msg.ok{display:block;background:var(--oks);color:var(--ok)}
 #lpm .msg.err{display:block;background:var(--ers);color:var(--er)}
@@ -241,7 +244,7 @@ window.RT = {};
   }
   function list() {
     const on = S && isOn(S), logo = b => `<span class="lg" style="background:${b.color}">${esc(b.name[0])}</span>`;
-    $("lplist").innerHTML = (on ? "" : `<button class="it ${sel === "free" ? "on" : ""}" data-b="free" type="button"><span class="lg" style="background:#64748b">F</span><span>Free data<small>No account needed</small></span>${S && S.mode === "free" ? '<span class="tk">In use</span>' : ""}</button><div class="sep"></div>`)
+    $("lplist").innerHTML = (on ? "" : `<button class="it ${sel === "free" ? "on" : ""}" data-b="free" type="button"><span class="lg" style="background:var(--x-64748b)">F</span><span>Free data<small>No account needed</small></span>${S && S.mode === "free" ? '<span class="tk">In use</span>' : ""}</button><div class="sep"></div>`)
       + BR.map(b => `<button class="it ${sel === b.id ? "on" : ""}" data-b="${b.id}" type="button">${logo(b)}<span>${esc(b.name)}<small>${b.free ? "Free API" : b.free === false ? esc(b.cost.split(" (")[0]) : "See current plan"}</small></span>${S && S.mode === b.id ? '<span class="tk">In use</span>' : S && S.saved.includes(b.id) ? '<span class="tk">Saved</span>' : ""}</button>`).join("");
   }
   function detail() {

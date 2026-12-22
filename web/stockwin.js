@@ -281,7 +281,7 @@ tmarks = function () {
   MARKS = MARKS.concat(extra).sort((a, b) => a.time - b.time);
 };
 
-const TAGS = {live: ["●", "var(--up)", "Live"], polled: ["◷", "#3b82f6", "Polled"], delayed: ["◔", "#d97706", "Delayed"],
+const TAGS = {live: ["●", "var(--up)", "Live"], polled: ["◷", CV("--x-3b82f6"), "Polled"], delayed: ["◔", CV("--x-d97706"), "Delayed"],
               stale: ["▲", "var(--down)", "Stale"], last_close: ["■", "var(--muted)", "Last close"]};
 function srcTag(src) {
   const el = $("psrc"); if (!el || !src) return;
@@ -319,13 +319,13 @@ overDraw = function () {
   }
   if (LAY.trades && TR && TR.ai && TR.sym === MSYM && TR.state && TR.state.state === "SIGNAL" && !TR.state.delayed) {
     const st = TR.state, now = performance.now();
-    [[st.p_in, "#2563eb", `AI ${st.side > 0 ? "BUY" : "SELL"} ~${st.p_in} · ${st.chance}%`], [st.stop, "#dc2626", `STOP ${st.stop}`], [st.target, "#16a34a", `TARGET ${st.target}`]].forEach(([p, col, lab]) => {
+    [[st.p_in, CV("--x-2563eb"), `AI ${st.side > 0 ? "BUY" : "SELL"} ~${st.p_in} · ${st.chance}%`], [st.stop, CV("--x-dc2626"), `STOP ${st.stop}`], [st.target, CV("--x-16a34a"), `TARGET ${st.target}`]].forEach(([p, col, lab]) => {
       const y = KC.y(p); if (y == null) return;
       x.setLineDash([6, 4]); x.strokeStyle = col; x.lineWidth = 1.2; x.beginPath(); x.moveTo(pw * .55, y); x.lineTo(pw, y); x.stroke(); x.setLineDash([]);
       x.font = "700 10px JetBrains Mono, monospace"; const w = x.measureText(lab).width + 10;
       x.globalAlpha = .6 + .4 * Math.abs(Math.sin(now / 500)); x.fillStyle = col; x.fillRect(pw * .55, y - 15, w, 14); x.globalAlpha = 1;
       OV.until = Math.max(OV.until, now + 100); over();  // the label pulses while a signal is on
-      x.fillStyle = "#fff"; x.textBaseline = "middle"; x.fillText(lab, pw * .55 + 5, y - 8);
+      x.fillStyle = CV("--x-ffffff"); x.textBaseline = "middle"; x.fillText(lab, pw * .55 + 5, y - 8);
     });
   }
   x.restore();
@@ -483,7 +483,7 @@ function planLines() {
   PLAN.lines.forEach(KC.unline);
   PLAN.lines = [];
   const p = planVals(), long = p.side !== "short";
-  [[p.buy, long ? "MY BUY" : "MY SELL", "#2563eb"], [p.target, "MY TARGET", "#16a34a"], [p.stop, "MY STOP LOSS", "#dc2626"]].forEach(([v, t, c]) => {
+  [[p.buy, long ? "MY BUY" : "MY SELL", CV("--x-2563eb")], [p.target, "MY TARGET", CV("--x-16a34a")], [p.stop, "MY STOP LOSS", CV("--x-dc2626")]].forEach(([v, t, c]) => {
     if (v) PLAN.lines.push(KC.line(v, {color: c, width: 2, title: t}));
   });
 }
@@ -512,7 +512,7 @@ $("pfill").onclick = () => {
 
 // ---------------------------------------------------------------------------------------------- Export PDF
 async function chartPicture() {
-  const img = new Image(); img.src = KC.picture(C.chartBg || "#fff"); await img.decode();       // candles, every panel, lines and drawings
+  const img = new Image(); img.src = KC.picture(C.chartBg || CV("--x-ffffff")); await img.decode();       // candles, every panel, lines and drawings
   const ov = $("mo"), out = document.createElement("canvas");
   out.width = img.naturalWidth; out.height = img.naturalHeight;
   const g = out.getContext("2d");
@@ -540,11 +540,16 @@ function wrapLines(g, text, width) {
 }
 async function reportPages() {
   const W = 1240, H = 1754, M = 70, pages = [];
-  const ink = "#141a26", mute = "#5b6375";
-  const page = () => { const c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, W, H); pages.push(c); return g; };
+  const ink = CV("--x-141a26"), mute = CV("--x-5b6375");
+  const page = () => { const c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d"); g.fillStyle = CV("--x-ffffff"); g.fillRect(0, 0, W, H); pages.push(c); return g; };
   let g = page(), y = M;
   const when = new Date().toLocaleString("en-IN", {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit"});
   const tfName = ({"1m": "1 minute", "3m": "3 minutes", "5m": "5 minutes", "15m": "15 minutes", "30m": "30 minutes", "60m": "1 hour", "2h": "2 hours", "4h": "4 hours", "1d": "daily", "1wk": "weekly", "1mo": "monthly"})[MTF] || MTF;
+  try {                                           // the header: the logo's mark and the name, top right
+    const mark = new Image(); mark.src = "/mark-128.png"; await mark.decode();
+    g.drawImage(mark, W - M - 64, y, 64, 64);
+    g.fillStyle = ink; g.font = "700 24px Inter, Segoe UI, sans-serif"; g.textAlign = "right"; g.fillText("Panchasutra", W - M - 76, y + 40); g.textAlign = "left";
+  } catch (e) {}
   g.fillStyle = ink; g.font = "700 46px Inter, Segoe UI, sans-serif"; g.fillText(MSYM, M, y + 40);
   g.font = "400 22px Inter, Segoe UI, sans-serif"; g.fillStyle = mute;
   g.fillText(`${tfName} chart · ${when} IST${MD && MD.ltp ? " · last " + money(MD.ltp) : ""}`, M, y + 78);
@@ -552,15 +557,15 @@ async function reportPages() {
   const pic = await chartPicture(), pw = W - 2 * M;
   // many panels make a tall picture: it is made narrower so your plan still fits under it
   const ph = Math.min(Math.round(pic.height * pw / pic.width), 1050), iw = Math.min(pw, Math.round(pic.width * ph / pic.height)), ix = M + (pw - iw) / 2;
-  g.drawImage(pic, ix, y, iw, ph); g.strokeStyle = "#d9dee6"; g.strokeRect(ix, y, iw, ph);
+  g.drawImage(pic, ix, y, iw, ph); g.strokeStyle = CV("--x-d9dee6"); g.strokeRect(ix, y, iw, ph);
   y += ph + 40;
   const p = planVals();
   g.fillStyle = ink; g.font = "700 26px Inter, Segoe UI, sans-serif"; g.fillText("My trade plan", M, y); y += 44;
-  const cells = [[p.side === "short" ? "Sell" : "Buy", p.buy, "#2563eb"], ["Target", p.target, "#16a34a"], ["Stop loss", p.stop, "#dc2626"]];
+  const cells = [[p.side === "short" ? "Sell" : "Buy", p.buy, CV("--x-2563eb")], ["Target", p.target, CV("--x-16a34a")], ["Stop loss", p.stop, CV("--x-dc2626")]];
   const cw = (pw - 40) / 3;
   cells.forEach(([lab, v, col], i) => {
     const x0 = M + i * (cw + 20);
-    g.fillStyle = "#f4f6f9"; g.fillRect(x0, y, cw, 92);
+    g.fillStyle = CV("--x-f4f6f9"); g.fillRect(x0, y, cw, 92);
     g.fillStyle = col; g.fillRect(x0, y, 6, 92);
     g.fillStyle = mute; g.font = "500 20px Inter, Segoe UI, sans-serif"; g.fillText(lab, x0 + 22, y + 32);
     g.fillStyle = ink; g.font = "700 32px JetBrains Mono, Consolas, monospace"; g.fillText(v ? money(v) : "–", x0 + 22, y + 74);

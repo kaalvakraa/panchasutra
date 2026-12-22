@@ -18,6 +18,7 @@ import 'screens/health.dart';
 import 'screens/settings.dart';
 import 'scroll.dart';
 import 'shortcuts.dart';
+import 'intraday_switch.dart';
 import 'presence.dart';
 import 'state.dart';
 import 'theme.dart';
@@ -43,16 +44,16 @@ class _PanchasutraAppState extends State<PanchasutraApp> {
   @override
   void initState() {
     super.initState();
-    Appearance.dark.addListener(_restyle);
+    Appearance.theme.addListener(_restyle);
   }
 
   @override
   void dispose() {
-    Appearance.dark.removeListener(_restyle);
+    Appearance.theme.removeListener(_restyle);
     super.dispose();
   }
 
-  /// Light to dark or back: draw everything again in the new colours. Nothing is thrown away, so the engine stays
+  /// Another theme: draw everything again in the new colours. Nothing is thrown away, so the engine stays
   /// connected and every screen keeps its place.
   void _restyle() {
     void visit(Element e) {
@@ -73,7 +74,7 @@ class _PanchasutraAppState extends State<PanchasutraApp> {
       debugShowCheckedModeBanner: false,
       theme: theme,
       darkTheme: theme,
-      themeMode: Appearance.dark.value ? ThemeMode.dark : ThemeMode.light,
+      themeMode: Palette.isDark ? ThemeMode.dark : ThemeMode.light,
       home: widget.home ?? const StartUp(),
     );
   }
@@ -145,6 +146,8 @@ class _StartUpState extends State<StartUp> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            Image.asset('assets/branding/logo_256.png', width: 160, height: 160, filterQuality: FilterQuality.medium),
+            const SizedBox(height: 12),
             Text('Panchasutra', style: Theme.of(context).textTheme.headlineMedium),
             const SizedBox(height: 24),
             if (error == null) ...[
@@ -197,6 +200,17 @@ class _ShellState extends State<Shell> {
   @override
   void initState() {
     super.initState();
+    // the first time a rotation changed the theme: one line on how to change that
+    if (Appearance.showRotationNote) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        Appearance.noteSeen();
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('A new theme each time you open Panchasutra. Change this in Settings → Appearance.'),
+          duration: Duration(seconds: 8),
+        ));
+      });
+    }
     // the first time the app opens: four short setup steps (tests keep no ui_state file, so they skip it)
     if (UiState.file != null && UiState.get<bool>('setup_done') != true) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -312,19 +326,8 @@ class _Brand extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Tooltip(
     message: 'Panchasutra',
-    child: Container(
-      width: 40,
-      height: 40,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(colors: [Color(0xFF2856D8), Color(0xFF7AA2FF)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-        borderRadius: BorderRadius.circular(Radii.md),
-      ),
-      child: const Text(
-        'P5',
-        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Colors.white, letterSpacing: -0.5),
-      ),
-    ),
+    // the logo's mark (the bull's head in its gold ring): at this size the full logo's text cannot be read
+    child: Image.asset('assets/branding/mark_128.png', key: const Key('brand-mark'), width: 40, height: 40, filterQuality: FilterQuality.medium),
   );
 }
 
@@ -418,6 +421,7 @@ class StatusBar extends StatelessWidget {
                 style: t.textTheme.bodySmall?.copyWith(color: err != null ? t.colorScheme.error : null),
               ),
             ),
+            const Padding(padding: EdgeInsets.only(left: 16), child: IntradaySwitch(dense: true)),
             if ((s['perf'] as Map?)?['step'] != null)
               Padding(
                 padding: const EdgeInsets.only(left: 16),

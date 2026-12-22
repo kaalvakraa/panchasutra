@@ -63,6 +63,7 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
     final c = web;
     if (c == null) return;
     await c.executeScript("localStorage.setItem('ml-theme', '${Appearance.dark.value ? 'dark' : 'light'}')");
+    await c.executeScript(Appearance.script());       // the app's theme, kept by the page for its next loads too
     await c.reload();
   }
 
@@ -72,7 +73,7 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
   @override
   void initState() {
     super.initState();
-    Appearance.dark.addListener(_restyle);
+    Appearance.theme.addListener(_restyle);
     AppPresence.value.addListener(_update);
     AppPresence.stockWindowsOpen.addListener(_update);
     if (useWebView) WidgetsBinding.instance.addPostFrameCallback((_) => _start());
@@ -104,6 +105,9 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
       }));
       final last = UiState.get<String>('lab_path');
       await c.loadUrl(await app.engine.signedUrl(last != null && last.startsWith('/') && !last.startsWith('//') ? last : widget.path));
+      subs.add(c.loadingState.listen((s) {
+        if (s == LoadingState.navigationCompleted) c.executeScript(Appearance.script()).catchError((Object _) => null);
+      }));
       if (mounted) setState(() => web = c);
       if (!_shown) await webShow(c, false, 'Market Lab');
     } catch (e) {
@@ -139,7 +143,7 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
 
   @override
   void dispose() {
-    Appearance.dark.removeListener(_restyle);
+    Appearance.theme.removeListener(_restyle);
     AppPresence.value.removeListener(_update);
     AppPresence.stockWindowsOpen.removeListener(_update);
     for (final s in subs) {
