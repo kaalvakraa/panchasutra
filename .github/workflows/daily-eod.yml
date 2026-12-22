@@ -1,0 +1,74 @@
+name: Daily end-of-day email
+
+# Runs the end-of-day scan in the cloud on every NSE trading day and emails the summary through the
+# owner's Apps Script relay (tools/daily-email). The relay sends at most one summary a day, and every
+# attempt asks it first, so the repeated attempts below never send twice. If the owner's PC already sent
+# today's summary (or is still working on it), the cloud steps aside until the last attempt.
+# GitHub only runs scheduled workflows from the default branch: keep this file on main.
+
+on:
+  schedule:
+    # Times are UTC (IST = UTC + 5:30). Odd minutes avoid GitHub's busy start of the hour.
+    - cron: "17 12 * * *"   # 17:47 IST, first attempt
+    - cron: "17 13 * * *"   # 18:47 IST
+    - cron: "47 14 * * *"   # 20:17 IST
+    - cron: "47 15 * * *"   # 21:17 IST, last attempt: sends whatever it has (or a "scan failed" email)
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Send even if today's summary already went out"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-eod
+  cancel-in-progress: false
+
+jobs:
+  eod:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PS_RELAY_URL: ${{ secrets.PS_RELAY_URL }}
+      PS_RELAY_TOKEN: ${{ secrets.PS_RELAY_TOKEN }}
+      PANCHASUTRA_DATA: ${{ github.workspace }}/.psdata
+      PS_FORCE: ${{ inputs.force || 'false' }}
+      PS_TRIGGER: ${{ github.event_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore the cloud data folder (prices, universe, holidays)
+        uses: actions/cache/restore@v4
+        with:
+          path: .psdata
+          key: psdata-${{ github.run_id }}
+          restore-keys: psdata-
+
+      # Standard library only, so a day that needs nothing finishes in seconds without installing anything.
+      - name: Trading day? Already sent? PC still working?
+        id: pre
+        run: python3 -I tools/daily_precheck.py >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@v5
+        if: steps.pre.outputs.run == 'true'
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install the engine
+        if: steps.pre.outputs.run == 'true'
+        run: pip install -r requirements.txt
+
+      - name: Scan and send
+        if: steps.pre.outputs.run == 'true'
+        run: python engine.py --eod-once --source cloud --last-attempt ${{ steps.pre.outputs.last }}
+
+      - name: Save the cloud data folder
+        if: always() && steps.pre.outputs.run == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .psdata
+          key: psdata-${{ github.run_id }}

@@ -1,0 +1,55 @@
+{
+ "ingest: _store+hooks+hub per 50k ticks": {
+  "wall_ms": 825.03,
+  "cpu_ms": 824.86,
+  "cores": 1.0
+ },
+ "ingest_us_per_tick": 16.5,
+ "ingest: ps/live drain (guard+take) per 50k ticks": {
+  "wall_ms": 506.89,
+  "cpu_ms": 506.79,
+  "cores": 1.0
+ },
+ "drain_us_per_tick": 10.1,
+ "push loop body, 600 symbols, no broker (1 pass)": {
+  "wall_ms": 109.57,
+  "cpu_ms": 109.52,
+  "cores": 1.0
+ },
+ "push loop body, 600 symbols, broker on (1 pass)": {
+  "wall_ms": 3.49,
+  "cpu_ms": 3.49,
+  "cores": 1.0
+ },
+ "HEAL.sweep over all stocks, full day (every 60 s)": {
+  "wall_ms": 3572.03,
+  "cpu_ms": 3535.94,
+  "cores": 0.99
+ },
+ "ps/live._save full day (every 60 s)": {
+  "wall_ms": 67.41,
+  "cpu_ms": 62.33,
+  "cores": 0.92
+ },
+ "live_pickle_mb": 10.07,
+ "/api/ps/status build (every 3 s)": {
+  "wall_ms": 3.57,
+  "cpu_ms": 3.24,
+  "cores": 0.91
+ },
+ "intraday scan, full day (every 5 min)": {
+  "wall_ms": 10803.28,
+  "cpu_ms": 10644.74,
+  "cores": 0.99
+ },
+ "eod scan (once a day, retried to 22:00)": {
+  "wall_ms": 13920.21,
+  "cpu_ms": 13799.52,
+  "cores": 0.99
+ },
+ "XAI.train(eod)": {
+  "wall_ms": 51904.88,
+  "cpu_ms": 51473.6,
+  "cores": 0.99
+ }
+}
