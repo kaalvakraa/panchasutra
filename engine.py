@@ -95,6 +95,9 @@ def main(argv=None):
     if getattr(sys, "frozen", False) or not sys.stdout:  # built without a console: keep a log file
         log = open(d / "engine.log", "a", buffering=1, encoding="utf-8")
         sys.stdout = sys.stderr = log
+    from ps import clock                                 # test runs only (PANCHASUTRA_TEST=1): the CPU harness
+    for what in clock.install():
+        print(f"test run: {what}", flush=True)
     lock = single_instance(d / "engine.lock")
     if lock is None:
         print(f"{APP} engine is already running for this data folder; the app uses that one", flush=True)

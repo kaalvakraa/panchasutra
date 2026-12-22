@@ -431,6 +431,9 @@ class Angel(Broker):
     ping = (25, "ping")
 
     def login(self, k):
+        from ps import clock
+        if clock.sim_ws():                       # the CPU harness's stand-in (test runs only): no login needed
+            return {"jwt": "sim", "feed": "sim"}
         h = {"X-UserType": "USER", "X-SourceID": "WEB", "X-ClientLocalIP": "127.0.0.1", "X-ClientPublicIP": "127.0.0.1",
              "X-MACAddress": "00:00:00:00:00:00", "X-PrivateKey": k["api_key"]}
         r = call(self.name, "https://apiconnect.angelone.in/rest/auth/angelbroking/user/v1/loginByPassword", h,
@@ -446,6 +449,9 @@ class Angel(Broker):
         return {**ix, **{s: d[s][0] for s in symbols if s in d}}
 
     def ws(self, k, s):
+        from ps import clock
+        if clock.sim_ws():
+            return clock.sim_ws(), []
         return "wss://smartapisocket.angelone.in/smart-stream", [f"Authorization: Bearer {s['jwt']}", f"x-api-key: {k['api_key']}",
                                                                  f"x-client-code: {k['client_code']}", f"x-feed-token: {s['feed']}"]
 
