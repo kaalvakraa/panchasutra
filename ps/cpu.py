@@ -553,6 +553,7 @@ def watchdog(parent=None, log=print, stop=None):
             if time.time() - last_eco >= 60:
                 last_eco = time.time()
                 apply_eco()
+            feed_guard(log)
             if x is None:
                 continue
             WD["last"] = x
@@ -561,6 +562,46 @@ def watchdog(parent=None, log=print, stop=None):
             step_once(log, smp.logical)
         except Exception as e:                       # the watchdog must never take the engine down
             log(f"processor watchdog: {e}")
+
+
+LAG = {"behind": 0, "ok": 0, "raised": False}
+LAG_UP_S, LAG_DOWN_S = 5.0, 1.0       # the live feed this far behind: normal priority; caught up for 60 s: below normal again
+
+
+def feed_lag(now=None):
+    """How far the live bars lag the clock (seconds), in market hours with a live broker; None otherwise."""
+    import time
+    try:
+        from . import live as LIVE
+        if not (market_hours() and LIVE.active()):
+            return None
+        wm = LIVE.watermark()
+        return (now or time.time()) - wm if wm else None
+    except Exception:
+        return None
+
+
+def feed_guard(log=print, lag=None):
+    """The safety valve found by the harness (T13): below normal priority, a PC whose every core is busy with other
+    programs starves the engine until the live feed falls a minute behind. While the feed lags more than 5 s for 3 s in
+    a row in market hours, the engine runs at normal priority; once it has kept up for a minute, below normal again.
+    Correctness never depended on it (candles close by the feed's own clock), freshness does."""
+    lag = feed_lag() if lag is None else lag
+    if lag is not None and lag > LAG_UP_S:
+        LAG["behind"] += 1
+        LAG["ok"] = 0
+    elif lag is None or lag < LAG_DOWN_S:
+        LAG["ok"] += 1
+        LAG["behind"] = 0
+    if not LAG["raised"] and LAG["behind"] >= 3:
+        if priority(NORMAL_PRIORITY_CLASS) or not WIN:
+            LAG["raised"] = True
+            log(f"processor: the live feed is {lag:.0f} s behind (the PC is busy): normal priority until it has caught up")
+    elif LAG["raised"] and LAG["ok"] >= 60:
+        priority(BELOW_NORMAL_PRIORITY_CLASS)
+        LAG["raised"] = False
+        log("processor: the live feed has caught up: below normal priority again")
+    return LAG["raised"]
 
 
 def step_once(log=print, logical=None, now=None):

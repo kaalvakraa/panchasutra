@@ -124,3 +124,19 @@ def test_the_status_says_the_mode_in_effect():
     assert line["mode"] in ("light", "balanced", "full") and "step" in line
     st = cpu.status()
     assert {"mode", "step", "priority", "eco_qos", "blas_threads", "jobs", "now"} <= set(st)
+
+
+def test_a_starved_feed_gets_normal_priority_until_it_catches_up(monkeypatch):
+    calls = []
+    monkeypatch.setattr(cpu, "priority", lambda cls: calls.append(cls) or True)
+    monkeypatch.setattr(cpu, "LAG", {"behind": 0, "ok": 0, "raised": False})
+    for _ in range(2):
+        cpu.feed_guard(log=lambda m: None, lag=12.0)
+    assert calls == []                                          # a blip is not enough
+    cpu.feed_guard(log=lambda m: None, lag=12.0)
+    assert calls == [cpu.NORMAL_PRIORITY_CLASS]
+    for _ in range(59):
+        cpu.feed_guard(log=lambda m: None, lag=0.3)
+    assert calls == [cpu.NORMAL_PRIORITY_CLASS]
+    cpu.feed_guard(log=lambda m: None, lag=0.3)                 # a minute caught up: below normal again
+    assert calls == [cpu.NORMAL_PRIORITY_CLASS, cpu.BELOW_NORMAL_PRIORITY_CLASS]
