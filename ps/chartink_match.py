@@ -227,7 +227,7 @@ def variant(f):
 
 # ----------------------------------------------------------------------------- main
 def run(days=0, csv_dir=None, only=None, log=print):
-    fl = [f for f in SC.filters(all_=True) if not only or f["id"] in only]
+    fl = [f for f in SC.filters(all_=True) if (not only or f["id"] in only) and not f.get("custom_tf")]   # a custom timeframe is not Chartink's
     today = last_session(M.now_ist())
     if M.now_ist().hour * 60 + M.now_ist().minute < 15 * 60 + 35:
         log("chartink match: the market is still open or it is early; run after 15:35 IST for a fair comparison")

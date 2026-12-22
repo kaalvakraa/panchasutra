@@ -161,6 +161,59 @@ class _FiltersScreenState extends State<FiltersScreen> {
   }
 }
 
+int _every(BuildContext context) => ((AppScope.read(context).status['intraday'] as Map?)?['every'] as num? ?? 5).toInt();
+
+const _tfMinutes = {'1m': 1, '3m': 3, '5m': 5, '10m': 10, '15m': 15, '30m': 30, '1h': 60};
+const _tfLabels = {'1-minute': '1m', '3-minute': '3m', '5-minute': '5m', '10-minute': '10m', '15-minute': '15m', '30-minute': '30m', '1-hour': '1h'};
+
+bool _slowerThanScans(BuildContext context, Map<String, dynamic> f) {
+  if (f['scan'] != 'intraday') return false;
+  final m = _tfMinutes[_tfLabels['${f['timeframe']}'] ?? '${f['timeframe']}'];
+  return m != null && _every(context) < m;
+}
+
+/// "Run on timeframe" for a built-in intraday filter: Chartink's own (the default) or another one.
+class _TimeframeChoice extends StatelessWidget {
+  const _TimeframeChoice(this.f);
+  final Map<String, dynamic> f;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.read(context);
+    final ov = Map<String, dynamic>.from(app.settings['tf_override'] as Map? ?? const {});
+    final cur = ov['${f['id']}'] as String?;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(children: [
+        const Text('Run on timeframe'),
+        const SizedBox(width: 12),
+        DropdownButton<String?>(
+          key: Key('tf-${f['id']}'),
+          value: cur,
+          items: [
+            const DropdownMenuItem<String?>(value: null, child: Text("Chartink's own")),
+            for (final tf in _tfMinutes.keys) DropdownMenuItem<String?>(value: tf, child: Text(tf)),
+          ],
+          onChanged: (v) async {
+            if (v == null) {
+              ov.remove('${f['id']}');
+            } else {
+              ov['${f['id']}'] = v;
+            }
+            try {
+              await app.engine.post('/api/ps/settings', {'tf_override': ov});
+              await app.refresh();
+              app.scansDone.value++;                    // the 28 Filters list reloads with the new label
+            } on ApiError catch (e) {
+              if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+            }
+          },
+        ),
+      ]),
+    );
+  }
+}
+
 class _FilterCard extends StatelessWidget {
   const _FilterCard(this.f, {this.record, required this.onToggle, this.onEdit, this.onDelete});
   final Map<String, dynamic> f;
@@ -190,6 +243,14 @@ class _FilterCard extends StatelessWidget {
             Text(f['custom'] == true ? '${f['title']}  ' : '#${f['id']} ${f['title']}  ', style: t.textTheme.titleSmall),
             if (f['bias'] == 'bull' || f['bias'] == 'bear') BiasPill(f['bias']),
             if (f['custom'] == true) Pill('yours', color: Palette.accent),
+            if (f['custom_tf'] == true)
+              Tooltip(message: 'Runs on a timeframe of your choice, so its hits are not comparable with Chartink and it is left out of the match report.',
+                  child: Pill('custom timeframe · not comparable with Chartink', color: Palette.warn)),
+            if (_slowerThanScans(context, f))
+              Tooltip(
+                  message: 'Scans run every ${_every(context)} minutes, but this filter reads ${f['timeframe']} candles: its results change only '
+                      'when such a candle closes, so a scan in between finds what the last one found.',
+                  child: Icon(Icons.info_outline, size: 16, color: Palette.muted)),
           ],
         ),
         subtitle: Column(
@@ -205,6 +266,7 @@ class _FilterCard extends StatelessWidget {
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (f['scan'] == 'intraday' && f['custom'] != true) _TimeframeChoice(f),
           if (onEdit != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),

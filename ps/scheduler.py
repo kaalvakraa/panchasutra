@@ -1,5 +1,6 @@
-"""When the scans run: the intraday scan on every 5-minute mark from 09:20 to 15:30 IST on trading days (a few
-seconds after the mark, once the candle that closed on it has sealed), and the
+"""When the scans run: the intraday scan at every interval mark (Settings > Scans: every 1, 3, 5, 10, 15, 30 or 60
+minutes, 5 by default) from 09:15 plus the interval to 15:30 IST on trading days, a few seconds after the mark once
+the candle that closed on it has sealed, unless intraday scanning is switched off; and the
 EOD scan once after the EOD time (16:15 IST by default). On the first start it downloads the price history the
 filters need, then runs an EOD scan on it so the screen has results straight away."""
 import threading
@@ -18,21 +19,50 @@ STATE = {"next_intraday": None, "last_error": None}
 EOD_RETRY = 20 * 60          # after an end-of-day run that failed, wait this long before trying again
 
 
-def _slot(now):
+OPEN_M, CLOSE_M = 9 * 60 + 15, 15 * 60 + 30
+
+
+def every():
+    """Minutes between intraday scans (Settings > Scans)."""
+    try:
+        e = int(SC.settings().get("intraday_every", 5))
+    except (TypeError, ValueError):
+        e = 5
+    return e if e in SC.EVERY else 5
+
+
+def scanning_on():
+    """Intraday scanning is switched on (the Intraday screen, the status bar, the tray and Settings all show it)."""
+    return SC.settings().get("intraday_on", True) is not False
+
+
+def _slot(now, step=None):
+    step = step or every()
     m = now.hour * 60 + now.minute
-    if not (9 * 60 + 20 <= m <= 15 * 60 + 30) or m % 5:
+    if not (OPEN_M + step <= m <= CLOSE_M) or (m - OPEN_M) % step:
         return None
     return now.strftime("%Y-%m-%d %H:%M")
 
 
-def _next_slot(now):
+def _next_slot(now, step=None):
+    step = step or every()
     m = now.hour * 60 + now.minute
-    if not M.is_trading_day(now.date()) or m > 15 * 60 + 30:
+    if not M.is_trading_day(now.date()) or m > CLOSE_M:
         return None
-    nxt = max(9 * 60 + 20, (m // 5 + 1) * 5)
-    if nxt > 15 * 60 + 30:
+    nxt = OPEN_M + max(1, (m - OPEN_M) // step + 1) * step
+    if nxt > CLOSE_M:
         return None
     return f"{nxt // 60:02d}:{nxt % 60:02d}"
+
+
+def set_scanning(on, now=None):
+    """Switch intraday scanning on or off (remembered between runs). Off: no scheduled intraday scans and no
+    notifications; prices, charts, paper trading, the 15:20 close and the end-of-day scan carry on, and Run now works."""
+    now = now or M.now_ist()
+    SC.save_settings({"intraday_on": bool(on), "intraday_off_day": None if on else now.date().isoformat()})
+    from . import events as EV
+    EV.publish("intraday_switch", {"on": bool(on)})
+    return {"on": bool(on), "every": every()}
 
 
 def _grace():
@@ -285,8 +315,15 @@ def tick(st, now, log=print, clock=time.time):
             if st.get("deep_due") and LIVE.active():   # the deep history comes from your broker
                 st["deep_due"] = False
                 _bg(_deep_history, u, log)
-    STATE["next_intraday"] = _next_slot(now)
-    slot = _slot(now) if M.is_trading_day(now.date()) else None
+    st_ = SC.settings()
+    if (st_.get("intraday_on") is False and st_.get("intraday_auto_on") and M.is_trading_day(now.date())
+            and now.hour * 60 + now.minute >= OPEN_M and (st_.get("intraday_off_day") or "") < now.date().isoformat()):
+        set_scanning(True, now)                    # "turn back on at the next market open"
+        log("panchasutra: intraday scanning is back on for today's session")
+    on = scanning_on()
+    STATE["next_intraday"] = _next_slot(now) if on else None
+    STATE["intraday_on"] = on
+    slot = _slot(now) if M.is_trading_day(now.date()) and on else None
     if slot and slot not in st["done"] and now.second >= _grace() and _sealed(now):   # the candle that closed on the mark has sealed
         st["done"].add(slot)
         _bg(_intraday, now, log)

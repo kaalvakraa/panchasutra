@@ -30,7 +30,10 @@ DEFAULTS = {"apply_fixes": False, "disabled": [], "free_intraday_universe": "fno
             "heal": True, "heal_hold": False, "early_forming": False, "seal_grace": 20, "eod_fresh_pct": 95.0,
             "stream_all_brokers": True, "feed_apart_pct": 0.5, "market_sizing": True, "shap_expand_auc": 0.55,
             "tray_until_eod": True, "tray_notice_seen": False, "min_daily_bars": 200,
-            "performance": "balanced", "perf_auto": True, "perf_battery_light": True}
+            "performance": "balanced", "perf_auto": True, "perf_battery_light": True,
+            "intraday_on": True, "intraday_auto_on": False, "intraday_off_day": None, "intraday_every": 5, "tf_override": {}}
+EVERY = (1, 3, 5, 10, 15, 30, 60)            # minutes between intraday scans (Settings > Scans)
+OVERRIDE_TFS = {"1m": "m1", "3m": "m3", "5m": "m5", "10m": "m10", "15m": "m15", "30m": "m30", "1h": "h1"}
 RUNNING = {"intraday": False, "eod": False}
 PROGRESS = {"intraday": {"done": 0, "total": 0}, "eod": {"done": 0, "total": 0}}
 ERRORS = {"intraday": None, "eod": None}     # why the last run of each kind failed (None after a good run)
@@ -110,6 +113,9 @@ def filters(all_=False):
         f["fixed"] = bool(st["apply_fixes"] and f.get("fix"))
         if f["fixed"]:
             f = {**E.apply_fix(f), "enabled": f["enabled"], "fixed": True}
+        ov = (st.get("tf_override") or {}).get(str(f["id"]))
+        if ov and f["scan"] == "intraday" and ov in OVERRIDE_TFS and ov != f["timeframe"]:
+            f = override_tf(f, ov)
         if all_ or f["enabled"]:
             out.append(f)
     from . import userfilters as UF          # the screeners you built yourself
@@ -123,7 +129,27 @@ def filters(all_=False):
 
 
 def _base_tf(f):
-    return {"5m": "m5", "15m": "m15", "30m": "m30", "1h": "h1"}.get(f["timeframe"], "d")
+    return {"1m": "m1", "3m": "m3", "5m": "m5", "10m": "m10", "15m": "m15", "30m": "m30", "1h": "h1"}.get(f["timeframe"], "d")
+
+
+def override_tf(f, tf):
+    """A built-in intraday filter run on another timeframe ("Run on timeframe", 28 Filters): every condition on its own
+    timeframe moves to `tf`; daily conditions stay. It is then marked custom: not comparable with Chartink."""
+    import re as _re
+    old, new = _base_tf(f) + ".", OVERRIDE_TFS[tf] + "."
+    move = lambda x: _re.sub(r"^" + _re.escape(old), new, x) if isinstance(x, str) else x
+
+    def cond(c):
+        c = dict(c)
+        for k in ("field", "ref", "sequence"):
+            if k in c:
+                c[k] = move(c[k])
+        return c
+    g = {**f, "timeframe": tf, "custom_tf": True, "all": [cond(c) for c in f["all"]]}
+    if f.get("any"):
+        g["any"] = [cond(c) for c in f["any"]]
+    g["note"] = "custom timeframe · not comparable with Chartink"
+    return g
 
 
 class NotOutYet(RuntimeError):
@@ -307,10 +333,10 @@ def carry(kind, prev, note, now=None):
             "seconds": round(time.time() - started, 2)}
 
 
-BAR_MIN = {"5m": 5, "15m": 15, "30m": 30, "1h": 60}
-STALE = {"m5": pd.Timedelta(minutes=10), "m15": pd.Timedelta(minutes=30), "m30": pd.Timedelta(minutes=60),
+BAR_MIN = {"1m": 1, "3m": 3, "5m": 5, "10m": 10, "15m": 15, "30m": 30, "1h": 60}
+STALE = {"m1": pd.Timedelta(minutes=3), "m3": pd.Timedelta(minutes=6), "m10": pd.Timedelta(minutes=20), "m5": pd.Timedelta(minutes=10), "m15": pd.Timedelta(minutes=30), "m30": pd.Timedelta(minutes=60),
          "h1": pd.Timedelta(minutes=90)}                                               # forming candles counted
-STALE_CLOSED = {"m5": pd.Timedelta(minutes=15), "m15": pd.Timedelta(minutes=45), "m30": pd.Timedelta(minutes=90),
+STALE_CLOSED = {"m1": pd.Timedelta(minutes=4), "m3": pd.Timedelta(minutes=9), "m10": pd.Timedelta(minutes=30), "m5": pd.Timedelta(minutes=15), "m15": pd.Timedelta(minutes=45), "m30": pd.Timedelta(minutes=90),
                 "h1": pd.Timedelta(minutes=135)}                                       # closed candles only: one bar older
 
 

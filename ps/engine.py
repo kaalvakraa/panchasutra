@@ -20,8 +20,9 @@ Every check returns the numbers it used, so a hit can always be explained and au
 import math
 import re
 
-REF = re.compile(r"^(m5|m15|m30|h1|d|w|mo)\.([a-z0-9_]+)(?:\[(-?\d+)\])?$")
-TF_NAME = {"m5": "5-min", "m15": "15-min", "m30": "30-min", "h1": "1-hour", "d": "daily", "w": "weekly", "mo": "monthly"}
+REF = re.compile(r"^(m1|m3|m5|m10|m15|m30|h1|d|w|mo)\.([a-z0-9_]+)(?:\[(-?\d+)\])?$")
+TF_NAME = {"m1": "1-min", "m3": "3-min", "m5": "5-min", "m10": "10-min", "m15": "15-min", "m30": "30-min", "h1": "1-hour",
+           "d": "daily", "w": "weekly", "mo": "monthly"}
 OPS = {">": lambda a, b: a > b, "<": lambda a, b: a < b, ">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b,
        "==": lambda a, b: abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))}
 CROSS = {"crosses_above", "crosses_below"}

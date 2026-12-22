@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api.dart';
 import '../presence.dart';
 import '../appearance.dart';
+import '../intraday_switch.dart';
 import '../first_run.dart';
 import '../scroll.dart';
 import '../state.dart';
@@ -243,6 +244,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _brokerCard(context),
           _streamCard(context),
           const _Group('Scans'),
+          const IntradayCard(),
           _scanCard(context),
           const _ExplainerCard(),
           const _Group('Performance'),
@@ -715,6 +717,62 @@ class _MoneyCardState extends State<_MoneyCard> {
 }
 
 /// The look: light or dark, both checked for contrast, and the formats numbers and times use.
+/// Intraday scanning: on or off, back on at the next open, and how often (saved at once).
+class IntradayCard extends StatelessWidget {
+  const IntradayCard({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final t = Theme.of(context);
+    final i = intradayOf(app);
+    Future<void> save(Map<String, dynamic> ch) async {
+      try {
+        await app.engine.post('/api/ps/settings', ch);
+        await app.refresh();
+      } on ApiError catch (e) {
+        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    }
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Intraday scanning', style: t.textTheme.titleMedium),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Scan during market hours'),
+            subtitle: Text('Off: no scheduled intraday scans and no intraday notifications. Live prices, charts, paper trading, '
+                'stops and targets, the 15:20 close and the end-of-day scan carry on, and Run now still runs one scan.', style: t.textTheme.bodySmall),
+            value: i['on'] != false,
+            onChanged: (v) => setIntraday(app, v, context),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Turn intraday scanning back on at the next market open'),
+            value: i['auto_on'] == true,
+            onChanged: (v) => save({'intraday_auto_on': v}),
+          ),
+          Row(children: [
+            const SizedBox(width: 260, child: Text('Scan every')),
+            DropdownButton<int>(
+              key: const Key('intraday-every'),
+              value: (i['every'] as num? ?? 5).toInt(),
+              items: [for (final m in const [1, 3, 5, 10, 15, 30, 60]) DropdownMenuItem(value: m, child: Text(m == 60 ? '60 minutes (hourly)' : '$m minute${m == 1 ? '' : 's'}'))],
+              onChanged: (v) => save({'intraday_every': v ?? 5}),
+            ),
+          ]),
+          Text('Scans run at each mark from 09:15 plus the interval up to 15:30, a few seconds after the candle closes. They read '
+              'only the candles already on this computer: no broker request. A 15-minute filter still changes only when its '
+              '15-minute candle closes; a scan in between finds what the last one found.', style: t.textTheme.bodySmall),
+        ]),
+      ),
+    );
+  }
+}
+
 /// How much of the computer Panchasutra may take (docs/perf): Light, Balanced (the default) or Full, the automatic
 /// step-down when it runs hot, and Light on battery saver. Saved at once.
 class PerformanceCard extends StatelessWidget {
@@ -819,12 +877,19 @@ class PerfStepLine extends StatelessWidget {
   }
 }
 
-class _AppearanceCard extends StatelessWidget {
+class _AppearanceCard extends StatefulWidget {
   const _AppearanceCard();
+  @override
+  State<_AppearanceCard> createState() => _AppearanceCardState();
+}
 
+/// Six themes: a new one each time the app opens (which ones are in the rotation), or always one of them. Applies at
+/// once everywhere, the web pages and charts included.
+class _AppearanceCardState extends State<_AppearanceCard> {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
+    final rotate = Appearance.rotate, pool = Appearance.pool, now = Shades.byName(Appearance.theme.value);
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       child: Padding(
@@ -832,17 +897,47 @@ class _AppearanceCard extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Appearance', style: t.textTheme.titleMedium),
           const SizedBox(height: 8),
-          SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(value: false, label: Text('Light'), icon: Icon(Icons.light_mode_outlined, size: 16)),
-              ButtonSegment(value: true, label: Text('Dark'), icon: Icon(Icons.dark_mode_outlined, size: 16)),
-            ],
-            selected: {Appearance.dark.value},
-            showSelectedIcon: false,
-            onSelectionChanged: (v) => Appearance.set(dark: v.first),
+          Row(children: [
+            Text('Theme now: ${now.label}', key: const Key('theme-now'), style: t.textTheme.bodyMedium),
+            const SizedBox(width: Gap.md),
+            OutlinedButton(onPressed: () => setState(Appearance.next), child: const Text('Next theme')),
+          ]),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('New theme each time the app opens'),
+            subtitle: Text('Each start uses the next ticked theme, never the same one twice in a row.', style: t.textTheme.bodySmall),
+            value: rotate,
+            onChanged: (v) => setState(() => Appearance.setRotate(v)),
+          ),
+          if (rotate)
+            Wrap(spacing: Gap.sm, children: [
+              for (final s in Shades.all)
+                FilterChip(
+                  label: Text(s.label),
+                  selected: pool.contains(s.name),
+                  onSelected: (on) => setState(() => Appearance.setPool(on ? [...pool, s.name] : [for (final n in pool) if (n != s.name) n])),
+                ),
+            ])
+          else
+            Row(children: [
+              const Text('Always use'),
+              const SizedBox(width: Gap.md),
+              DropdownButton<String>(
+                value: now.name,
+                items: [for (final s in Shades.all) DropdownMenuItem(value: s.name, child: Text(s.label))],
+                onChanged: (v) => setState(() => Appearance.choose(v ?? now.name)),
+              ),
+            ]),
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('Charts follow the app theme'),
+            subtitle: Text("Off: a chart window keeps the light or dark picked with its own button.", style: t.textTheme.bodySmall),
+            value: Appearance.chartFollows,
+            onChanged: (v) => setState(() => Appearance.chart = v == true ? 'follow' : (Appearance.dark.value ? 'dark' : 'light')),
           ),
           const SizedBox(height: 8),
-          Text('Applies to the whole app: the screens, the charts and Market Lab. Text contrast meets WCAG AA in both. Long is teal with ▲ and short is orange with ▼, so the two '
+          Text('Applies to the whole app: the screens, the charts and Market Lab. Text contrast meets WCAG AA in every theme. Long is teal with ▲ and short is orange with ▼, so the two '
               'stay apart with red-green colour blindness. Prices use Indian grouping (₹1,23,456.50), large sums lakh and crore, '
               'and times are IST. The layout follows Windows display scaling from 100% to 200%.', style: t.textTheme.bodySmall),
           const SizedBox(height: 8),

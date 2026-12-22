@@ -282,6 +282,16 @@ def _period(d, freq):
     return out
 
 
+def intraday_1m(sym, live_1m=None):
+    """1-minute bars: the stored ones (your broker's history) plus today's from the live feed."""
+    h = _load(sym, "1m")
+    if live_1m is None or not len(live_1m):
+        return h
+    if h is None or not len(h):
+        return live_1m
+    return pd.concat([h[h.index < live_1m.index[0]], live_1m])
+
+
 def intraday_5m(sym, live_1m=None):
     """5-minute bars: stored history plus today's bars from the live feed when we have them."""
     h = _load(sym, "5m")
@@ -362,6 +372,15 @@ def frames(sym, tfs, live_1m=None, today=None, build=None, closed_by=None):
     build = build or I.build
     today = today or M.now_ist().date()
     out = {}
+    if tfs & {"m1", "m3", "m10"}:                 # v0.3: 1, 3 and 10 minutes, from 1-minute bars (stored and live)
+        one = intraday_1m(sym, live_1m)
+        if one is not None and len(one):
+            if "m1" in tfs:
+                out["m1"] = build(sealed(one, 1, closed_by).iloc[-500:], True)
+            if "m3" in tfs:                       # 09:15 is a whole number of 3 minutes: no offset
+                out["m3"] = build(sealed(_resample(one, "3min"), 3, closed_by).iloc[-500:], True)
+            if "m10" in tfs:
+                out["m10"] = build(sealed(_resample(one, "10min", offset="5min"), 10, closed_by).iloc[-500:], True)
     m5 = intraday_5m(sym, live_1m) if (tfs & {"m5", "m15", "m30", "h1", "d", "w", "mo"}) else None
     if "m5" in tfs and m5 is not None:
         out["m5"] = build(sealed(m5, 5, closed_by).iloc[-500:], True)

@@ -8,6 +8,7 @@ import '../state.dart';
 import '../theme.dart';
 import '../trade.dart';
 import '../ui_state.dart';
+import '../intraday_switch.dart';
 import '../widgets.dart';
 import 'score.dart' show TradeTag;
 
@@ -189,10 +190,17 @@ class _ScanScreenState extends State<ScanScreen> {
                   ),
                 ),
               ),
+            if (widget.kind == 'intraday') const IntradaySwitch(dense: true, inHeader: true),
             _RunButton(kind: widget.kind, onRun: runNow),
           ],
         ),
         const MarketLine(),
+        if (widget.kind == 'intraday' && !intradayOn(AppScope.of(context)))
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, Gap.sm),
+            child: Text('Intraday scanning is off · last scan ${lastScanAt(s?['as_of'] ?? intradayOf(AppScope.of(context))['last'])}',
+                key: const Key('intraday-off-line'), style: t.textTheme.bodyMedium?.copyWith(color: Palette.warn)),
+          ),
         if (s != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, Gap.md),
@@ -285,7 +293,9 @@ class _ScanScreenState extends State<ScanScreen> {
           ),
         if (loading) const LinearProgressIndicator(minHeight: 2) else const SizedBox(height: 2),
         Expanded(
-          child: error != null
+          child: Opacity(                         // scanning switched off: the last results stay, greyed out
+            opacity: widget.kind == 'intraday' && !intradayOn(AppScope.of(context)) ? 0.55 : 1,
+            child: error != null
               ? Message(error!, error: true, onRetry: load)
               : data == null
               ? const SizedBox.shrink()
@@ -328,6 +338,7 @@ class _ScanScreenState extends State<ScanScreen> {
                     ),
                   ),
                 ),
+          ),
         ),
       ],
     );

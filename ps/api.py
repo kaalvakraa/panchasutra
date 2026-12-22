@@ -20,7 +20,16 @@ from . import store as S
 from . import tradable as TR
 from . import xai as XAI
 
-TFL = {"5m": "5-minute", "15m": "15-minute", "30m": "30-minute", "1h": "1-hour", "1d": "daily", "1wk": "weekly", "1mo": "monthly"}
+TFL = {"1m": "1-minute", "3m": "3-minute", "5m": "5-minute", "10m": "10-minute", "15m": "15-minute", "30m": "30-minute", "1h": "1-hour",
+       "1d": "daily", "1wk": "weekly", "1mo": "monthly"}
+
+
+def _intraday_line():
+    """The intraday scanning switch and interval, for the Intraday header, the status bar, the tray and Settings."""
+    st = SC.settings()
+    last = S.latest_scan("intraday")
+    return {"on": st.get("intraday_on", True) is not False, "every": SCH.every(), "auto_on": bool(st.get("intraday_auto_on")),
+            "last": (last or {}).get("as_of")}
 
 
 def _perf_line():
@@ -37,7 +46,7 @@ def status():
             "broker_state": AN.STATUS.get("state"), "broker": _broker_line(), "running": dict(SC.RUNNING), "next_intraday": SCH.STATE["next_intraday"],
             "last": {k: S.latest_scan(k) for k in ("intraday", "eod")}, "settings": st, "explainer": XAI.status(),
             "error": SC.ERRORS["eod"] or SC.ERRORS["intraday"] or SCH.STATE["last_error"], "nse": _nse_state(), "jobs": jobs(),
-            "perf": _perf_line(), "stream": AN.public_status().get("stream"), "sources": AN.sources(), "live": _live_line(), "today": _today(),
+            "perf": _perf_line(), "intraday": _intraday_line(), "stream": AN.public_status().get("stream"), "sources": AN.sources(), "live": _live_line(), "today": _today(),
             "market_check": _market()}
 
 
@@ -148,8 +157,10 @@ def filter_list():
                     "universe": "F&O stocks" if f["universe"] == "fno_stocks" else "NSE cash (Nifty 500 + F&O)", "enabled": f["enabled"],
                     "in_score": f.get("in_score", True), "note": f.get("note"), "fixed": f.get("fixed", False), "source": f.get("source"),
                     "conditions": [_cond_text(c) for c in f["all"]] + [f"one of: {_cond_text(c)}" for c in f.get("any") or []],
-                    "problems": E.validate(f, SC.FIELDS), "custom": bool(f.get("custom")), "match": m.get(str(f["id"])),
-                    "family": f.get("family"), "last_hit": last.get(f["id"])})
+                    "problems": E.validate(f, SC.FIELDS), "custom": bool(f.get("custom")),
+                    "family": f.get("family"), "last_hit": last.get(f["id"]), "custom_tf": bool(f.get("custom_tf")),
+                    "base_timeframe": f.get("timeframe") if not f.get("custom_tf") else None,
+                    "match": None if f.get("custom_tf") else m.get(str(f["id"]))})
     return out
 
 
@@ -481,7 +492,23 @@ def post(path, body):
         ch = {k: body[k] for k in ("apply_fixes", "disabled", "free_intraday_universe", "eod_time", "record_ticks", "heal", "heal_hold",
                                    "early_forming", "seal_grace", "eod_fresh_pct", "stream_all_brokers", "tray_until_eod",
                                    "tray_notice_seen", "shap_expand_auc", "feed_apart_pct",
-                                   "market_sizing", "performance", "perf_auto", "perf_battery_light") if k in body}
+                                   "market_sizing", "performance", "perf_auto", "perf_battery_light",
+                                   "intraday_on", "intraday_auto_on", "intraday_every", "tf_override") if k in body}
+        for k in ("intraday_on", "intraday_auto_on"):
+            if k in ch and not isinstance(ch[k], bool):
+                raise ValueError(f"{k} must be true or false")
+        if "intraday_every" in ch:
+            try:
+                ch["intraday_every"] = int(ch["intraday_every"])
+            except (TypeError, ValueError):
+                raise ValueError("intraday_every must be 1, 3, 5, 10, 15, 30 or 60 minutes")
+            if ch["intraday_every"] not in SC.EVERY:
+                raise ValueError("intraday_every must be 1, 3, 5, 10, 15, 30 or 60 minutes")
+        if "tf_override" in ch:
+            ov = ch["tf_override"]
+            if not isinstance(ov, dict) or any(v not in SC.OVERRIDE_TFS for v in ov.values()) or any(not str(k).isdigit() for k in ov):
+                raise ValueError("tf_override maps a filter number to 1m, 3m, 5m, 10m, 15m, 30m or 1h")
+            ch["tf_override"] = {str(k): v for k, v in ov.items()}
         for k in ("stream_all_brokers", "tray_until_eod", "tray_notice_seen", "market_sizing", "perf_auto", "perf_battery_light"):
             if k in ch and not isinstance(ch[k], bool):
                 raise ValueError(f"{k} must be true or false")
@@ -531,6 +558,10 @@ def post(path, body):
         return {"ok": True, "list": AN.set_stream_list(raw)}
     if path == "/api/ps/client":
         return client(body)
+    if path == "/api/ps/intraday":                   # the intraday scanning switch
+        if not isinstance(body.get("on"), bool):
+            raise ValueError("on must be true or false")
+        return SCH.set_scanning(body["on"])
     if path == "/api/ps/perf/undo":
         from . import cpu
         return cpu.undo()

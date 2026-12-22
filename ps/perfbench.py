@@ -50,6 +50,7 @@ SCENARIOS = {
     "free": {"start": "12:00:00", "sse": [300], "status": 3.0, "free": True},
     "lab": {"start": "12:00:00", "sse": [300], "status": 3.0, "lab": True},
     "hidden": {"start": "12:00:00", "sse": [], "status": 30.0},
+    "every1": {"start": "12:00:30", "sse": [300], "status": 3.0, "settings": {"intraday_every": 1}},   # part 4: a scan a minute
 }
 
 
@@ -273,6 +274,10 @@ def run(name, sc, seed_dir, out_dir, secs, warm, n, exe=None, compete=False, pro
     shutil.copytree(seed_dir, data)
     if sc.get("free"):
         (data / "settings.json").write_text(json.dumps({"mode": "free"}))
+    if sc.get("settings"):                        # scan settings for this run (ps/settings.json)
+        p = data / "ps" / "settings.json"
+        cur = json.loads(p.read_text()) if p.exists() else {}
+        p.write_text(json.dumps({**cur, **sc["settings"]}))
     res = {"scenario": name, "secs": secs, "warm": warm, "stocks": n, "machine": machine(), "exe": bool(exe)}
     if compete:
         p = helper("cpu_competitor.py", "--secs", 20)

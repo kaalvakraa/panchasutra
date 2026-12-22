@@ -9,6 +9,7 @@ import 'package:screen_retriever/screen_retriever.dart' show screenRetriever;
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'intraday_switch.dart';
 import 'presence.dart';
 import 'state.dart';
 import 'ui_state.dart';
@@ -38,15 +39,29 @@ class AppTray with WindowListener, TrayListener {
       trayManager.addListener(this);
       await trayManager.setIcon('assets/tray_icon.ico');
       await trayManager.setToolTip('Panchasutra');
-      await trayManager.setContextMenu(Menu(items: [
-        MenuItem(key: 'open', label: 'Open'),
-        MenuItem(key: 'eod', label: 'Run end-of-day now'),
-        MenuItem.separator(),
-        MenuItem(key: 'quit', label: 'Quit'),
-      ]));
+      await _menu();
+      app.addListener(_menuIfChanged);
     } catch (_) {
       // no tray on this system: closing the window simply quits
     }
+  }
+
+  bool? _menuOn;
+
+  /// The tray menu, with the intraday scanning switch as it is now.
+  Future<void> _menu() async {
+    _menuOn = intradayOn(app);
+    await trayManager.setContextMenu(Menu(items: [
+      MenuItem(key: 'open', label: 'Open'),
+      MenuItem.checkbox(key: 'intraday', label: 'Intraday scanning', checked: _menuOn),
+      MenuItem(key: 'eod', label: 'Run end-of-day now'),
+      MenuItem.separator(),
+      MenuItem(key: 'quit', label: 'Quit'),
+    ]));
+  }
+
+  void _menuIfChanged() {
+    if (intradayOn(app) != _menuOn) _menu().catchError((Object _) {});
   }
 
   /// Put the window back where it was last time, if that place is still on a screen of a sensible size.
@@ -130,6 +145,8 @@ class AppTray with WindowListener, TrayListener {
     switch (menuItem.key) {
       case 'open':
         _open();
+      case 'intraday':
+        setIntraday(app, !intradayOn(app));
       case 'eod':
         app.engine.post('/api/ps/run', {'kind': 'eod'}).catchError((_) => <String, dynamic>{});
       case 'quit':

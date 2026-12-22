@@ -25,9 +25,9 @@ MAX_SCREENERS = 50
 MAX_CONDITIONS = 25
 _LOCK = threading.Lock()
 
-TF_SCAN = {"m5": "5m", "m15": "15m", "m30": "30m", "h1": "1h", "d": "1d", "w": "1wk", "mo": "1mo"}
-INTRADAY = ("m5", "m15", "m30", "h1")
-TF_ORDER = ["m5", "m15", "m30", "h1", "d", "w", "mo"]
+TF_SCAN = {"m1": "1m", "m3": "3m", "m5": "5m", "m10": "10m", "m15": "15m", "m30": "30m", "h1": "1h", "d": "1d", "w": "1wk", "mo": "1mo"}
+INTRADAY = ("m1", "m3", "m5", "m10", "m15", "m30", "h1")
+TF_ORDER = ["m1", "m3", "m5", "m10", "m15", "m30", "h1", "d", "w", "mo"]
 UNIVERSES = {"fno_stocks": "F&O stocks", "nse_cash": "NSE cash (Nifty 500 + F&O)"}
 
 
@@ -225,7 +225,7 @@ class ChartinkError(ValueError):
 
 
 WORD_TF = {"latest": "d", "daily": "d", "weekly": "w", "monthly": "mo", "hourly": "h1"}
-MINUTE_TF = {5: "m5", 15: "m15", 30: "m30", 60: "h1"}
+MINUTE_TF = {1: "m1", 3: "m3", 5: "m5", 10: "m10", 15: "m15", 30: "m30", 60: "h1"}
 FUNCS = [  # Chartink's words -> (our kind, how many numbers)
     ("upper bollinger band", "bbu"), ("lower bollinger band", "bbl"), ("middle bollinger band", "bbm"), ("bollinger band middle", "bbm"),
     ("adx di positive", "pdi"), ("adx di negative", "mdi"), ("macd line", "macd"), ("macd signal", "macds"), ("macd histogram", "macdh"),

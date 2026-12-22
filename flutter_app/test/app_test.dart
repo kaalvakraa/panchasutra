@@ -430,7 +430,8 @@ void main() {
     expect((fake.posts['/api/ps/settings']!['disabled'] as List).length, 1);
     await t.enterText(find.byType(TextField).first, 'zzzz-no-such-filter');
     await t.pumpAndSettle();
-    expect(find.byType(Switch), findsNothing);
+    // no filter's switch is left (the status bar's intraday scanning switch stays)
+    expect(find.byWidgetPredicate((w) => w is Switch && !'${w.key}'.contains('intraday-switch')), findsNothing);
   });
 
   testWidgets('settings has the broker, stream, scan and SHAP sections and no AI key', (t) async {
@@ -534,16 +535,22 @@ void main() {
     await t.pumpAndSettle();
     Color back() => Theme.of(t.element(find.text('Settings').first)).scaffoldBackgroundColor;
     expect(back(), Shades.light.bg);
-    await t.scrollUntilVisible(find.text('Dark'), 300, scrollable: find.descendant(of: find.byType(SettingsScreen), matching: find.byType(Scrollable)).first);
-    await t.ensureVisible(find.text('Dark'));
+    await t.scrollUntilVisible(find.text('Next theme'), 300, scrollable: find.descendant(of: find.byType(SettingsScreen), matching: find.byType(Scrollable)).first);
+    await t.ensureVisible(find.text('Next theme'));
     await t.pumpAndSettle();
-    await t.tap(find.text('Dark'));
+    await t.tap(find.text('Next theme'));                          // light -> dark, the next one in the rotation
     await t.pumpAndSettle();
     expect(back(), Shades.dark.bg);
-    expect(find.text('Dark'), findsOneWidget);                     // still on the same screen, at the same place
+    expect(find.text('Theme now: Dark'), findsOneWidget);          // still on the same screen, at the same place
     final brand = t.widget<Icon>(find.byIcon(Icons.settings).last);
     expect(brand.color ?? Palette.accent, isNot(Shades.light.accent));
-    await t.tap(find.text('Light').last);                          // the Appearance card's (Performance has a Light too)
+    for (final s in Shades.all.skip(2)) {                          // and on through the other four
+      await t.tap(find.text('Next theme'));
+      await t.pumpAndSettle();
+      expect(back(), s.bg, reason: s.label);
+      expect(t.takeException(), isNull);
+    }
+    await t.tap(find.text('Next theme'));
     await t.pumpAndSettle();
     expect(back(), Shades.light.bg);
   });
