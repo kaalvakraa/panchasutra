@@ -138,5 +138,7 @@ def test_the_model_is_trained_and_checked_on_days_it_never_saw():
 def test_no_model_yet_starts_training(monkeypatch):
     started = []
     monkeypatch.setattr(AI, "train_in_background", lambda log=print: started.append(1) or True)
+    from ps import cpu
+    monkeypatch.setattr(cpu, "background_allowed", lambda **k: True)   # outside market hours (in them it waits: test_cpu_policy)
     r = AI.trades_for("TCS", df=_stock(1))
     assert r["training"] and started and "Training the AI intraday model" in r["note"]
