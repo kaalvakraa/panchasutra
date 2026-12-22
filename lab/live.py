@@ -192,12 +192,16 @@ def paper_tick():
 
 
 def run(log=print):
-    last_extend = None
+    """Strategy Lab's paper ticks every minute while Market Lab is looked at (lab/demand.py), otherwise every 15
+    minutes (the journal is rebuilt from history, so nothing is lost); the 16:00 history extension as before."""
+    from lab import demand as DEMAND
+    last_extend, last_tick = None, 0.0
     while True:
         try:
             now = M.now_ist()
             mins = now.hour * 60 + now.minute
-            if now.weekday() < 5 and 555 <= mins <= 935:
+            if now.weekday() < 5 and 555 <= mins <= 935 and (DEMAND.wanted() or time.time() - last_tick >= 900):
+                last_tick = time.time()
                 paper_tick()
             if now.weekday() < 5 and mins >= 960 and last_extend != now.date():
                 last_extend = now.date()

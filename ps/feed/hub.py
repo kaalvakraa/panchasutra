@@ -15,6 +15,8 @@ SUSPECT_PCT = 0.5          # two live sources more than this many percent apart:
 SAME_TIME_S = 2.0          # only prices from about the same moment are compared: a fast stock moves 0.5% in a few seconds
 APART_TIMES, APART_WITHIN = 3, 60.0     # this many disagreements in this many seconds: the stock itself is in doubt
 SILENT_FAILOVER_S = 5.0
+WATERMARK_BEHIND = 0.5     # a stream's watermark trails its newest exchange time by this much (ticks arrive a little out of order)
+WATERMARK_LIMIT = 60.0     # candles close at the latest this long after their time, however far behind the watermark is
 
 
 class ConnHealth:
@@ -25,6 +27,7 @@ class ConnHealth:
         self.reconnects = 0
         self.subscribed = 0
         self.ticks = 0
+        self.watermark = 0.0           # the newest exchange time processed on this connection, minus half a second
 
     def healthy(self, now):
         return self.connected and now - self.last_msg <= FR.HEALTHY_S
@@ -84,6 +87,8 @@ class FeedHub:
         if tick.kind == "stream":          # a polled answer says nothing about the health of a stream connection
             c = self.conn(tick.connection_id or tick.source, tick.source)
             c.last_msg, c.ticks, c.connected = now, c.ticks + 1, True
+            if tick.exchange_ts and tick.exchange_ts - WATERMARK_BEHIND > c.watermark:
+                c.watermark = tick.exchange_ts - WATERMARK_BEHIND
             self._note_lag(tick)
         with self.lock:
             per = self.by_source.setdefault(tick.symbol, {})
@@ -100,8 +105,9 @@ class FeedHub:
                 self.candles.mark_suspect(tick.symbol, tick.ts, why)
                 self.suspects.append((now, tick.symbol, why))
                 self._disagree(tick.symbol, why, now)
-        if tick.kind == "stream":
-            self.candles.add(tick, now=self.market_now())
+        if tick.kind == "stream":                       # judged on the feed's own clock, not on when this computer got to it
+            wm = self.watermark()
+            self.candles.add(tick, now=self.market_now() if wm is None else min(self.market_now(), wm + WATERMARK_BEHIND))
         self.push.put(tick.symbol, tick)
         for fn in self.listeners:
             try:
@@ -135,6 +141,14 @@ class FeedHub:
         PC clock that is a minute fast or slow then closes no candle early and drops no price as late."""
         off = min(list(self._lag.values()), default=0.0)
         return self.clock() - (off if abs(off) < 600 else 0.0)
+
+    def watermark(self):
+        """The feed's own clock: the exchange time every healthy stream has reached (the slowest of them), or None when
+        no stream is healthy or none sends exchange times. Candles close by it, so prices that this computer was too busy
+        to process on time still land in their own minute."""
+        now = self.clock()
+        marks = [c.watermark for c in list(self.conns.values()) if c.watermark and c.healthy(now)]
+        return min(marks) if marks else None
 
     def _healthy(self, tick, now):
         c = self.conns.get(tick.connection_id or tick.source)

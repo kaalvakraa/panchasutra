@@ -134,8 +134,13 @@ def record():
 
 
 def run(log=print):
+    """The Sector Map's refresh. While Market Lab is looked at (lab/demand.py): indices and the Nifty 500 every 15 s,
+    Yahoo every 5 s, sector members hourly. Otherwise only a cheap refresh every 5 minutes, so "Replay today" still has
+    its snapshots."""
+    from lab import demand as DEMAND
     last = {"idx": 0, "watch": 0, "members": 0, "fast": 0, "day": None}
     while True:
+        leased = DEMAND.wanted()
         try:
             today = M.now_ist().date()
             if last["day"] != today:
@@ -143,6 +148,15 @@ def run(log=print):
                 S["day"] = json.loads(p.read_text()) if p.exists() else {"snaps": []}
                 last["day"] = today
             live = M.is_open()
+            if not leased:
+                if time.time() - last["idx"] >= 300:
+                    S["indices"] = all_indices() or S["indices"]
+                    S["stocks"] = watch("NIFTY 500") or S["stocks"]
+                    last["idx"] = last["watch"] = time.time()
+                    record()
+                    S["time"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                DEMAND.wait(30)
+                continue
             if time.time() - last["idx"] >= (15 if live else 300):
                 S["indices"] = all_indices() or S["indices"]
                 last["idx"] = time.time()

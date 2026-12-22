@@ -473,14 +473,18 @@ def install(log=print):
 
 
 def _close_candles(st):
-    """Once a second: close the 1-minute candles whose time is up; once a day: start with none."""
+    """Once a second: close the 1-minute candles the feed's watermark has passed (event time: a busy computer closes
+    them later, with the same prices in them), and at the latest a minute after their time, whatever the watermark
+    (a stream that keeps its connection but stops sending); once a day: start with none."""
+    from .hub import WATERMARK_LIMIT
     now = HUB.market_now()
     day = int(now + 19800) // 86400
     if st["day"] != day:
         if st["day"] is not None:
             HUB.candles.reset_day()
         st["day"] = day
-    HUB.candles.advance(now)
+    wm = HUB.watermark()
+    HUB.candles.advance(now if wm is None else min(now, max(wm, now - WATERMARK_LIMIT)))
 
 
 def _sync_main(main, st):

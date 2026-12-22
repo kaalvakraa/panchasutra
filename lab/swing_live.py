@@ -22,6 +22,7 @@ CAND = {"strat": "VCP tightening break", "exit": "rr3_40", "k": 10,
                   "Up to 10 positions of 10% each; when several trigger, take the strongest vs Nifty (63-day relative strength) first"]}
 OUT = M.DATA / "swing_summary.json"
 STATE = {"live": None, "t": 0}
+LIVE_FILE = M.DATA / "swing_live.json"      # the last scan, so a restart does not scan the whole universe again
 EXIT_NAMES = {"trail3": "3-ATR trailing stop", "ema20": "close under 20 EMA", "rr2_20": "2R or 20 days", "rr3_40": "3R or 40 days",
               "time5": "5 days", "time10": "10 days", "mr5": "close above 5 SMA"}
 
@@ -139,7 +140,25 @@ def scan(log=print):
                      "mkt_up": up, "signals": sorted(sig, key=lambda x: -x["rs63"]), "open": sorted(opn, key=lambda x: -x["t_in"]),
                      "forming": sorted(forming, key=lambda x: x["dist_pct"]), "recent": sorted(recent, key=lambda x: -x["t_in"])}
     log(f"swing scan: {len(forming)} forming, {len(sig)} signals, {len(opn)} open, market {'up' if up else 'down'}")
+    try:
+        tmp = LIVE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(STATE["live"], default=float))
+        tmp.replace(LIVE_FILE)
+    except OSError:
+        pass
     return STATE["live"]
+
+
+def _saved(now):
+    """The last scan, if it was made after the latest 16:00 (the evening scan is tomorrow's list), else None."""
+    try:
+        d = json.loads(LIVE_FILE.read_text())
+    except (OSError, ValueError):
+        return None
+    edge = now.replace(hour=16, minute=0, second=0, microsecond=0)
+    if now < edge:
+        edge -= pd.Timedelta(days=1)
+    return d if d.get("time", 0) >= edge.timestamp() else None
 
 
 def build_summary():
@@ -228,14 +247,27 @@ def summary():
 
 
 def run(log=print):
+    """The evening scan after 16:00. At start the last scan is reused when it is still current (made after the latest
+    16:00); without one, the scan waits until Market Lab is looked at (lab/demand.py) or the evening."""
+    from lab import demand as DEMAND
+    from ps import cpu
     last = None
+    try:
+        saved = _saved(M.now_ist())
+        if saved:
+            STATE["live"] = saved
+            t = pd.Timestamp(saved["time"], unit="s", tz="UTC").tz_convert(M.IST)
+            last = (t.date(), t.hour >= 16)
+    except Exception:
+        pass
     while True:
         try:
             now = M.now_ist()
             key = (now.date(), now.hour >= 16)
-            if STATE["live"] is None or (key != last and now.hour >= 16):
+            if (now.hour >= 16 and key != last) or (STATE["live"] is None and DEMAND.wanted()):
                 last = key
-                scan(log)
+                with cpu.job("lab.swing_scan", "background"):
+                    scan(log)
         except Exception as e:
             log(f"swing scan error: {e}")
-        time.sleep(300)
+        DEMAND.wait(300)

@@ -42,6 +42,16 @@ def _grace():
         return 20
 
 
+def _sealed(now):
+    """The 1-minute candle that ended on this mark has closed on the feed's own clock (its watermark has passed the
+    mark plus the grace), so a busy computer scans the same candles, a little later. Without a live broker feed, or
+    from second 55 on, the scan goes ahead anyway."""
+    if now.second >= 55 or not LIVE.active():
+        return True
+    mark = now.replace(second=0, microsecond=0).timestamp()
+    return LIVE.watermark() >= mark + LIVE.GRACE
+
+
 def _eod_due(now):
     hh, mm = (int(x) for x in SC.settings()["eod_time"].split(":"))
     return M.is_trading_day(now.date()) and now.hour * 60 + now.minute >= hh * 60 + mm and not S.latest_scan("eod", now.date().isoformat())
@@ -142,9 +152,21 @@ def _start_feed(log):
 
 def _broker_fill(u, log):
     BD.fill_today(priority(u), log=log)
+
+
+def _deep_history(u, log):
+    """Months of the broker's 1-minute history: background work (after 15:35, or while you are away)."""
+    from . import cpu
     if BD.deep_history_due():
-        BD.intraday_history(priority(u), log=log)
+        with cpu.job("backfill.deep", "background"):
+            BD.intraday_history(priority(u), log=log)
         BD.mark_deep_history()
+
+
+def _train(log):
+    from . import cpu
+    with cpu.job("train.xai", "background"):
+        XAI.train_due(log=log)
 
 
 def _bg(fn, *a, **k):
@@ -167,8 +189,10 @@ def run(log=print):
         D.bootstrap(u, log=log)
     if not S.scans("eod", 1):
         _bg(SC.run_quiet, "eod", log=log, refresh=False)
-    _bg(XAI.train_due, log=log)                  # the SHAP explanation models: trained if missing or a week old
-    st = {"done": set(), "filled_day": None, "eod_tried": 0.0, "u_day": M.now_ist().date(), "u": u}
+    # the SHAP explanation models (trained if missing or a week old) and the broker's deep history wait for a
+    # background window: after 15:35, or while you are away from the computer (ps/cpu.background_allowed)
+    st = {"done": set(), "filled_day": None, "eod_tried": 0.0, "u_day": M.now_ist().date(), "u": u,
+          "train_due": True, "deep_due": True}
     while True:
         try:
             tick(st, M.now_ist(), log)
@@ -193,9 +217,18 @@ def tick(st, now, log=print, clock=time.time):
         st["symbols_day"] = now.date()
         from . import symbols as SYM
         _bg(SYM.daily, log=log)
+    if st.get("train_due") or st.get("deep_due"):
+        from . import cpu
+        if cpu.background_allowed(now=now):
+            if st.get("train_due"):
+                st["train_due"] = False
+                _bg(_train, log)
+            if st.get("deep_due") and LIVE.active():   # the deep history comes from your broker
+                st["deep_due"] = False
+                _bg(_deep_history, u, log)
     STATE["next_intraday"] = _next_slot(now)
     slot = _slot(now) if M.is_trading_day(now.date()) else None
-    if slot and slot not in st["done"] and now.second >= _grace():     # the candle that closed on this mark has sealed
+    if slot and slot not in st["done"] and now.second >= _grace() and _sealed(now):   # the candle that closed on the mark has sealed
         st["done"].add(slot)
         _bg(SC.run_quiet, "intraday", log=log)
     if _eod_due(now) and not SC.RUNNING["eod"] and clock() - st["eod_tried"] > EOD_RETRY:
@@ -208,8 +241,10 @@ def tick(st, now, log=print, clock=time.time):
 def _models(log=print):
     """After the end-of-day scan: retrain a model that is a week old; otherwise check whether the market has drifted
     away from what it was trained on (self-healing retrains it then)."""
+    from . import cpu
     from . import heal as HEAL
-    XAI.train_due(log=log)
+    with cpu.job("train.xai", "background"):
+        XAI.train_due(log=log)
     for kind in XAI.KINDS:
         try:
             HEAL.check_drift(kind, log=log)

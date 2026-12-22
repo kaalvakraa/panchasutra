@@ -852,6 +852,24 @@ def _price_at_square_off(t):
     return None
 
 
+def _square_off_live(sym, now_ist):
+    """The 15:20 price from today's live 1-minute bars: the 15:20 bar's open (its first trade at or after 15:20:00),
+    else the 15:19 bar's close. Used when the 15:20 check ran late (a busy computer), so the trade closes at the 15:20
+    price, not at whatever the price was when the check came round."""
+    try:
+        from . import live as LIVE
+        mark = int(now_ist.replace(hour=SQUARE_OFF[0], minute=SQUARE_OFF[1], second=0, microsecond=0).timestamp())
+        with LIVE._LOCK:
+            bars = dict(LIVE.BARS.get(sym) or {})
+        if mark in bars:
+            return float(bars[mark][0]), "15:20 candle"
+        if mark - 60 in bars:
+            return float(bars[mark - 60][3]), "15:19 candle"
+    except Exception:
+        pass
+    return None
+
+
 def _close_late(t, now_ist):
     """The app was closed (or the PC asleep) at 15:20: close the intraday trade at that day's 15:20 price."""
     m = _MARK.get(t["id"])
@@ -902,8 +920,13 @@ def step(now_ist=None):
                     _MARK.pop(t["id"], None)
                     _event(t, "cancelled", by="15:20 cut-off")
                 else:
-                    # the last live or polled price; without one, the last fresh price this trade was checked at
-                    q = broker_quote(t["symbol"])
+                    # the last live or polled price; without one, the last fresh price this trade was checked at.
+                    # A check that came round more than 5 s after 15:20 takes the 15:20 price from today's live bars.
+                    q = None
+                    if (now_ist.hour * 60 + now_ist.minute) * 60 + now_ist.second > (SQUARE_OFF[0] * 60 + SQUARE_OFF[1]) * 60 + 5:
+                        found = _square_off_live(t["symbol"], now_ist)
+                        q = {"ltp": found[0], "src": found[1]} if found else None
+                    q = q or broker_quote(t["symbol"])
                     m = _MARK.get(t["id"])
                     if q is None and m:
                         q = {"ltp": m["ltp"], "src": "last live price seen"}

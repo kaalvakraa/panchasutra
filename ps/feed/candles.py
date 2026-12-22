@@ -4,8 +4,12 @@
 - Volume is the change in the day's cumulative volume. A cumulative volume that goes down (after a reconnect or a
   reset at the broker) starts a new count: it never makes negative volume. A stock that two brokers stream is counted
   once (volume.py).
-- A candle is finalised at its end plus a 2-second grace. Late ticks inside the grace are folded in; later ones are
-  logged and ignored. Scans read finalised candles only.
+- A candle is finalised once the feed's own clock (the exchange time of the prices processed so far, the
+  "watermark", see FeedHub.watermark) passes its end plus a 2-second grace. A tick is ignored only when its candle
+  has already been finalised, never because it was processed late: a busy computer gives the same candles, later.
+  Scans read finalised candles only.
+- A first price whose minute the stream has already passed (the snapshot of an old trade a broker sends on
+  subscribing) forms no candle.
 - After a disconnect, missing minutes are filled from the broker's history and marked as backfilled.
 - A candle is marked suspect when a tick in it disagreed with a second live source by more than a set amount."""
 import threading
@@ -80,8 +84,11 @@ class CandleBuilder:
                 self.stats["preopen"] += 1
                 return "preopen"
             m = minute_of(ts)
+            # `now` is the feed's own clock (FeedHub passes its watermark), so a tick that a busy computer processed late
+            # is still in time; only a first price whose minute the stream itself has long passed (a snapshot of an old
+            # trade) forms no candle
             over = now is not None and m + 60 + self.grace < now and m not in self.open_c.get(sym, {})
-            if over or m in self.done.get(sym, {}):     # also a first price whose last trade was minutes ago: no candle for it
+            if over or m in self.done.get(sym, {}):
                 self.stats["late_dropped"] += 1
                 self.log(f"{sym}: a tick for {time.strftime('%H:%M', time.gmtime(m + IST))} came after that candle closed; ignored")
                 return "dropped"

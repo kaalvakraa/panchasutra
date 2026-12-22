@@ -53,7 +53,7 @@ def seal_grace(cfg=None):
     return float(cfg.get("seal_grace", 20))
 
 
-_SET = {"key": None, "d": None, "looked": 0.0}
+_SET = {"key": None, "d": None, "looked": 0.0, "ver": 0}
 SETTINGS_LOOK_EVERY = 1.0      # seconds between two looks at the file for a change made outside the app
 
 
@@ -70,12 +70,21 @@ def settings():
             key = (str(SETTINGS), None)
         if d is None or key != _SET["key"]:
             try:
-                d = {**DEFAULTS, **json.loads(SETTINGS.read_text())} if key[1] is not None else dict(DEFAULTS)
+                new = {**DEFAULTS, **json.loads(SETTINGS.read_text())} if key[1] is not None else dict(DEFAULTS)
             except Exception:
-                d = dict(DEFAULTS)
+                new = dict(DEFAULTS)
+            if new != d:
+                _SET["ver"] += 1               # what changed it does not matter: scans redo their work (settings_version)
+            d = new
             _SET.update(key=key, d=d)
         _SET["looked"] = now
     return dict(d)                 # a copy: callers may change what they get
+
+
+def settings_version():
+    """A number that goes up whenever the scan settings change (read in memory, no file access)."""
+    settings()
+    return _SET["ver"]
 
 
 def save_settings(changes):
@@ -346,6 +355,9 @@ def _f(x):
         return None
 
 
+EOD_WAIT = {"day": None, "missing": [], "have": 0, "total": 0}   # the last end-of-day attempt that found too few closes
+
+
 def run_quiet(kind, log=print, refresh=True):
     """run_now for a background thread: a failure is logged and shown on the status line, not raised."""
     try:
@@ -375,16 +387,27 @@ def run_now(kind, log=print, refresh=True):
                 syms = set(u["fno"])
             res = scan("intraday", source=source, symbols=syms)
         else:
+            now = M.now_ist()
+            need = refresh and M.is_trading_day(now.date()) and now.hour < 22
             if refresh:
                 from .feed import runtime as RT
+                again = EOD_WAIT["day"] == now.date() and EOD_WAIT["missing"]
                 with RT.kind("eod"):             # the evening work has its own part of the broker's request allowance
-                    D.refresh_eod(u, log=log)
+                    # a retry downloads only the stocks still missing today's candle, not all of them again
+                    D.refresh_eod({**u, "cash": EOD_WAIT["missing"]} if again else u, log=log)
                 from . import heal as HEAL
-                HEAL.check_eod(sorted(set(u["cash"])), M.now_ist().date())
+                HEAL.check_eod(sorted(set(u["cash"])), now.date())
+            if need:                             # cheap first: is enough of today's closing data in yet?
+                have, total, missing = D.eod_coverage(sorted(set(u["cash"])), now.date())
+                pct = float(settings().get("eod_fresh_pct", 95.0))
+                if total and 100.0 * have / total < pct:
+                    EOD_WAIT.update(day=now.date(), missing=missing, have=have, total=total)
+                    raise NotOutYet(f"waiting for closing prices ({have} of {total} stocks have today's candle, {pct:g}% needed);"
+                                    f" trying again later for the other {len(missing)}")
+                EOD_WAIT.update(day=None, missing=[], have=have, total=total)
             from . import nse
             src = f"NSE daily bars ({nse.STATE['source']})" if nse.STATE.get("source") and nse.STATE.get("ok") else "Yahoo daily bars"
-            now = M.now_ist()
-            res = scan("eod", source=src, need_today=refresh and M.is_trading_day(now.date()) and now.hour < 22)
+            res = scan("eod", source=src, need_today=need)
         log(f"panchasutra: {kind} scan done: {res}")
         if kind == "eod":
             try:                       # the nightly job: outcomes the day's bars now settle
@@ -398,7 +421,8 @@ def run_now(kind, log=print, refresh=True):
                 log(f"panchasutra: signal ledger: {e}")
             try:                       # the AI intraday model learns again once a week, after the close
                 from . import ai_intraday as AI
-                if AI.due():
+                from . import cpu
+                if AI.due() and cpu.background_allowed():
                     AI.train_in_background(log=log)
             except Exception as e:
                 log(f"panchasutra: AI intraday: {e}")

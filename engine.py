@@ -23,7 +23,10 @@ import sys
 import threading
 import time
 
-from desktop import APP, data_dir, free_port
+from ps import cpu                                       # first: no numpy yet, so the thread caps take effect
+cpu.cap_threads()
+
+from desktop import APP, data_dir, free_port  # noqa: E402
 
 
 def parent_alive(pid):
@@ -102,6 +105,8 @@ def main(argv=None):
     if lock is None:
         print(f"{APP} engine is already running for this data folder; the app uses that one", flush=True)
         return 3
+    st = cpu.boot()                                      # below normal priority: your programs get the processor first
+    print(f"processor: priority {st['priority'] or 'unchanged'}, {st['blas']} maths thread", flush=True)
     if a.parent_pid:
         threading.Thread(target=watch_parent, args=(a.parent_pid,), daemon=True).start()
     info = d / "engine.json"
@@ -126,4 +131,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()                     # the built engine may start helper processes
     sys.exit(main() or 0)

@@ -175,7 +175,9 @@ class Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> {
-  int tab = (UiState.get<int>('tab') ?? 0).clamp(0, 8);
+  // New installs open on Top 10 (Market Lab, the heaviest screen, is one click away); an existing install keeps the
+  // section it was on, which was Market Lab when it never changed it.
+  int tab = (UiState.get<int>('tab') ?? (UiState.get<bool>('setup_done') == true ? 0 : 1)).clamp(0, 8);
 
   static const _dests = [
     NavigationRailDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: Text('Market Lab')),

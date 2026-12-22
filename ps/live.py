@@ -3,7 +3,9 @@
 Every tick from every connected broker reaches ps/feed's hub as a normalised Tick. This takes each one (not a
 sample every few seconds) by the exchange's own time, turns it into 1-minute bars (volume is the change in the
 day's cumulative volume; pre-open ticks before 09:15 never form a bar) and saves the day to disk every minute, so
-a restart keeps it. Scans read only bars that have closed (their end plus a 2-second grace)."""
+a restart keeps it. Scans read only bars that have closed: their end plus a 2-second grace, measured on the feed's
+own clock (the newest exchange time processed, see watermark()), so a computer too busy to keep up gives the same
+bars, later."""
 import collections
 import pickle
 import threading
@@ -26,6 +28,8 @@ _FEED = {"t": 0.0}  # time of the newest price of any stock
 GAP = 300.0        # no price of any stock for this long: the feed was out, or the app was closed, for more than a candle
 _DAY = {"d": None}
 _LOCK = threading.Lock()
+_WM = {"t": 0.0}   # the newest exchange time taken when the queue was last emptied (the watermark)
+WATERMARK_LIMIT = 60.0   # bars count as closed at the latest this long after their time, whatever the watermark
 _SEEN, _SEEN_P = {}, {}   # the newest price time and price passed on per symbol (the snapshot repeats ticks)
 
 
@@ -109,7 +113,9 @@ def bars_1m(sym, final_only=False, now=None):
     with _LOCK:
         d = dict(BARS.get(sym) or {})
     if final_only:
-        cut = (now if now is not None else time.time()) - 60 - GRACE
+        t = now if now is not None else time.time()
+        wm = _WM["t"]
+        cut = (min(t, max(wm, t - WATERMARK_LIMIT)) if wm and now is None else t) - 60 - GRACE
         d = {k: v for k, v in d.items() if k <= cut}
     if not d:
         return None
@@ -163,6 +169,11 @@ def symbols():
         return list(BARS)
 
 
+def watermark():
+    """The live bars' own clock: the newest exchange time processed when the queue was last emptied (0 before any)."""
+    return _WM["t"]
+
+
 def _on_tick(tick):
     """ps/feed hub listener: every tick, as it arrives."""
     _Q.append(tick)
@@ -187,11 +198,13 @@ def run(log=print, every=0.5):
                 RP.RECORDER.close()
                 unsaved = False
             n = len(_Q)
+            newest = 0.0
             for _ in range(n):
                 k = _Q.popleft()
                 t = k.ts
-                if abs(time.time() - t) >= 120:
-                    continue
+                if abs((k.recv_ts or time.time()) - t) >= 120:
+                    continue                  # an old trade's snapshot (measured when it reached us, not now)
+                newest = max(newest, t)
                 RP.RECORDER.add(now.date(), k.symbol, t, k.ltp, k.cum_volume)     # as received
                 if t <= _SEEN.get(k.symbol, 0) and k.ltp == _SEEN_P.get(k.symbol):
                     continue                  # the same price again
@@ -199,6 +212,8 @@ def run(log=print, every=0.5):
                 for tt, p, v in HEAL.guard(k.symbol, k.ltp, k.cum_volume, t):
                     take(k.symbol, p, v, tt, session_only=True, source=k.source)
                 unsaved = True
+            if newest and not _Q:
+                _WM["t"] = max(_WM["t"], newest)
             if M.market_status(now) == "open" and AN.enabled():
                 if time.time() - last_watch > 3:
                     last_watch = time.time()

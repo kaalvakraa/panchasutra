@@ -420,7 +420,16 @@ tpanel = function () {
   if (!(LAY.trades && TR && TR.ai)) return _tpanel();
   const el = $("tpanel");
   const head = `<div class="tt"><span>AI INTRADAY · 5-MINUTE</span><span>${TR.cost_pct ? "after " + TR.cost_pct + "% charges" : ""}</span></div>`;
-  if (TR.note || TR.error) { el.innerHTML = head + `<div class="muted" style="font-size:12px;margin-top:4px">${esc(TR.note || TR.error)}</div>`; return; }
+  if (TR.note || TR.error) {
+    el.innerHTML = head + `<div class="muted" style="font-size:12px;margin-top:4px">${esc(TR.note || TR.error)}</div>`
+      + (TR.train_now ? `<button class="btn" id="trainnow" style="margin-top:6px">Train now</button>` : "");
+    if (TR.train_now) $("trainnow").onclick = async () => {
+      $("trainnow").disabled = true; $("trainnow").textContent = "Training…";
+      try { await jpost("/api/ps/ai/train", {}); } catch (e) {}
+      setTimeout(() => { if (TSTRAT === AI_KEY) tload(); }, 3000);
+    };
+    return;
+  }
   const s = TR.summary || {}, st = TR.state || {}, mdl = TR.model || {}, tst = mdl.test || {};
   const side = st.side > 0 ? "long" : "short", t1 = tst[side] || tst.long || {};
   const why = (st.why || []).map(w => `<div class="aiw"><span>${esc(w.feature)}${w.value != null ? ` <span class="muted">${w.value}</span>` : ""}</span><b class="${w.push >= 0 ? "up" : "down"}">${w.push >= 0 ? "▲" : "▼"}</b></div>`).join("");

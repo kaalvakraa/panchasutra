@@ -26,6 +26,7 @@ from sx import market as M
 from sx import news as N
 from sx import smc
 from sx import universe as U
+from lab import demand as DEMAND
 from lab import live as LV
 from lab import swing_live as SW
 from lab import research as RS
@@ -546,9 +547,12 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Connection", "keep-alive")
         self.end_headers()
-        seq, quiet = -1, 0
+        seq, quiet, touched = -1, 0, 0.0
         try:
             while True:
+                if time.time() - touched >= 10:
+                    touched = time.time()
+                    DEMAND.touch()                    # a Market Lab page holds this stream open: keep its lease
                 snap = AN.snapshot(seq)
                 if snap:
                     seq = max(v.get("seq", 0) for v in snap.values())
@@ -734,6 +738,8 @@ class Handler(SimpleHTTPRequestHandler):
         page = self._page(u.path)
         if page is not None and self._wants_gzip():
             return self.send_page(page)
+        if DEMAND.takes_lease(u.path):               # a Market Lab page is open: its analytics run while it is looked at
+            DEMAND.touch()
         try:
             # Panchasutra: the 28 filters, the intraday and EOD scans and the score
             if u.path.startswith("/api/ps/"):
@@ -745,7 +751,9 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(out)
             # Smart Money
             if u.path == "/api/sm/live":
-                return self.send_json(F.snapshot(paths=q.get("paths", "1") == "1"))
+                out = F.snapshot(paths=q.get("paths", "1") == "1")
+                out["updating"] = DEMAND.updating(F.STATE.get("cycled_at", 0.0))
+                return self.send_json(out)
             if u.path == "/api/sm/chart":
                 return self.send_json(F.chart(q.get("sym", "NIFTY").upper(), q.get("tf", "5m")))
             if u.path == "/api/sm/quote":
@@ -864,8 +872,11 @@ def boot(scanner_only=False):
         return
 
 
-    def slow():
+    def slow():                                      # the universe build: only while Market Lab is looked at
         while True:
+            DEMAND.wait(3600)
+            if not DEMAND.wanted():
+                continue
             try:
                 if not U.U["list"]:
                     U.U["list"] = U.nifty500()
@@ -876,8 +887,11 @@ def boot(scanner_only=False):
             time.sleep(3600)
     threading.Thread(target=slow, daemon=True).start()
 
-    def warm():
+    def warm():                                      # the news: only while Market Lab is looked at
         while True:
+            DEMAND.wait(600)
+            if not DEMAND.wanted():
+                continue
             try:
                 N.warm([s["name"] for s in U.SECTORS])
                 _C["mk"] = (time.time(), N.market())

@@ -15,6 +15,7 @@ a = Analysis(
     datas=[(str(ROOT / "web"), "web"), (str(ROOT / "ps" / "filters"), "ps/filters"), (str(ROOT / "ps" / "costs.json"), "ps"), (str(ROOT / "LICENSE"), "."), (str(ROOT / "THIRD_PARTY_NOTICES.txt"), ".")] + ([(str(ROOT / "build_info.json"), ".")] if (ROOT / "build_info.json").exists() else []),
     hiddenimports=hidden,
     excludes=["tkinter", "matplotlib", "IPython", "pytest", "webview", "keyring", "anthropic"],
+    runtime_hooks=[str(ROOT / "packaging" / "rthook_threads.py")],     # one maths thread, set before numpy loads
     noarchive=False,
 )
 pyz = PYZ(a.pure)

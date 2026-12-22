@@ -194,6 +194,22 @@ def refresh_eod(u, log=print):
         log(f"panchasutra: daily history top-up: {e}")
 
 
+def eod_coverage(syms, day):
+    """How many of `syms` have a stored daily candle for `day`: (have, total, missing). Cheap (the stored bars are
+    kept in memory), so each end-of-day attempt checks this before it scans."""
+    have, missing, total = 0, [], 0
+    for s in syms:
+        df = _load(s, "1d")
+        if df is None or not len(df):
+            continue
+        total += 1
+        if df.index[-1].date() >= day:
+            have += 1
+        else:
+            missing.append(s)
+    return have, total, missing
+
+
 def refresh_today_free(syms, log=print):
     """Free mode: today's 5-minute bars from Yahoo (delayed). Used when no broker feed is connected."""
     fetch_many(syms, [("5m", "1d")], workers=6, label="Refreshing intraday bars (free, delayed)", log=log, pause=0.15)

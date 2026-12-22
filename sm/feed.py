@@ -135,8 +135,12 @@ def vol5(sym):
 
 
 def vol_loop(log=print):
-    """Refresh 5-minute volume for the 40 stocks shown in the tiles, gently (one request every 0.25 s)."""
+    """Refresh 5-minute volume for the 40 stocks shown in the tiles, gently (one request every 0.25 s), while Market
+    Lab is looked at."""
+    from lab import demand as DEMAND
     while True:
+        if not DEMAND.wait(60):
+            continue
         top = []
         try:
             with LOCK:
@@ -398,10 +402,18 @@ def chart(sym, tf="5m"):
 
 
 def run(log=print):
-    last = {"day": None, "nse": 0, "stocks": 0, "struct": 0}
+    """Smart Money's refresh, only while Market Lab is looked at (lab/demand.py). The day's set-up (F&O list, daily
+    levels) waits for the first look of the day; when a look starts after a pause, a cycle runs at once."""
+    from lab import demand as DEMAND
+    last = {"day": None, "nse": 0, "stocks": 0, "struct": 0, "leased": False}
     threading.Thread(target=vol_loop, args=(log,), daemon=True).start()
     while True:
+        if not DEMAND.wait(60):
+            last["leased"] = False
+            continue
         try:
+            if not last["leased"]:                    # someone just opened Market Lab: fresh numbers now
+                last.update(leased=True, stocks=0, struct=0)
             today = M.now_ist().date()
             if last["day"] != today:
                 STATE["industry"], STATE["meta"] = industries(), fno_list()
@@ -430,6 +442,7 @@ def run(log=print):
                 last["stocks"] = time.time()
                 if st:
                     last["struct"] = time.time()
+                STATE["cycled_at"] = time.time()
             elif live and not slow:
                 cycle(False, False)
         except Exception as e:

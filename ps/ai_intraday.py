@@ -326,9 +326,15 @@ def status():
 
 
 def train_in_background(log=print):
+    """Train in a background thread, accounted as background work (ps/cpu.py)."""
     if STATE["training"]:
         return False
-    threading.Thread(target=train, kwargs={"log": log}, daemon=True).start()
+
+    def go():
+        from . import cpu
+        with cpu.job("train.ai_intraday", "background"):
+            train(log=log)
+    threading.Thread(target=go, daemon=True).start()
     return True
 
 
@@ -372,6 +378,10 @@ def trades_for(sym, df=None, now=None):
     base = {"sym": sym, "strat": "AI intraday · 5-minute", "exit": "", "swing": False, "ai": True,
             "exit_name": f"stop {STOP_ATR:g} ATR, target {TARGET_ATR:g} ATR, out by 15:15"}
     if m is None:
+        from . import cpu
+        if not STATE["training"] and not cpu.background_allowed():     # market hours: no minute of training unasked
+            return {**base, "trades": [], "training": False, "train_now": True,
+                    "note": "The AI model trains after market hours (from 15:35), or now if you choose Train now."}
         started = train_in_background()
         return {**base, "trades": [], "training": True,
                 "note": ("Training the AI intraday model on your stored 5-minute candles. This takes a few minutes the first time."
