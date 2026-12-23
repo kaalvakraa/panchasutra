@@ -352,8 +352,10 @@ distributed app; checking whether the "Panchasutra" screener author agrees to th
 3. Run the "Daily end-of-day email" workflow once by hand (Actions, Run workflow, tick force) to confirm a summary
    arrives.
 4. Check that notifications appear on your own PC (an intraday scan with new hits, the window minimised).
-5. The Windows installer now builds by hand (Actions > Windows installer > Run workflow, on any branch), on v* tags and
-   on main. Each December, add next year's NSE holidays to `ps/data/nse_holidays.json` (Health reminds you).
+5. The Windows installer builds on v* tags, on main, on a push to a branch named `installer/<anything>`
+   (`git push origin HEAD:installer/v0.3`), and by hand from the Actions tab once v0.3 is on main (GitHub shows Run
+   workflow only for workflows on the default branch). Pull requests no longer build it. Each December, add next
+   year's NSE holidays to `ps/data/nse_holidays.json` (Health reminds you).
 
 **GitHub Actions minutes for the daily email:** most days the 17:47 run finds a trading day, scans in about 5 to 8
 minutes (the first run, which downloads two years of daily bars, about 15) and sends; the later three runs see that

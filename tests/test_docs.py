@@ -13,6 +13,13 @@ def test_version_matches_the_installer_build():
     assert "--build-name 0.3.0" in wf and 'v="0.3.0.' in wf
 
 
+def test_the_installer_can_be_built_before_the_workflow_is_on_main():
+    wf = (ROOT / ".github" / "workflows" / "windows-installer.yml").read_text(encoding="utf-8")
+    trigger = wf[wf.index("\non:"):wf.index("\npermissions:")]
+    assert '"installer/**"' in trigger and "pull_request" not in trigger and "workflow_dispatch" in trigger
+    assert "installer/<anything>" in DOC
+
+
 def test_chartink_figures_match_the_measured_file():
     m = json.loads((ROOT / "ps" / "filters" / "chartink_match.json").read_text(encoding="utf-8"))["overall"]
     assert f"finds {round(m['recall'] * 100)}% of" in DOC

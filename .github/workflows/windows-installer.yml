@@ -1,10 +1,11 @@
 name: Windows installer
 
-# Builds only by hand (Actions > Windows installer > Run workflow, on any branch), for v* tags and on pushes to main:
-# not on every pull-request push, so the Actions minutes last for the daily email's schedule (docs/APP_DESCRIPTION.md).
+# Builds for v* tags, on pushes to main, on pushes to a branch named installer/<anything> and by hand: not on every
+# pull-request push, so the Actions minutes last for the daily email's schedule (docs/APP_DESCRIPTION.md).
+# GitHub offers "Run workflow" only once this file is on main; until then:  git push origin HEAD:installer/v0.3
 on:
   push:
-    branches: [main]
+    branches: [main, "installer/**"]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
