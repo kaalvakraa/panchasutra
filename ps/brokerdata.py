@@ -26,7 +26,9 @@ from .data import DIR
 
 USAGE = DIR / "broker_usage.json"
 B_LATER = AN.B.Later
-STATE = {"today": None, "filled": 0, "wanted": 0, "running": False, "error": None, "broker": None}
+STATE = {"today": None, "filled": 0, "wanted": 0, "running": False, "error": None, "broker": None,
+         "retry_at": None}      # today's download was cut short (a new login, a dropped connection): go on from here then
+RETRY_AFTER = 120.0
 _LOCK = threading.Lock()
 _STAMPS = []        # request times in the last minute
 
@@ -114,6 +116,7 @@ def fill_today(symbols, log=print, history=None, budget=None, save=B.save, now=N
     Skips symbols already filled today. Returns how many were filled."""
     b = AN.history_broker() if history is None else None
     if history is None and b is None:
+        STATE["retry_at"] = time.time() + RETRY_AFTER      # the broker is still connecting
         return 0
     budget = budget or b.history_budget()
     now = now or M.now_ist()
@@ -142,7 +145,8 @@ def fill_today(symbols, log=print, history=None, budget=None, save=B.save, now=N
         log(f"panchasutra: broker history allowance used up after {n} stocks")
     except Exception as e:
         STATE["error"] = str(e)[:160]
-        log(f"panchasutra: broker history stopped: {e}")
+        STATE["retry_at"] = time.time() + RETRY_AFTER
+        log(f"panchasutra: broker history stopped after {n} stocks, going on in {int(RETRY_AFTER / 60)} minutes: {e}")
     finally:
         STATE["running"] = False
         STATE["done_at"] = time.time()          # scans read the filled candles: a scan carried forward runs again

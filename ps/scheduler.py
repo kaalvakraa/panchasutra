@@ -333,9 +333,12 @@ def tick(st, now, log=print, clock=time.time):
         st["u"] = D.universe()
     u = st["u"]
     # once a day, as soon as the broker is live after the open: today's candles so far from its history
-    if (st["filled_day"] != now.date() and M.is_trading_day(now.date()) and now.hour * 60 + now.minute >= 9 * 60 + 16
+    # (cut short by a new login or a dropped connection: it goes on with the stocks still missing)
+    again = BD.STATE.get("retry_at")
+    if ((st["filled_day"] != now.date() or (again and clock() >= again)) and M.is_trading_day(now.date()) and now.hour * 60 + now.minute >= 9 * 60 + 16
             and LIVE.active() and BD.STATE["running"] is False):
         st["filled_day"] = now.date()
+        BD.STATE["retry_at"] = None
         _bg(_broker_fill, u, log)
     if st.get("symbols_day") != now.date() and now.hour >= 8:      # once a day: renamed or missing stocks
         st["symbols_day"] = now.date()
