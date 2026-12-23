@@ -63,7 +63,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final st = app.settings;
+      if (!mounted) return;
+      app.addListener(_fill);
+      _fill();
+      await loadBrokers();
+      if (!mounted) return;
+      _rtTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+        if (_front && AppPresence.shown) loadRt();           // nothing while the section or the window is hidden
+      });
+    });
+  }
+
+  /// The scan settings as saved, once the engine's first status is in: this screen is built before that arrives, and
+  /// Save would otherwise write the defaults over what was saved.
+  bool _filled = false;
+  void _fill() {
+    if (_filled || !mounted || app.status['settings'] is! Map) return;
+    _filled = true;
+    app.removeListener(_fill);
+    final st = app.settings;
+    setState(() {
       universe = '${st['free_intraday_universe'] ?? 'fno_stocks'}';
       fixes = st['apply_fixes'] == true;
       record = st['record_ticks'] == true;
@@ -75,10 +94,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       apartPct.text = '${st['feed_apart_pct'] ?? 0.5}'.replaceFirst(RegExp(r'\.0$'), '');
       allBrokers = st['stream_all_brokers'] != false;
       marketSizing = st['market_sizing'] != false;
-      await loadBrokers();
-      _rtTimer = Timer.periodic(const Duration(seconds: 4), (_) {
-        if (_front && AppPresence.shown) loadRt();           // nothing while the section or the window is hidden
-      });
     });
   }
 
@@ -92,6 +107,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   void dispose() {
+    app.removeListener(_fill);
     _rtTimer?.cancel();
     for (final c in [...fields.values, pasted, streamList, eodTime, grace, freshPct, apartPct]) {
       c.dispose();
@@ -336,7 +352,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
             onChanged: (v) => setState(() {
               pick = v;
-              brokerMsg = brokerErr = null;
+              brokerMsg = brokerErr = checkText = null;
             }),
           ),
           const SizedBox(width: 12),
@@ -619,9 +635,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Flexible(child: Text('0.1 to 10. When two live prices of a stock stay this far apart, its signals are marked suspect.', style: t.textTheme.bodySmall)),
       ]),
       Row(children: [
-        FilledButton(onPressed: saveScan, child: const Text('Save scan settings')),
+        FilledButton(onPressed: _filled ? saveScan : null, child: const Text('Save scan settings')),
         const SizedBox(width: 12),
-        if (saveMsg != null) Text(saveMsg!),
+        if (saveMsg != null) Flexible(child: Text(saveMsg!)),
       ]),
     ]);
   }
@@ -640,8 +656,7 @@ class _ExplainerCard extends StatelessWidget {
     String line(String k, String label) {
       final m = models[k] as Map?;
       if (m == null) return '$label: not trained yet';
-      final when = DateTime.fromMillisecondsSinceEpoch(((m['trained'] as num) * 1000).round());
-      return '$label: trained ${fmtWhen(when.toIso8601String())} on ${m['rows']} past bars of ${m['stocks']} stocks · test AUC ${m['auc'] ?? 'n/a'}';
+      return '$label: trained ${fmtEpoch(m['trained'])} on ${m['rows']} past bars of ${m['stocks']} stocks · test AUC ${m['auc'] ?? 'n/a'}';
     }
 
     return Card(
@@ -706,7 +721,10 @@ class _MoneyCard extends StatefulWidget {
   State<_MoneyCard> createState() => _MoneyCardState();
 }
 
-class _MoneyCardState extends State<_MoneyCard> {
+class _MoneyCardState extends State<_MoneyCard> with ReadsOnShow {
+  @override
+  void onShow() => _load();
+
   Map<String, dynamic>? paper;
   String? error;
 
@@ -781,7 +799,10 @@ class ChangesCard extends StatefulWidget {
   State<ChangesCard> createState() => _ChangesCardState();
 }
 
-class _ChangesCardState extends State<ChangesCard> {
+class _ChangesCardState extends State<ChangesCard> with ReadsOnShow {
+  @override
+  void onShow() => load();
+
   final repo = TextEditingController(), pass = TextEditingController();
   Map<String, dynamic> st = const {};
   String msg = '';
@@ -948,7 +969,10 @@ class EmailCard extends StatefulWidget {
   State<EmailCard> createState() => _EmailCardState();
 }
 
-class _EmailCardState extends State<EmailCard> {
+class _EmailCardState extends State<EmailCard> with ReadsOnShow {
+  @override
+  void onShow() => load();
+
   final relayUrl = TextEditingController(), relaySecret = TextEditingController();
   Map<String, dynamic> st = const {};
   String msg = '';
@@ -1034,20 +1058,24 @@ class NotificationsCard extends StatefulWidget {
   State<NotificationsCard> createState() => _NotificationsCardState();
 }
 
-class _NotificationsCardState extends State<NotificationsCard> {
+class _NotificationsCardState extends State<NotificationsCard> with ReadsOnShow {
   List<Map<String, dynamic>> filters = const [];
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      try {
-        final d = await AppScope.read(context).engine.get('/api/ps/filters');
-        if (mounted) {
-          setState(() => filters = [for (final f in (d['filters'] as List? ?? const [])) if (f['scan'] == 'intraday') Map<String, dynamic>.from(f as Map)]);
-        }
-      } catch (_) {}
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => onShow());
+  }
+
+  @override
+  Future<void> onShow() async {
+    if (!mounted) return;
+    try {
+      final d = await AppScope.read(context).engine.get('/api/ps/filters');
+      if (mounted) {
+        setState(() => filters = [for (final f in (d['filters'] as List? ?? const [])) if (f['scan'] == 'intraday') Map<String, dynamic>.from(f as Map)]);
+      }
+    } catch (_) {}
   }
 
   @override

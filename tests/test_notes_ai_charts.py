@@ -128,7 +128,8 @@ def test_the_model_is_trained_and_checked_on_days_it_never_saw():
     assert r["ai"] and r["model"]["test_from"] == out["test_from"]
     test_from = pd.Timestamp(out["test_from"]).tz_localize("Asia/Kolkata").timestamp()
     assert r["trades"] and all(t["t_in"] >= test_from for t in r["trades"])          # only days it never trained on
-    assert all(t["t_out"] >= t["t_in"] and t["status"] == "CLOSED" for t in r["trades"])      # a stop can hit on the entry candle
+    assert all(t["t_out"] >= t["t_in"] for t in r["trades"])                          # a stop can hit on the entry candle
+    assert all(t["status"] == "CLOSED" for t in r["trades"][:-1])                     # at 11:00 only the last one can still run
     assert r["state"]["state"] in ("SIGNAL", "NONE") and r["state"]["why"]
     # trades never overlap on one stock
     for a, b in zip(r["trades"], r["trades"][1:]):

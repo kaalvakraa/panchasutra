@@ -155,9 +155,9 @@ def candles(sym, tf, now=None, fetch=None, yahoo=None):
             if tf in RULE:
                 df = TF.resample(df, RULE[tf])
             elif tf == "1wk":
-                df = df.resample("W-MON", label="left", closed="left").agg(_AGG).dropna()
+                df = _by_ist(df, "W-MON", label="left", closed="left")
             elif tf == "1mo":
-                df = df.resample("MS").agg(_AGG).dropna()
+                df = _by_ist(df, "MS")
             if len(df):
                 q = AN.HUB.get(sym) or {}
                 src = "stream" if q.get("src") == "stream" else "poll"
@@ -174,6 +174,12 @@ def candles(sym, tf, now=None, fetch=None, yahoo=None):
 
 
 _AGG = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+
+
+def _by_ist(df, rule, **how):
+    """Weeks and months by the date in India: a broker's daily candle is stamped at midnight IST, which is still the day
+    before in UTC (Monday's went into last week, the 1st's into last month)."""
+    return df.tz_convert(M.IST).resample(rule, **how).agg(_AGG).dropna().tz_convert("UTC")
 
 
 def _open():

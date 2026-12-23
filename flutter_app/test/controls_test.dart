@@ -1,0 +1,355 @@
+// Controls that once did nothing, did the wrong thing or lost what was typed, each against the fake engine of
+// app_test.dart with one answer changed (late, refused or different).
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart' hide Fake;
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:panchasutra/api.dart';
+import 'package:panchasutra/first_run.dart';
+import 'package:panchasutra/main.dart';
+import 'package:panchasutra/screens/market_lab.dart';
+import 'package:panchasutra/screens/settings.dart';
+import 'package:panchasutra/state.dart';
+import 'package:panchasutra/ui_state.dart';
+
+import 'app_test.dart' show Fake, fixture, plan, scan, score;
+
+http.Response answer(Object body, [int code = 200]) => http.Response(jsonEncode(body), code, headers: {'content-type': 'application/json; charset=utf-8'});
+
+/// The app with [change] asked first; null from it means the usual fake answer.
+Future<(AppState, Fake)> pump(WidgetTester t, Future<http.Response?> Function(http.Request r) change, {bool status = true, Map<String, dynamic>? ui}) async {
+  UiState.reset(ui);
+  t.view.physicalSize = const Size(1500, 1000);
+  t.view.devicePixelRatio = 1;
+  addTearDown(t.view.reset);
+  final fake = Fake();
+  final client = MockClient((r) async =>
+      await change(r) ??
+      await http.Response.fromStream(await fake.client.send(http.Request(r.method, r.url)
+        ..headers.addAll(r.headers)
+        ..bodyBytes = r.bodyBytes)));
+  final app = AppState(Engine.forTest('http://127.0.0.1:8810', client));
+  if (status) await app.refresh();
+  await t.pumpWidget(PanchasutraApp(home: AppScope(state: app, child: const Shell())));
+  await t.pump();
+  await t.pump(const Duration(milliseconds: 500));
+  return (app, fake);
+}
+
+Future<void> go(WidgetTester t, String section) async {
+  await t.tap(find.text(section).first);
+  await t.pumpAndSettle();
+}
+
+Map<String, dynamic> statusWith(Map<String, dynamic> settings) => {...fixture('ps_status'), 'settings': {...fixture('ps_status')['settings'] as Map, ...settings}};
+
+void main() {
+  testWidgets('the scan settings show what is saved, also when the engine answers after the screen is built', (t) async {
+    final gate = Completer<void>();
+    final (app, fake) = await pump(t, (r) async {
+      if (r.url.path != '/api/ps/status') return null;
+      await gate.future;
+      return answer(statusWith({'eod_time': '17:05', 'apply_fixes': true, 'free_intraday_universe': 'nse_cash', 'eod_fresh_pct': 90}));
+    }, status: false);
+    unawaited(app.refresh());
+    await go(t, 'Settings');
+    gate.complete();
+    await t.pumpAndSettle();
+    await t.scrollUntilVisible(find.text('Save scan settings'), 300, scrollable: find.descendant(of: find.byType(SettingsScreen), matching: find.byType(Scrollable)).first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Save scan settings'));
+    await t.pumpAndSettle();
+    final b = fake.posts['/api/ps/settings']!;
+    expect(b['eod_time'], '17:05');
+    expect(b['apply_fixes'], isTrue);
+    expect(b['free_intraday_universe'], 'nse_cash');
+    expect(b['eod_fresh_pct'], '90');
+  });
+
+  testWidgets("a filter's own timeframe shows as soon as it is chosen", (t) async {
+    var ov = <String, dynamic>{};
+    final (_, _) = await pump(t, (r) async {
+      if (r.method == 'POST' && r.url.path == '/api/ps/settings') {
+        ov = Map<String, dynamic>.from((jsonDecode(r.body) as Map)['tf_override'] as Map);
+        return answer({'ok': true});
+      }
+      if (r.url.path == '/api/ps/status') return answer(statusWith({'tf_override': ov}));
+      if (r.url.path == '/api/ps/filters') {
+        final d = fixture('ps_filters');
+        for (final f in d['filters'] as List) {
+          f['custom_tf'] = ov.containsKey('${f['id']}');
+        }
+        return answer(d);
+      }
+      return null;
+    });
+    await go(t, '28 filters');
+    final f = (fixture('ps_filters')['filters'] as List).firstWhere((f) => f['scan'] == 'intraday') as Map;
+    await t.enterText(find.widgetWithText(TextField, 'Search filters'), '${f['title']}');
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('#${f['id']} ${f['title']}').last);
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(Key('tf-${f['id']}')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('10m').last);
+    await t.pumpAndSettle();
+    expect(ov, {'${f['id']}': '10m'});
+    expect(t.widget<DropdownButton<String?>>(find.byKey(Key('tf-${f['id']}'))).value, '10m');
+    expect(find.textContaining('custom timeframe'), findsOneWidget);
+  });
+
+  testWidgets('a slow answer for a Top 10 list you have left does not replace the one on show', (t) async {
+    final slow = Completer<void>();
+    await pump(t, (r) async {
+      if (r.url.path != '/api/ps/score') return null;
+      final k = r.url.queryParameters['kind']!;
+      if (k == 'combined') await slow.future;
+      final d = score(k);
+      (d['top'] as List).first['symbol'] = k == 'combined' ? 'BOTHCO' : 'INTRACO';
+      return answer(d);
+    });
+    await t.tap(find.text('Both'));
+    await t.pump();
+    await t.tap(find.text("Today's intraday"));
+    await t.pump(const Duration(milliseconds: 100));
+    slow.complete();
+    await t.pumpAndSettle();
+    expect(find.text('INTRACO'), findsWidgets);
+    expect(find.text('BOTHCO'), findsNothing);
+  });
+
+  testWidgets('after the cutoff the details of a hit do not open a paper ticket either', (t) async {
+    await pump(t, (r) async => r.url.path == '/api/ps/scan' ? answer({...scan('intraday'), 'info_only': 'After 15:15: information only.'}) : null);
+    await go(t, 'Intraday');
+    expect(find.text('Info only'), findsWidgets);
+    await t.tap(find.textContaining('% to entry').first, warnIfMissed: false);
+    await t.pumpAndSettle();
+    expect(find.textContaining('Trade plan on'), findsOneWidget);
+    expect(find.text('Paper trade'), findsNothing);
+  });
+
+  testWidgets('a sell from the end-of-day list is intraday: shorts are not delivery', (t) async {
+    final short = {...plan, 'side': 'sell', 'entry': 4050.0, 'stop': 4100.0, 'target1': 3975.0};
+    final (_, fake) = await pump(t, (r) async {
+      if (r.url.path != '/api/ps/scan') return null;
+      final d = scan('eod');
+      ((d['filters'] as List).first['hits'] as List).first['plan'] = short;
+      return answer(d);
+    });
+    await go(t, 'End of day');
+    await t.tap(find.text('Paper trade').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Place paper sell'));
+    await t.pumpAndSettle();
+    expect(fake.posts['/api/ps/paper/order']!['side'], 'sell');
+    expect(fake.posts['/api/ps/paper/order']!['product'], 'intraday');
+  });
+
+  testWidgets('a quantity may be typed with a comma, and a market order waiting for a price says so', (t) async {
+    final (_, fake) = await pump(t, (r) async => r.url.path == '/api/ps/paper/order'
+        ? answer({'ok': true, 'trade': {'symbol': 'TCS', 'side': 'buy', 'qty': 1200, 'status': 'pending', 'price': null}})
+        : null);
+    await go(t, 'Intraday');
+    await t.tap(find.text('Paper trade').first);
+    await t.pumpAndSettle();
+    await t.enterText(find.widgetWithText(TextField, 'Quantity'), '1,200');
+    await t.pump();
+    expect(find.byKey(const Key('ticket-problem')), findsNothing);
+    await t.tap(find.text('Place paper buy'));
+    await t.pumpAndSettle();
+    expect(fake.posts['/api/ps/paper/order'], isNull);                  // answered above
+    expect(find.textContaining('₹.'), findsNothing);
+    expect(find.textContaining('Buy 1200 TCS when a live price arrives'), findsOneWidget);
+  });
+
+  testWidgets('what you typed in the ticket stays when the first price answer is late', (t) async {
+    final gate = Completer<void>();
+    await pump(t, (r) async {
+      if (r.url.path != '/api/ps/paper/quote') return null;
+      await gate.future;
+      return null;
+    });
+    await go(t, 'Paper trading');
+    await t.enterText(find.byType(TextField).first, 'TATA');
+    await t.pump(const Duration(milliseconds: 200));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Trade').first);
+    await t.pump(const Duration(milliseconds: 500));
+    await t.enterText(find.widgetWithText(TextField, 'Entry price'), '700');
+    await t.enterText(find.widgetWithText(TextField, 'Quantity'), '3');
+    gate.complete();
+    await t.pumpAndSettle();
+    expect(find.text('700'), findsOneWidget);
+    expect(find.text('3'), findsWidgets);
+  });
+
+  testWidgets('the stop and target box takes 4,060.50 and closes cleanly on Cancel', (t) async {
+    final (_, fake) = await pump(t, (r) async => null);
+    await go(t, 'Paper trading');
+    await t.tap(find.byTooltip('Change stop or target').first);
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(TextField, 'Stop (empty for none)'));
+    await t.pump();
+    await t.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Cancel')));
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    await t.tap(find.byTooltip('Change stop or target').first);
+    await t.pumpAndSettle();
+    await t.enterText(find.widgetWithText(TextField, 'Stop (empty for none)'), '4,060.50');
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    expect(fake.posts['/api/ps/paper/modify']!['stop'], '4060.50');
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('a connector the engine refuses says why and keeps what you typed', (t) async {
+    final (_, fake) = await pump(t, (r) async =>
+        r.url.path == '/api/ps/connectors/add' ? answer({'ok': false, 'error': 'The address must start with https://'}, 400) : null);
+    await go(t, 'Connectors');
+    await t.enterText(find.widgetWithText(TextField, 'Name'), 'mine');
+    await t.enterText(find.widgetWithText(TextField, 'Address'), 'ftp://x');
+    await t.tap(find.text('Add'));
+    await t.pumpAndSettle();
+    expect(find.text('The address must start with https://'), findsOneWidget);
+    expect(find.text('ftp://x'), findsOneWidget);
+    expect(fake.posts['/api/ps/connectors/test'], isNull);
+  });
+
+  testWidgets('switching the AI list while the first one is still read loads the second at once', (t) async {
+    final gate = Completer<void>();
+    await pump(t, (r) async {
+      if (r.url.path == '/api/ps/ai/picks') await gate.future;
+      return null;
+    });
+    await t.tap(find.text('AI models').first);
+    await t.pump(const Duration(milliseconds: 300));
+    await t.tap(find.text('Next 5 days'));
+    await t.pump(const Duration(milliseconds: 300));
+    gate.complete();
+    await t.pump(const Duration(seconds: 1));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('Small tested edge'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("a condition's number boxes show the numbers it uses", (t) async {
+    final (_, fake) = await pump(t, (r) async => null);
+    await go(t, '28 filters');
+    await t.tap(find.text('Add screener'));
+    await t.pumpAndSettle();
+    expect(find.widgetWithText(TextField, '14'), findsOneWidget);                      // RSI(14)
+    await t.tap(find.text('RSI').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('CCI').last, warnIfMissed: false);
+    await t.pumpAndSettle();
+    final cci = (fixture('ps_screener_catalog')['indicators'] as List).firstWhere((i) => i['key'] == 'cci') as Map;
+    final n = ((cci['params'] as List).firstWhere((p) => p['type'] == 'int') as Map)['default'];
+    expect(find.widgetWithText(TextField, '$n'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '14'), findsNothing);
+    await t.enterText(find.widgetWithText(TextField, '60'), '1,250.5');
+    await t.pumpAndSettle();
+    await t.enterText(find.widgetWithText(TextField, 'Name of the screener'), 'x');
+    await t.tap(find.text('Save screener'));
+    await t.pumpAndSettle();
+    expect(((fake.posts['/api/ps/screeners/save']!['definition'] as Map)['all'] as List).first['ref'], 1250.5);
+  });
+
+  testWidgets('settings show the latest scripts and paper money each time they are opened', (t) async {
+    var made = 0;
+    var capital = 100000.0;
+    await pump(t, (r) async {
+      if (r.url.path == '/api/ps/changes') {
+        return answer({'on': false, 'total': made, 'changes': [for (var i = 0; i < made; i++) {'n': i, 'name': 'Script $i', 'version': 1, 'kind': 'indicator', 'action': 'saved', 'time': 1797400000}]});
+      }
+      if (r.url.path == '/api/ps/paper') {
+        final d = fixture('ps_paper');
+        (d['settings'] as Map)['capital'] = capital;
+        return answer(d);
+      }
+      return null;
+    });
+    await go(t, 'Settings');
+    await go(t, 'Top 10');
+    made = 1;
+    capital = 250000;
+    await go(t, 'Settings');
+    expect(find.text('₹2.50 L'), findsOneWidget);
+    await t.scrollUntilVisible(find.text('Script 0, version 1'), 400, scrollable: find.descendant(of: find.byType(ListView).last, matching: find.byType(Scrollable)).first);
+    expect(find.text('Script 0, version 1'), findsOneWidget);
+  });
+
+  testWidgets("today's alerts say when they could not be read", (t) async {
+    await pump(t, (r) async => r.url.path == '/api/ps/alerts' ? answer({'error': 'the engine is busy'}, 500) : null);
+    await t.tap(find.byKey(const Key('alerts-bell')));
+    await t.pumpAndSettle();
+    expect(find.text('No intraday alerts today.'), findsNothing);
+    expect(find.textContaining('the engine is busy'), findsOneWidget);
+  });
+
+  testWidgets('a daily scan names its newest candle by the day, and a cancelled order shows just when', (t) async {
+    await pump(t, (r) async {
+      if (r.url.path == '/api/ps/scan') {
+        final d = scan('eod');
+        (d['scan'] as Map)['candle'] = '2026-12-15 00:00';
+        return answer(d);
+      }
+      if (r.url.path == '/api/ps/paper') {
+        final d = fixture('ps_paper');
+        final h = Map<String, dynamic>.from((d['history'] as List).first as Map);
+        d['history'] = [h];
+        h.addAll({'status': 'cancelled', 'exit_reason': null, 'note': null, 'exit_time': '2026-12-15 11:05:00'});
+        return answer(d);
+      }
+      return null;
+    });
+    await go(t, 'End of day');
+    expect(find.textContaining('newest candle 15 Dec'), findsWidgets);
+    expect(find.textContaining('12:00 AM'), findsNothing);
+    await go(t, 'Paper trading');
+    expect(find.text('15 Dec, 11:05 AM'), findsOneWidget);
+  });
+
+  testWidgets('the sharing notice stays until it is read, and only then the engine is told', (t) async {
+    var asked = 0, told = 0;
+    Future<http.Response?> engine(http.Request r) async {
+      if (r.url.path == '/api/ps/changes/told') {
+        told++;
+        return answer({'ok': true});
+      }
+      if (r.url.path != '/api/ps/changes') return null;
+      return asked++ == 0 ? answer({'error': 'starting'}, 500) : answer({'shared': true, 'shared_told': told > 0});
+    }
+
+    final (app, _) = await pump(t, engine);
+    asked = 0;
+    final where = t.element(find.byType(Shell));
+    unawaited(tellAboutSharing(where, app.engine));
+    await t.pump(const Duration(seconds: 3));                 // the first question failed: it is asked again
+    await t.pumpAndSettle();
+    expect(find.textContaining("developer's private repository"), findsOneWidget);
+    await t.tapAt(const Offset(5, 5));
+    await t.pumpAndSettle();
+    expect(find.text('Got it'), findsOneWidget);
+    expect(told, 0);
+    await t.tap(find.text('Got it'));
+    await t.pumpAndSettle();
+    expect(find.text('Got it'), findsNothing);
+    expect(told, 1);
+    await tellAboutSharing(where, app.engine);                // the next launch: not shown again
+    await t.pumpAndSettle();
+    expect(find.text('Got it'), findsNothing);
+  });
+
+  test('Market Lab opens next time on the page it was left on, the dashboard included', () {
+    String? of(String u) => labPage(Uri.parse('http://127.0.0.1:8810$u'));
+    expect(of('/'), '/');
+    expect(of('/panchasutra.html'), '/panchasutra.html');
+    expect(of('/#/sector/Energy'), '/');
+    expect(of('/auth?code=abc&next=/'), isNull);
+    expect(of('/stock.html?sym=TCS'), isNull);
+    expect(labPage(Uri.parse('https://kite.zerodha.com/connect/login.html')), isNull);
+  });
+}

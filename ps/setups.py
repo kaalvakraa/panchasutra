@@ -10,6 +10,7 @@ from sm import market as M
 
 from . import costs as COST
 from . import data as D
+from . import files
 from . import pine as P
 from . import pinestore as STORE
 from . import pinestrat as PS
@@ -36,7 +37,7 @@ def _rows(df):
 
 
 def script(sid):
-    return next((x for x in STORE.load() if x["id"] == int(sid) and x.get("kind") == "strategy"), None)
+    return next((x for x in STORE.load() if x["id"] == STORE.number(sid) and x.get("kind") == "strategy"), None)
 
 
 def inputs(sid):
@@ -75,10 +76,9 @@ def _save(sid, row):
         d = results()
         keep = {str(x["id"]) for x in STORE.load()}
         d = {k: v for k, v in d.items() if k in keep}
-        d[str(sid)] = row
-        tmp = FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(d), encoding="utf-8")
-        tmp.replace(FILE)
+        if str(sid) in keep:                         # not when it was deleted while it was being tested
+            d[str(sid)] = row
+        files.write(FILE, json.dumps(d))
 
 
 def test_all(sid, symbols=None, loader=None, log=print):

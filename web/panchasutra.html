@@ -87,6 +87,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const num = (x, d = 2) => x == null ? "–" : Number(x).toLocaleString("en-IN", {maximumFractionDigits: d, minimumFractionDigits: d});
 const when = t => t ? new Date(t.length > 10 ? t : t + "T00:00:00+05:30").toLocaleString("en-IN", {dateStyle: "medium", timeStyle: t.length > 10 ? "short" : undefined}) : "–";
 let TAB = "score", SCOREKIND = "eod", STATUS = null, FILTERS = null;
+let SHOWN = 0;                      // counts what was opened: an answer for a tab you have left is dropped
 
 async function api(path, body) {
   const r = await fetch(path, body ? {method: "POST", headers: {"Content-Type": "application/json", "X-Requested-With": "marketlab"}, body: JSON.stringify(body)} : {});
@@ -104,7 +105,7 @@ async function refreshStatus() {
   else if (bh.error) parts.push(`<span class="prog">${esc(bh.broker || "Broker")} history: ${esc(bh.error)}</span>`);
   if (STATUS.running.intraday) parts.push(`<span class="prog">Intraday scan running…</span>`);
   if (STATUS.running.eod) parts.push(`<span class="prog">EOD scan running…</span>`);
-  if (STATUS.next_intraday) parts.push(`next intraday scan ${esc(STATUS.next_intraday.slice(11, 16))}`);
+  if (STATUS.next_intraday) parts.push(`next intraday scan ${esc(STATUS.next_intraday)}`);
   if (STATUS.error) parts.push(`<span class="err">${esc(STATUS.error)}</span>`);
   $("#src").innerHTML = parts.join(" · ");
 }
@@ -133,12 +134,13 @@ function biasPill(b) { return b === "bull" ? `<span class="pill bull">bullish</s
 function conds(list) { return `<ul class="conds">${list.map(c => `<li>${esc(c.text)}${c.values && c.values.lhs != null ? ` <span>(${num(c.values.lhs)} vs ${num(c.values.rhs)})</span>` : ""}</li>`).join("")}</ul>`; }
 
 async function showScore() {
-  const m = $("#main");
+  const m = $("#main"), mine = ++SHOWN;
   const kinds = [["eod", "End of day"], ["intraday", "Today's intraday"], ["combined", "Both together"]];
   m.innerHTML = `<div class="bar"><div class="seg">${kinds.map(([k, l]) => `<button data-k="${k}" class="${k === SCOREKIND ? "on" : ""}">${l}</button>`).join("")}</div>
     <span class="grow"></span><span class="mut small" id="scoreinfo"></span></div><div id="scorelist"><div class="empty">Loading…</div></div>`;
   m.querySelectorAll(".seg button").forEach(b => b.onclick = () => { SCOREKIND = b.dataset.k; showScore(); });
-  let res; try { res = await api(`/api/ps/score?kind=${SCOREKIND}`); } catch (e) { $("#scorelist").innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  let res; try { res = await api(`/api/ps/score?kind=${SCOREKIND}`); } catch (e) { if (mine === SHOWN) $("#scorelist").innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  if (mine !== SHOWN) return;
   if (!res.top.length) { $("#scorelist").innerHTML = `<div class="empty">${res.scans.length ? "No stock matched any filter in this scan." : "No scan yet. The first one runs once the price history has downloaded, or run one from the End of day or Intraday tab."}</div>`; return; }
   $("#scoreinfo").textContent = `From ${res.scans.map(s => `${s.kind === "eod" ? "EOD" : "intraday"} scan of ${when(s.as_of)}`).join(" and ")} · ${res.ranked} stocks matched at least one filter`;
   $("#scorelist").innerHTML = res.top.map(e => `<div class="card rank">
@@ -157,7 +159,7 @@ async function showScore() {
 }
 
 async function showScan(kind) {
-  const m = $("#main");
+  const m = $("#main"), mine = ++SHOWN;
   const label = kind === "eod" ? "End-of-day scan (daily filters, after the close)" : "Intraday scan (15-minute and 1-hour filters, every 5 minutes in market hours)";
   m.innerHTML = `<div class="bar"><b>${label}</b><span class="grow"></span><span class="mut small" id="scaninfo"></span>
      <button class="act primary" id="runnow">Run now</button></div><div id="scanbody"><div class="empty">Loading…</div></div>`;
@@ -167,7 +169,8 @@ async function showScan(kind) {
     const t = setInterval(async () => { await refreshStatus(); if (!STATUS.running[kind]) { clearInterval(t); if (TAB === kind) showScan(kind); } }, 3000);
   };
   if (STATUS?.running[kind]) { $("#runnow").disabled = true; $("#runnow").textContent = "Running…"; }
-  let res; try { res = await api(`/api/ps/scan?kind=${kind}`); } catch (e) { $("#scanbody").innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  let res; try { res = await api(`/api/ps/scan?kind=${kind}`); } catch (e) { if (mine === SHOWN) $("#scanbody").innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  if (mine !== SHOWN) return;
   if (!res.scan) { $("#scanbody").innerHTML = `<div class="empty">No ${kind === "eod" ? "end-of-day" : "intraday"} scan yet.</div>`; return; }
   const s = res.scan;
   $("#scaninfo").textContent = `As of ${when(s.as_of)} · ${s.n_symbols} stocks checked · ${s.n_hits} hits · ${s.source || ""}`;
@@ -180,8 +183,9 @@ async function showScan(kind) {
 }
 
 async function showFilters() {
-  const m = $("#main");
-  try { FILTERS = (await api("/api/ps/filters")).filters; } catch (e) { m.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  const m = $("#main"), mine = ++SHOWN;
+  try { FILTERS = (await api("/api/ps/filters")).filters; } catch (e) { if (mine === SHOWN) m.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  if (mine !== SHOWN) return;
   m.innerHTML = `<p class="mut small">These are the 28 Panchasutra screeners from Chartink, turned into rules the app checks itself. Untick a filter to leave it out of the scans and the score.</p>` +
     FILTERS.map(f => `<div class="card"><div class="bar" style="margin:0"><label><input type="checkbox" data-f="${f.id}" ${f.enabled ? "checked" : ""}> <b>#${f.id} ${esc(f.title)}</b></label>
       ${biasPill(f.bias)}<span class="mut small">${esc(f.timeframe)} · ${f.scan === "eod" ? "end of day" : "intraday"} · ${esc(f.universe)}${f.in_score ? "" : " · not counted in the score"}${f.fixed ? " · quirk fix on" : ""}</span></div>
@@ -195,6 +199,7 @@ async function showFilters() {
 }
 
 function showSettings() {
+  SHOWN++;
   const st = STATUS?.settings || {};
   $("#main").innerHTML = `
     <div class="card"><h3 style="margin-top:0">Where prices come from</h3>

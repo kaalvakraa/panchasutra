@@ -16,6 +16,8 @@ from collections import OrderedDict
 
 import numpy as np
 
+from sm import market as M
+
 from . import data as D
 
 _CACHE = OrderedDict()          # (symbol, timeframe, file stamp) -> bars summary
@@ -58,7 +60,8 @@ def _stamp(sym, tf):
 def _bars(sym, tf):
     """(high, low, close, ATR, bar time) of the latest finished bar: tf 'm15' or 'd'."""
     src = "5m" if tf == "m15" else "1d"
-    key = (sym, tf, _stamp(sym, src))
+    now = M.now_ist()
+    key = (sym, tf, _stamp(sym, src), now.date(), (now.hour * 60 + now.minute) // 15)        # a candle finishes at each 15 minutes
     with _LOCK:
         hit = _CACHE.get(key)
         if hit is not None:
@@ -68,7 +71,9 @@ def _bars(sym, tf):
     if df is None or len(df) < 3:
         return None
     if tf == "m15":
-        df = D._resample(df.iloc[-1500:], "15min")
+        df = D.sealed(D._resample(df.iloc[-1500:], "15min"), 15, now)
+    elif now.hour * 60 + now.minute < 15 * 60 + 30 and df.index[-1].date() == now.date():
+        df = df.iloc[:-1]                      # today's candle is still forming
     df = df.dropna(subset=["high", "low", "close"])
     if len(df) < 3:
         return None

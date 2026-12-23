@@ -393,21 +393,28 @@ function bar() {
 }
 $("mtfs").onclick = e => { if (e.target.dataset.tf) { MTF = e.target.dataset.tf; loadChart(); } };
 $("mlay").onclick = e => { const k = e.target.dataset.l; if (k) { LAY[k] = !LAY[k]; bar(); layers(); if (k === "trades") tload(); } };
+let LSEQ = 0;                  // counts the charts asked for: only the answer to the latest one is drawn
 async function loadChart() {
+  const seq = ++LSEQ;
   bar();
   const s = BY[MSYM], ix = D && D.indices[MSYM];
   $("mname").textContent = MSYM;
   $("msub").textContent = s ? `${s.sector} · ${s.side === "bull" ? "BULLISH" : "BEARISH"} #${s.rank} OF ${s.side === "bull" ? D.bull.length : D.bear.length}` : ix ? "INDEX" : "";
   $("mbox").style.borderLeftColor = (s ? s.pct : ix ? ix.pct : 0) >= 0 ? "var(--up)" : "var(--down)";
   $("mlv").innerHTML = '<div class="muted">Loading…</div>';
-  const d = await (await fetch(`/api/sm/chart?sym=${encodeURIComponent(MSYM)}&tf=${MTF}`)).json();
-  if (d.error) { $("mlv").innerHTML = `<div class="down">${esc(d.error)}</div>`; return; }
+  let d; try { d = await (await fetch(`/api/sm/chart?sym=${encodeURIComponent(MSYM)}&tf=${MTF}`)).json(); } catch (e) { d = {error: "The chart could not be read: the engine did not answer."}; }
+  if (seq !== LSEQ) return false;
+  if (d.error) {                  // no candles: nothing of the last chart may stay under this one's name
+    MD = null; TR = null; if (KC.ready) KC.load(MSYM, MTF, []);
+    $("mprice").innerHTML = $("mev").innerHTML = ""; $("mlv").innerHTML = `<div class="down">${esc(d.error)}</div>`; tpanel(); return false;
+  }
   MD = d;
   if (!KC.ready) { KC.open($("mc"), C); KC.levels(tlevels); overWatch(); over(); }
   TR = null; SMK = []; MARKS = [];
   KC.load(MSYM, MTF, d.candles);
   const n = d.candles.length; KC.view(Math.max(0, n - ({"1m": 220, "3m": 200, "5m": 150, "15m": 130, "30m": 130, "60m": 120, "2h": 120, "4h": 120, "1d": 200, "1wk": 160, "1mo": 120}[MTF] || 150)), n + 6);
   price(d.ltp, d.prev); layers(); levels(); tload(); rload();
+  return true;
 }
 function price(ltp, prev) { if (ltp == null) return; const p = prev ? (ltp / prev - 1) * 100 : null; $("mprice").innerHTML = `₹${Number(ltp).toLocaleString("en-IN", {minimumFractionDigits: 2})} · <span class="${p >= 0 ? "up" : "down"}">${pc(p)}</span>`; }
 function candleTick(ltp, time, prev) { liveCandle({ltp, time, prev}); }
@@ -428,6 +435,7 @@ async function liveCandle(given) {
 }
 let PL = [];
 function layers() {
+  if (!MD) return;
   const r = MD.read || {}, ch = r.chart || {};
   const vw = LAY.vwap ? (ch.vwap || []) : [];
   if (vw.length) KC.study("vwap", {title: "VWAP", overlay: true, times: vw.map(v => v.time), plots: [{title: "VWAP", type: "line", color: C.blue, dash: true, data: vw.map(v => v.value)}], hlines: []}); else KC.unstudy("vwap");

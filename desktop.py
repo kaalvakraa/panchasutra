@@ -47,14 +47,14 @@ def main():
     port = free_port(app.PORT)
     srv = app.serve(port)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{port}/panchasutra.html"
     for _ in range(50):                                  # wait until the server answers
         try:
             urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ps/status", timeout=1)
             break
         except Exception:
             time.sleep(0.2)
-    print(f"{APP} running at {url}", flush=True)
+    print(f"{APP} running at http://127.0.0.1:{port}/panchasutra.html", flush=True)
+    url = app.sign_in_url(port, "/panchasutra.html")
     try:
         import webview
         webview.create_window(APP, url, width=1360, height=880, min_size=(900, 600))
@@ -62,7 +62,7 @@ def main():
     except Exception as e:
         print(f"No app window ({e}); opening the browser instead", flush=True)
         import webbrowser
-        webbrowser.open(url)
+        webbrowser.open(app.sign_in_url(port, "/panchasutra.html"))
         try:
             while True:
                 time.sleep(3600)

@@ -124,6 +124,7 @@ def test_without_encryption_no_token_is_kept(box, monkeypatch):
 def _share_on(monkeypatch, box):
     monkeypatch.setattr(CL, "RSENT", box / "relay_sync.json")
     monkeypatch.setattr(CL, "relay_cfg", lambda: {"url": "https://relay.example.com/", "key": "k"})
+    CL.told()                                                        # the notice has been read
 
 
 def test_sharing_is_off_without_a_relay(box):

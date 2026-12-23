@@ -5,14 +5,15 @@
 const SQ = new URLSearchParams(location.search);
 const HOST = window.chrome && window.chrome.webview ? window.chrome.webview : null;
 const jget = path => fetch(path).then(r => r.json());
-const jpost = (path, body) => fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Requested-With": "marketlab"},
+const jpost = (path, body, last) => fetch(path, {method: "POST", keepalive: !!last, headers: {"Content-Type": "application/json", "X-Requested-With": "marketlab"},
   body: JSON.stringify(body || {})}).then(r => r.json());
-const num = v => (v === "" || v == null || !isFinite(+v)) ? null : +v;
+const num = v => { v = String(v ?? "").replace(/[₹,\s]/g, ""); return v === "" || !isFinite(+v) ? null : +v; };      // 1,235.50 is a price too
 const money = v => v == null ? "–" : "₹" + Number(v).toLocaleString("en-IN", {minimumFractionDigits: 2, maximumFractionDigits: 2});
 
 // ---------------------------------------------------------------------------------------------- the window itself
 closeChart = function () {
   clearInterval(MQ);
+  keepNow();
   if (window.parent !== window) window.parent.postMessage("ps-close", location.origin);        // opened over a Market Lab page
   else if (HOST) HOST.postMessage({type: "close"});
   else if (history.length > 1) history.back();
@@ -32,8 +33,8 @@ addEventListener("keydown", e => {             // Escape closes the editor first
 
 const _loadChart = loadChart;
 loadChart = async function () {
-  await _loadChart();
-  if (!MD) return;
+  planLoad();
+  if (!await _loadChart()) return;              // no candles, or another chart was asked for meanwhile
   $("msub").textContent = SQ.get("sub") || "";
   const ch = MD.prev ? MD.ltp / MD.prev - 1 : 0;
   $("mbox").style.borderLeftColor = ch >= 0 ? "var(--up)" : "var(--down)";
@@ -45,7 +46,6 @@ loadChart = async function () {
   if (!tagEl) { tagEl = document.createElement("div"); tagEl.id = "psrc"; tagEl.style.cssText = "font-size:12px;margin-top:2px"; $("mprice").after(tagEl); }
   srcTag(src);
   clearInterval(MQ); MQ = setInterval(liveCandle, Math.max(1, src.every || 30) * 1000);
-  planLoad();
   planLines();
   pineRefresh();
   indApply();
@@ -55,7 +55,7 @@ loadChart = async function () {
 // ---------------------------------------------------------------------------------------------- what every chart shows
 // The layers and indicators that are on, kept by the engine: the same for every stock, and there again next time.
 let PREFS = {layers: [], pine: [], studies: [], defaults: {}, pine_set: {}, type: "candle_solid"};
-const prefSave = part => { Object.assign(PREFS, part); jpost("/api/ps/chart/prefs", part).catch(() => {}); };
+const prefSave = part => { Object.assign(PREFS, part); return jpost("/api/ps/chart/prefs", part).catch(() => {}); };
 async function prefLoad() {
   try { PREFS = await jget("/api/ps/chart/prefs"); } catch (e) {}
   if (!PREFS.saved) {                        // indicators switched on in an earlier version were remembered by the browser only
@@ -150,7 +150,7 @@ addEventListener("mousedown", e => {
 addEventListener("resize", () => { pineMenu(); indMenu(); });
 
 // ---------------------------------------------------------------------------------------------- drawing tools, kept per stock
-let DRAWN_FOR = null, DSAVE = 0, MAGNET = false, HIDDEN = false, TOOL = null;
+let DRAWN_FOR = null, DRAWN_OK = null, DSAVE = 0, DRAWN = null, MAGNET = false, HIDDEN = false, TOOL = null;
 const ICON = {
   segment: ['Trend line', '<path d="M4 18 20 6"/><circle cx="4" cy="18" r="1.6"/><circle cx="20" cy="6" r="1.6"/>'], rayLine: ['Ray', '<path d="M4 18 21 5"/><circle cx="4" cy="18" r="1.6"/><path d="M17 5h4v4"/>'],
   straightLine: ['Extended line', '<path d="M2 20 22 4"/><circle cx="9" cy="14.4" r="1.6"/><circle cx="15" cy="9.6" r="1.6"/>'], horizontalStraightLine: ['Horizontal line', '<path d="M2 12h20"/><circle cx="12" cy="12" r="1.6"/>'],
@@ -183,11 +183,22 @@ addEventListener("keydown", e => {
 KC.onDraw(items => {
   toolbar();
   const sym = MSYM; clearTimeout(DSAVE);
-  DSAVE = setTimeout(async () => { const r = await jpost("/api/ps/chart/drawings", {sym, items}).catch(() => null); if (!r || r.ok === false) toast("The drawing was not saved: " + ((r && r.error) || "the engine did not answer")); }, 250);
+  if (DRAWN_OK !== sym) return toast("Not saved: your saved drawings on this stock have not been read yet. Draw it again in a moment.");      // it would replace them all
+  DRAWN = async closing => {
+    clearTimeout(DSAVE); DRAWN = null;
+    const r = await jpost("/api/ps/chart/drawings", {sym, items}, closing === true && JSON.stringify(items).length < 50000).catch(() => null);
+    if (!r || r.ok === false) toast("The drawing was not saved: " + ((r && r.error) || "the engine did not answer"));
+  };
+  DSAVE = setTimeout(DRAWN, 250);
 });
 async function drawingsLoad(sym) {
-  let items = []; try { items = (await jget("/api/ps/chart/drawings?sym=" + encodeURIComponent(sym))).items || []; } catch (e) {}
+  let items = null; DRAWN_OK = null;
+  while (sym === MSYM && !items) {
+    try { items = (await jget("/api/ps/chart/drawings?sym=" + encodeURIComponent(sym))).items; } catch (e) {}
+    if (!Array.isArray(items)) { items = null; await new Promise(r => setTimeout(r, 3000)); }
+  }
   if (sym !== MSYM) return;
+  DRAWN_OK = sym;
   KC.drawLoad(items); if (HIDDEN) KC.visible(false); toolbar();
 }
 
@@ -325,9 +336,10 @@ $("pcode").addEventListener("keydown", e => {
   t.value = t.value.slice(0, a) + "    " + t.value.slice(b); t.selectionStart = t.selectionEnd = a + 4;
 });
 function pmsg(text, ok) { $("pmsg").textContent = text; $("pmsg").className = "pmsg " + (ok ? "ok" : "bad"); }
+const NO_ENGINE = {ok: false, error: "The engine did not answer. Nothing was changed; try again."};
 $("prun").onclick = async () => {
   pmsg("Running on this chart…", true);
-  const r = await jpost("/api/ps/pine/run", {code: $("pcode").value, candles: candlesForRun(), tf: MTF, sym: MSYM});
+  const r = await jpost("/api/ps/pine/run", {code: $("pcode").value, candles: candlesForRun(), tf: MTF, sym: MSYM}).catch(() => NO_ENGINE);
   if (!r.ok) return pmsg(r.error, false);
   if (r.strategy) {
     const s = r.strategy.summary, n = s.n;
@@ -339,7 +351,7 @@ $("prun").onclick = async () => {
 };
 $("psave").onclick = async () => {
   const id = $("pcode").dataset.id;
-  const r = await jpost("/api/ps/pine/save", {id: id ? +id : null, name: $("pname").value, code: $("pcode").value});
+  const r = await jpost("/api/ps/pine/save", {id: id ? +id : null, name: $("pname").value, code: $("pcode").value}).catch(() => NO_ENGINE);
   if (!r.ok) return pmsg(r.error, false);
   if (r.kind === "strategy") {                     // a trade setup: into the trade list, chosen and shown
     await pineList();
@@ -357,10 +369,13 @@ $("psave").onclick = async () => {
 $("pdel").onclick = async () => {
   const id = +$("pcode").dataset.id; if (!id) return;
   if (!confirm(`Delete "${$("pname").value}"?`)) return;
-  await jpost("/api/ps/pine/delete", {id});
-  PINE.on.delete(id); pineSaveOn(); delete PINE.res[id];
-  if (TSTRAT === "custom:" + id) { TSTRAT = "candidate"; tload(); }
+  const r = await jpost("/api/ps/pine/delete", {id}).catch(() => null);
+  if (!r || r.error) return pmsg((r && r.error) || "Not deleted: the engine did not answer.", false);      // already gone is fine
+  const left = {...(PREFS.pine_set || {})}; delete left[id];       // a later script may get this number: it starts with its own settings
+  PINE.on.delete(id); prefSave({pine: [...PINE.on], pine_set: left}); delete PINE.res[id];
   await pineList(); pineOpen(null); pineDraw();
+  if (TSTRAT === "custom:" + id) TSTRAT = "candidate";
+  tload();                                                     // the trade list without it
 };
 
 // ---------------------------------------------------------------------------------------------- the AI intraday choice
@@ -485,7 +500,7 @@ tpanel = function () {
     <div class="ts"><div>Trades<b>${s.n || 0}</b></div><div>Win rate<b>${s.win != null ? s.win + "%" : "–"}</b></div><div>Net<b class="${(s.totR || 0) >= 0 ? "up" : "down"}">${(s.totR || 0) > 0 ? "+" : ""}${s.totR || 0}R</b></div>
       <div>Avg / trade<b class="${(s.avgR || 0) >= 0 ? "up" : "down"}">${s.avgR != null ? (s.avgR > 0 ? "+" : "") + s.avgR + "R" : "–"}</b></div><div>Model AUC<b>${t1.auc ?? "–"}</b></div><div>Checked from<b style="font-size:12px">${esc(mdl.test_from || "–")}</b></div></div>
     ${mdl.train_days ? `<div class="muted" style="font-size:12px;margin-top:3px">Trained on ${mdl.train_days} days · tested on ${mdl.test_days} days it never saw${mdl.source ? " · " + esc(mdl.source) : ""}${mdl.version ? " · " + esc(mdl.version) : ""}</div>` : ""}
-    <div class="tl">${list.map(([t, i]) => `<div class="tr" data-i="${i}"><span>${tm(t.t_in)} <b class="${t.side > 0 ? "up" : "down"}">${t.side > 0 ? "LONG" : "SHORT"}</b></span><span>${t.p_in} → ${t.p_out} <b class="${t.R > 0 ? "up" : "down"}">${t.R > 0 ? "+" : ""}${t.R}R</b></span></div>`).join("") || '<div class="muted" style="font-size:12px;margin:4px 0">No AI picks for this stock on the days the model never saw.</div>'}</div>
+    <div class="tl">${list.map(([t, i]) => `<div class="tr" data-i="${i}"><span>${tm(t.t_in)} <b class="${t.side > 0 ? "up" : "down"}">${t.side > 0 ? "LONG" : "SHORT"}</b></span><span>${t.status === "OPEN" ? '<b style="color:var(--x-2563eb)">OPEN</b> ' : ""}${t.p_in} → ${t.p_out} <b class="${t.R > 0 ? "up" : "down"}">${t.R > 0 ? "+" : ""}${t.R}R</b></span></div>`).join("") || '<div class="muted" style="font-size:12px;margin:4px 0">No AI picks for this stock on the days the model never saw.</div>'}</div>
     <div class="warn">These trades are on the days from ${esc(mdl.test_from || "–")}, which the model never trained on. Across all stocks on those days its ${side} picks won ${t1.win ?? "–"}% at ${t1.avg_r ?? "–"}R on average after charges (AUC ${t1.auc ?? "–"}; 0.5 is a coin toss). Paper trading only: past results do not predict future ones.</div>`;
   el.querySelectorAll(".tr").forEach(rw => {
     const t = TR.trades[+rw.dataset.i];
@@ -495,21 +510,30 @@ tpanel = function () {
 };
 
 // ---------------------------------------------------------------------------------------------- my trade plan and notes
-let PLAN = {sym: null, lines: [], timer: null};
+let PLAN = {sym: null, lines: [], timer: null, save: null};
+const PBOXES = ["pbuy", "ptgt", "pstop", "pside", "pnote", "pfill"];
 async function planLoad() {
   if (PLAN.sym === MSYM) return;
+  if (PLAN.save) PLAN.save();                  // typed a moment ago for the last stock: kept under that one's name
   PLAN.sym = MSYM;
   ["pbuy", "ptgt", "pstop"].forEach(k => $(k).value = "");
   $("pnote").value = ""; $("pside").value = "long"; $("psaved").textContent = "";
-  try {
-    const n = await jget("/api/ps/notes?symbol=" + encodeURIComponent(MSYM));
-    if (PLAN.sym !== MSYM || n.error) return;
+  const sym = MSYM, lock = on => PBOXES.forEach(k => $(k).disabled = on);
+  lock(true);                                  // what is typed before the saved note is here would replace it
+  let n = null;
+  while (sym === PLAN.sym && !n) {
+    try { n = await jget("/api/ps/notes?symbol=" + encodeURIComponent(sym)); } catch (e) {}
+    if (!n || n.error) { n = null; if (sym === PLAN.sym) { $("psaved").textContent = "Your saved note could not be read. Trying again…"; $("psaved").className = "down"; } await new Promise(r => setTimeout(r, 3000)); }
+  }
+  if (sym !== PLAN.sym) return;
+  lock(false); $("psaved").className = "muted";
+  {
     $("pside").value = n.side || "long";
     $("pbuy").value = n.buy ?? ""; $("ptgt").value = n.target ?? ""; $("pstop").value = n.stop ?? "";
     $("pnote").value = n.text || "";
     $("psaved").textContent = n.updated ? "Saved " + new Date(n.updated).toLocaleString("en-IN", {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"}) : "";
     planLines(); planRR();
-  } catch (e) {}
+  }
 }
 function planVals() { return {side: $("pside").value, buy: num($("pbuy").value), target: num($("ptgt").value), stop: num($("pstop").value)}; }
 function planRR() {
@@ -528,15 +552,22 @@ function planLines() {
 }
 function planSave() {
   clearTimeout(PLAN.timer);
-  $("psaved").textContent = "Saving…";
-  PLAN.timer = setTimeout(async () => {
+  $("psaved").textContent = "Saving…"; $("psaved").className = "muted";
+  const sym = PLAN.sym || MSYM, body = {symbol: sym, text: $("pnote").value, ...planVals()};
+  [["buy", "pbuy"], ["target", "ptgt"], ["stop", "pstop"]].forEach(([k, id]) => { if (body[k] == null) body[k] = $(id).value.trim(); });   // not a number: the engine says so
+  PLAN.save = async closing => {
+    clearTimeout(PLAN.timer); PLAN.save = null;
     try {
-      const r = await jpost("/api/ps/notes", {symbol: MSYM, text: $("pnote").value, ...planVals()});
+      const r = await jpost("/api/ps/notes", body, closing === true && body.text.length < 15000);      // sent even while the page goes
+      if (sym !== PLAN.sym || PLAN.save) return;                        // another stock is open, or more was typed since
       $("psaved").textContent = r.ok ? "Saved" + (r.warning ? ` · note: ${r.warning}` : "") : (r.error || "Not saved");
       $("psaved").className = r.ok && !r.warning ? "muted" : "down";
-    } catch (e) { $("psaved").textContent = "Not saved: the engine did not answer"; }
-  }, 700);
+    } catch (e) { if (sym === PLAN.sym && !PLAN.save) { $("psaved").textContent = "Not saved: the engine did not answer"; $("psaved").className = "down"; } }
+  };
+  PLAN.timer = setTimeout(PLAN.save, 700);
 }
+function keepNow() { if (PLAN.save) PLAN.save(true); if (DRAWN) DRAWN(true); }      // what is still waiting for its pause is saved now
+["pagehide", "blur"].forEach(t => addEventListener(t, keepNow));
 ["pbuy", "ptgt", "pstop", "pside"].forEach(k => $(k).addEventListener("input", () => { planLines(); planRR(); planSave(); }));
 $("pnote").addEventListener("input", planSave);
 $("pfill").onclick = () => {
@@ -661,7 +692,7 @@ $("ppdf").onclick = $("ppdftop").onclick = exportPdf;
   const sym = (SQ.get("sym") || "").toUpperCase().replace(/[^A-Z0-9&_\-^.]/g, "");
   const tf = SQ.get("tf");
   if (SQ.get("trades") === "1") LAY.trades = true;
-  if (SQ.get("strat") === AI_KEY || isMine(SQ.get("strat"))) { TSTRAT = SQ.get("strat"); LAY.trades = true; }
+  if (SQ.get("strat") && SQ.get("strat") !== "new") { TSTRAT = SQ.get("strat"); LAY.trades = true; }       // one that is not in the list: the usual system
   if (SQ.get("strat") === "new") setTimeout(() => pineOpen(null, true), 0);
   if (!sym) { $("mname").textContent = "No stock chosen"; return; }
   MSYM = sym;

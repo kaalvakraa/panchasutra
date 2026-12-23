@@ -270,8 +270,8 @@ const KC = (() => {
   let magnet = false, busy = null, picked = null, silent = false, changed = () => {};
   const done = o => o.currentStep === -1;
   const drawings = () => chart.getOverlays({groupId: "draw"}).filter(done).map(o => ({name: o.name, points: o.points.map(p => ({timestamp: p.timestamp, value: p.value})), ...(o.extendData ? {text: String(o.extendData)} : {})}));
-  const say = () => { if (!silent) changed(drawings()); };
-  const events = {onDrawEnd: () => { busy = null; setTimeout(say, 0); }, onPressedMoveEnd: say, onRemoved: ({overlay: o}) => { if (picked === o.id) picked = null; if (busy === o.id) busy = null; setTimeout(say, 0); },
+  const say = () => { if (!silent) setTimeout(() => changed(drawings()), 0); };      // asked when it happens: a finished drawing is told even when the next one is dropped at once
+  const events = {onDrawEnd: () => { busy = null; say(); }, onPressedMoveEnd: say, onRemoved: ({overlay: o}) => { if (picked === o.id) picked = null; if (busy === o.id) busy = null; say(); },
                   onSelected: ({overlay: o}) => { picked = o.id; }, onDeselected: ({overlay: o}) => { if (picked === o.id) picked = null; }};
   function draw(name, text) {                                      // start drawing with the mouse
     stop();

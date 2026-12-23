@@ -79,7 +79,7 @@ class _StockSearchState extends State<StockSearch> {
   Future<void> _search(String q) async {
     final run = ++_run;
     if (q.trim().isEmpty) {
-      setState(() => results = const []);
+      setState(() => (results = const [], error = null));
       return;
     }
     await Future<void>.delayed(const Duration(milliseconds: 150));
@@ -93,7 +93,7 @@ class _StockSearchState extends State<StockSearch> {
         error = null;
       });
     } catch (e) {
-      if (mounted) setState(() => error = 'The search did not answer. Check that the scanner is running (Health), then try again.');
+      if (mounted && run == _run) setState(() => error = 'The search did not answer. Check that the scanner is running (Health), then try again.');
     }
   }
 

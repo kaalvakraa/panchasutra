@@ -5,6 +5,7 @@ import threading
 import time
 
 from . import data as D
+from . import files
 from . import pine as P
 from . import pinestrat as PS
 
@@ -16,10 +17,18 @@ _LOCK = threading.Lock()
 def load():
     """[{id, name, code, kind, ...}]: kind "strategy" for a trade setup (strategy()), else "indicator"."""
     try:
-        d = json.loads(FILE.read_text(encoding="utf-8"))
+        d = files.load(FILE, [])
         return [{**x, "kind": x.get("kind") or kind_of(x.get("code"))} for x in d] if isinstance(d, list) else []
-    except Exception:
+    except (AttributeError, TypeError):
         return []
+
+
+def number(v):
+    """A script's number from a request."""
+    try:
+        return int(v)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("id must be the number of a saved script") from None
 
 
 def kind_of(code):
@@ -27,9 +36,7 @@ def kind_of(code):
 
 
 def _write(items):
-    tmp = FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(items, indent=1, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(FILE)
+    files.write(FILE, json.dumps(items, indent=1, ensure_ascii=False))
 
 
 def listing():
@@ -54,7 +61,8 @@ def post(path, body):
     if path == "/api/ps/pine/run":
         code = body.get("code")
         if code is None and body.get("id") is not None:
-            s = next((x for x in load() if x["id"] == int(body["id"])), None)
+            sid = number(body["id"])
+            s = next((x for x in load() if x["id"] == sid), None)
             if s is None:
                 return {"ok": False, "error": "that indicator is no longer saved"}
             code = s["code"]
@@ -67,27 +75,28 @@ def post(path, body):
             return {"ok": False, "error": errs[0]}
         kind = kind_of(code)
         name = str(body.get("name") or _short_title(code) or ("My setup" if kind == "strategy" else "My indicator")).strip()[:40]
+        from . import changelog as LOG
         with _LOCK:
             items = load()
             now = int(time.time())
             if body.get("id") is not None:
-                sid = int(body["id"])
+                sid = number(body["id"])
                 if not any(x["id"] == sid for x in items):
                     return {"ok": False, "error": "that indicator is no longer saved"}
                 items = [{**x, "name": name, "code": code, "kind": kind, "updated": now} if x["id"] == sid else x for x in items]
             else:
                 if len(items) >= MAX_SCRIPTS:
                     return {"ok": False, "error": f"you can keep up to {MAX_SCRIPTS} indicators"}
-                sid = max([0] + [x["id"] for x in items]) + 1
+                sid = max([LOG.last_id("strategy", "indicator")] + [x["id"] for x in items]) + 1
                 items.append({"id": sid, "name": name, "code": code, "kind": kind, "created": now, "updated": now})
             _write(items)
-        from . import changelog as LOG
         LOG.note(kind, "saved", sid, name, code)
         return {"ok": True, "id": sid, "kind": kind, "scripts": load()}
     if path == "/api/ps/pine/delete":
+        gone = number(body.get("id"))
         with _LOCK:
             items = load()
-            left = [x for x in items if x["id"] != int(body.get("id", -1))]
+            left = [x for x in items if x["id"] != gone]
             _write(left)
         from . import changelog as LOG
         for x in items:

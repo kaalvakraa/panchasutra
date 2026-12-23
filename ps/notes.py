@@ -19,6 +19,7 @@ from pathlib import Path
 from sm import market as M
 
 from . import data as D
+from . import files
 
 FILE = D.DIR / "notes.json"
 MAX_TEXT = 20000
@@ -36,11 +37,8 @@ def _clean_symbol(s):
 
 
 def _load():
-    try:
-        d = json.loads(FILE.read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
+    d = files.load(FILE, {})
+    return d if isinstance(d, dict) else {}
 
 
 def get(symbol):
@@ -81,9 +79,7 @@ def save(body):
             d.pop(sym, None)
         else:
             d[sym] = {"text": text, "side": side, "buy": buy, "target": target, "stop": stop, "updated": M.now_ist().isoformat(timespec="seconds")}
-        tmp = FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(d, indent=1, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(FILE)
+        files.write(FILE, json.dumps(d, indent=1, ensure_ascii=False))
     return {"ok": True, **get(sym), "warning": problem}
 
 

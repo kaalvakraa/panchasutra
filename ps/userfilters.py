@@ -17,6 +17,7 @@ import threading
 
 from . import data as D
 from . import engine as E
+from . import files
 from . import indicators as I
 
 FILE = D.DIR / "my_screeners.json"
@@ -89,17 +90,12 @@ def explain(ref):
 
 # ------------------------------------------------------------------------------------------------ storage
 def load():
-    try:
-        out = json.loads(FILE.read_text(encoding="utf-8"))
-        return out if isinstance(out, list) else []
-    except Exception:
-        return []
+    out = files.load(FILE, [])
+    return out if isinstance(out, list) else []
 
 
 def _write(items):
-    tmp = FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(items, indent=1), encoding="utf-8")
-    tmp.replace(FILE)
+    files.write(FILE, json.dumps(items, indent=1))
 
 
 def base_tf(defn):
@@ -169,12 +165,13 @@ def normalize(body):
 
 
 def save(body):
+    from . import changelog as LOG
     defn = normalize(body)
     with _LOCK:
         items = load()
         sid = body.get("id")
         if sid is not None:
-            sid = int(sid)
+            sid = _saved_id(sid)
             old = next((x for x in items if x["id"] == sid), None)
             if old is None:
                 raise ValueError("that screener is no longer there")
@@ -183,23 +180,30 @@ def save(body):
         else:
             if len(items) >= MAX_SCREENERS:
                 raise ValueError(f"you can keep up to {MAX_SCREENERS} screeners of your own")
-            defn["id"] = max([FIRST_ID - 1] + [x["id"] for x in items]) + 1
+            defn["id"] = max([FIRST_ID - 1, LOG.last_id("screener")] + [x["id"] for x in items]) + 1
             items.append(defn)
         _write(items)
-    from . import changelog as LOG
     LOG.note("screener", "saved", defn["id"], str(defn.get("title") or defn.get("name") or "My screener"), json.dumps(defn, indent=1, ensure_ascii=False))
     return defn
 
 
+def _saved_id(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("id must be the number of a saved screener") from None
+
+
 def delete(sid):
+    sid = _saved_id(sid)
     with _LOCK:
         items = load()
-        left = [x for x in items if x["id"] != int(sid)]
+        left = [x for x in items if x["id"] != sid]
         if len(left) == len(items):
             return False
         _write(left)
     from . import changelog as LOG
-    gone = next(x for x in items if x["id"] == int(sid))
+    gone = next(x for x in items if x["id"] == sid)
     LOG.note("screener", "deleted", gone["id"], str(gone.get("title") or gone.get("name") or "My screener"))
     return True
 
@@ -292,7 +296,10 @@ def parse_chartink(text):
         universe = "nse_cash" if seg[0] == "{cash}" else "fno_stocks"
     toks = [x for x in toks if not x.startswith("{")]
     p = _P(toks)
-    tree = _or(p)
+    try:
+        tree = _or(p)
+    except RecursionError:
+        raise ChartinkError("the scan has too many brackets inside each other") from None
     if p.peek() is not None:
         raise ChartinkError(f"could not read the scan from here: '{p.near()}'")
     all_, any_ = [], []

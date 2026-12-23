@@ -20,6 +20,7 @@ import pandas as pd
 from lab import bars as B
 from sm import market as M
 
+from . import files
 from .data import DIR
 
 PATH = DIR / "adjustments.json"
@@ -61,7 +62,7 @@ def record(sym, ex_date, factor, source, timeframes=()):
         row["timeframes"] = sorted(set(row.get("timeframes", [])) | set(timeframes))
         rows.sort(key=lambda r: (r["ex_date"], r["symbol"]))
         PATH.parent.mkdir(parents=True, exist_ok=True)
-        PATH.write_text(json.dumps(rows[-2000:], indent=1))
+        files.write(PATH, json.dumps(rows[-2000:], indent=1))
         return dict(row)
 
 
@@ -124,9 +125,7 @@ def reconcile(old, new):
 def rescale(sym, tf, before, factor):
     """Rescale a stored timeframe's bars that start before `before` (an ex-date) by `factor`."""
     p = B.path(sym, tf)
-    if not p.exists():
-        return False
-    df = pd.read_pickle(p)
+    df = B.read(p)
     if df is None or not len(df):
         return False
     idx = df.index.tz_localize(M.IST) if df.index.tz is None else df.index.tz_convert(M.IST)
@@ -139,7 +138,7 @@ def rescale(sym, tf, before, factor):
     df.loc[mask, PRICE] = df.loc[mask, PRICE].astype(float) * factor
     if "volume" in df:
         df.loc[mask, "volume"] = df.loc[mask, "volume"].astype(float) / factor
-    df.to_pickle(p)
+    B.write(df, p)
     return True
 
 
@@ -176,7 +175,7 @@ def align(sym):
             df[c] = df[c].astype(float) * m
         if "volume" in df:
             df["volume"] = df["volume"].astype(float) / m
-        df.to_pickle(B.path(sym, tf))
+        B.write(df, B.path(sym, tf))
         changed.append(tf)
     return changed
 
@@ -200,7 +199,7 @@ def repair(download, log=print):
             for r in rows:
                 if r["symbol"] == sym:
                     r["rule"] = RULE
-            PATH.write_text(json.dumps(rows, indent=1))
+            files.write(PATH, json.dumps(rows, indent=1))
         fixed.append(sym)
     if fixed:
         log(f"panchasutra: downloaded the candles of {len(fixed)} stocks again (their prices had been rescaled by mistake): "
@@ -213,7 +212,7 @@ def save(sym, tf, df, source="yahoo"):
     stored bars on the new download's scale when a split or bonus happened in between."""
     p = B.path(sym, tf)
     p.parent.mkdir(parents=True, exist_ok=True)
-    old = pd.read_pickle(p) if p.exists() else None
+    old, df = B.tidy(B.read(p), tf), B.tidy(df, tf)
     factor = ex = None
     if old is not None and len(old):
         old, factor, ex = reconcile(old, df)
@@ -222,7 +221,7 @@ def save(sym, tf, df, source="yahoo"):
     else:
         merged = df
     merged = B.clean(merged, tf)            # no loose rows Yahoo adds while the market trades, none after 15:30
-    merged.to_pickle(p)
+    B.write(merged, p)
     if factor is not None:
         row = record(sym, ex, factor, f"{source} {tf}", [tf])
         if tf == "1d":                      # the daily series found it: bring the intraday bars along, once each

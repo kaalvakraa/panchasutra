@@ -7,6 +7,7 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="/polish.css"><script src="/polish.js"></script>
+<script>try { if (location.pathname.endsWith("/sector.html") && !window.__psThemeNow && localStorage.getItem("ml-theme") === "dark") document.documentElement.classList.add("dark"); } catch (e) {}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sector Map</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -18,15 +19,15 @@ html,body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.4 Inter,sys
 .mono{font-family:"JetBrains Mono",monospace}
 .up{color:var(--up)}.down{color:var(--down)}.muted{color:var(--muted)}
 a{color:inherit;text-decoration:none}
-header{display:flex;align-items:flex-start;gap:12px;padding:16px 22px 4px}
+header{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px;padding:16px 22px 4px}
 header h1{margin:0;font-size:21px;font-weight:700;letter-spacing:-.2px}
 header .sub{color:var(--muted);font-size:12.5px;margin-top:2px}
 .sp{flex:1}
 .pill{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:4px 11px;font-size:11.5px;font-weight:600}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--up);box-shadow:0 0 0 0 rgba(34,160,90,.5);animation:pulse 1.6s infinite}
 @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(34,160,90,.55)}70%{box-shadow:0 0 0 7px rgba(34,160,90,0)}100%{box-shadow:0 0 0 0 rgba(34,160,90,0)}}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--card)}
-.seg button{border:0;background:none;padding:6px 12px;font:600 12px Inter;color:var(--ink2);cursor:pointer;transition:background .15s}
+.seg{display:inline-flex;flex:none;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--card)}
+.seg button{white-space:nowrap;border:0;background:none;padding:6px 12px;font:600 12px Inter;color:var(--ink2);cursor:pointer;transition:background .15s}
 .seg button.on{background:var(--x-e6edf8);color:var(--blue)}.seg button:hover{background:var(--x-f3f6fa)}
 .search{position:relative}
 .search input{width:230px;border:1px solid var(--line);border-radius:8px;padding:7px 10px 7px 30px;font:13px Inter;background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%236b7487' stroke-width='2'%3E%3Ccircle cx='6' cy='6' r='4.5'/%3E%3Cpath d='M9.5 9.5L13 13'/%3E%3C/svg%3E") 10px 50% no-repeat;outline:none}
@@ -185,7 +186,7 @@ table.ag td{padding:2px 4px;text-align:right;font-family:"JetBrains Mono";font-s
   <span class="pill" id="livep"><span class="dot"></span>Live · NSE indices</span>
   <div class="seg" id="ranges"><button data-r="today" class="on">Today</button><button data-r="w1">1 week</button><button data-r="m1">1 month</button><button data-r="m3">3 months</button></div>
   <div class="search"><input id="q" placeholder="Find a sector or stock" autocomplete="off"><div id="results"></div></div>
-  <a class="pill" href="#" onclick="window.scrollTo({top:0,behavior:'smooth'});return false">Smart money ↑</a>
+  <a class="pill" href="/smart.html" onclick="if(document.getElementById('smart-host')){window.scrollTo({top:0,behavior:'smooth'});return false}">Smart money ↑</a>
 </header>
 <div class="crumbs" id="crumbs"></div>
 <div class="wrap">
@@ -230,27 +231,34 @@ let QT;
 $("q").oninput = () => { clearTimeout(QT); QT = setTimeout(async () => {
   const q = $("q").value.trim(); if (!q) { $("results").style.display = "none"; return; }
   const r = await (await fetch("/api/search?q=" + encodeURIComponent(q))).json();
+  if (q !== $("q").value.trim()) return;               // more was typed meanwhile
   $("results").innerHTML = r.map(x => x.type === "sector" ? `<div data-sec="${esc(x.name)}"><b>${esc(x.name)}</b><span class="muted">sector</span></div>`
     : `<div data-sym="${esc(x.sym)}"><span><b>${esc(x.sym)}</b> <span class="muted">${esc((x.name || "").slice(0, 26))}</span></span><span class="${cls(x.pct)} mono">${pc(x.pct)}</span></div>`).join("") || '<div class="muted">Nothing found</div>';
   $("results").style.display = "block"; }, 180); };
 $("results").onclick = e => { const d = e.target.closest("div"); if (!d) return; $("results").style.display = "none"; $("q").value = "";
   if (d.dataset.sec) go("sector", d.dataset.sec); else if (d.dataset.sym) go("stock", d.dataset.sym); };
-document.addEventListener("click", e => { if (!e.target.closest(".search")) $("results").style.display = "none"; });
+// (inside the dashboard a click seen from the document names the whole part, not the box: the path has the box)
+document.addEventListener("click", e => { if (!e.composedPath().includes($("results").parentElement)) $("results").style.display = "none"; });
 
 // ---------- loading ----------
+let LOADS = 0;                      // counts what was asked for: an answer for a view you have left is dropped
 async function load(fresh) {
+  const mine = ++LOADS;
+  if (fresh && PLAY) { clearInterval(PLAY); PLAY = null; }      // the replay belongs to the view that is going
   if (fresh) $("view").insertAdjacentHTML("beforeend", '<div class="loading" id="ld">Loading…</div>');
   try {
     const st = await (await fetch("/api/status")).json();
+    if (mine !== LOADS) return;
     if (!st.classified) { $("view").innerHTML = `<div class="loading">Preparing the map: ${esc(st.progress || "starting")}…</div>`; setTimeout(() => load(true), 4000); return; }
     const url = ST.view === "horizon" ? `/api/horizon?range=${ST.range}` : ST.view === "sector" ? `/api/sector?name=${encodeURIComponent(ST.sector)}&range=${ST.range}` : `/api/stock?sym=${encodeURIComponent(ST.stock)}`;
     const d = await (await fetch(url)).json();
+    if (mine !== LOADS) return;
     if (d.error) throw new Error(d.error);
     DATA = d;
     crumbs();
     if (ST.view === "horizon") horizon(fresh); else if (ST.view === "sector") sector(fresh); else stock(fresh);
     flash();
-  } catch (e) { $("view").innerHTML = `<div class="loading">Could not load (${esc(e.message)}). Retrying…</div>`; }
+  } catch (e) { if (mine !== LOADS) return; $("view").innerHTML = `<div class="loading">Could not load (${esc(e.message)}). Retrying…</div>`; }
 }
 function crumbs() {
   const c = ['<a onclick="go(\'horizon\')">All sectors</a>'];
@@ -605,6 +613,10 @@ async function tick() {
 setInterval(tick, 1000);      // prices come from the live feed on the server: poll every second
 setInterval(() => { if (!PLAY && AT == null && $("modal").style.display !== "flex") load(false); }, 30000);
 new ResizeObserver(() => { if (DATA && ST.view === "horizon") drawHorizon(); }).observe($("view"));
+window.addEventListener("ps-theme", () => {          // light or dark: the drawings hold their colours, so they are drawn again
+  if (DATA) { if (ST.view === "horizon") { drawHorizon(); hBottom(); } else if (ST.view === "sector") sector(); else stock(); }
+  if (MC) { MC.applyOptions({layout: {background: {color: CV("--card")}, textColor: CV("--x-6b7487")}, grid: {vertLines: {color: CV("--x-f1f3f6")}, horzLines: {color: CV("--x-f1f3f6")}}, timeScale: {borderColor: CV("--x-e1e5ec")}, rightPriceScale: {borderColor: CV("--x-e1e5ec")}}); moverNow(); }
+});
 route();
 
 // ---------- chart pop-up ----------
@@ -619,11 +631,17 @@ function mbar() {
 }
 $("mtfs").onclick = e => { if (e.target.dataset.tf) { MTF = e.target.dataset.tf; mload(); } };
 $("mlay").onclick = e => { const k = e.target.dataset.l; if (k) { LAY[k] = !LAY[k]; mbar(); mlayers(); if (k === "trades") tload(); } };
+let LSEQ = 0;                  // counts the charts asked for: only the answer to the latest one is drawn
 async function mload() {
+  const seq = ++LSEQ;
   mbar(); $("mname").textContent = MSYM; $("msub").textContent = DATA && DATA.cls ? `${DATA.cls.basic || ""} · ${DATA.sector ? DATA.sector.name : ""}` : "";
   $("mlv").innerHTML = '<div class="muted">Loading…</div>';
-  const d = await (await fetch(`/api/chart?sym=${encodeURIComponent(MSYM)}&tf=${MTF}`)).json();
-  if (d.error) { $("mlv").innerHTML = `<div class="down">${esc(d.error)}</div>`; return; }
+  let d; try { d = await (await fetch(`/api/chart?sym=${encodeURIComponent(MSYM)}&tf=${MTF}`)).json(); } catch (e) { d = {error: "The chart could not be read: the engine did not answer."}; }
+  if (seq !== LSEQ) return;
+  if (d.error) {                  // no candles: nothing of the last chart may stay under this one's name
+    MD = null; TR = null; if (MS) { MS.setMarkers([]); MS.setData([]); MV.setData([]); PL.forEach(l => MS.removePriceLine(l)); PL = []; }
+    $("mprice").innerHTML = $("mev").innerHTML = ""; $("mlv").innerHTML = `<div class="down">${esc(d.error)}</div>`; tpanel(); moverNow(); return;
+  }
   MD = d;
   if (!MC) {
     MC = LightweightCharts.createChart($("mc"), {layout: {background: {color: CV("--card")}, textColor: CV("--x-6b7487"), fontFamily: "Inter", fontSize: 11}, grid: {vertLines: {color: CV("--x-f1f3f6")}, horzLines: {color: CV("--x-f1f3f6")}},
@@ -657,6 +675,7 @@ async function mlive(given) {
 }
 let PL = [];
 function mlayers() {
+  if (!MD) return;
   const r = MD.read || {}, ch = r.chart || {};
   MV.setData(LAY.vwap ? (ch.vwap || []) : []);
   SMK = (LAY.structure ? (ch.events || []).map(e => ({time: e.time, position: e.dir === "bull" ? "belowBar" : "aboveBar", color: e.dir === "bull" ? CV("--x-22a05a") : CV("--x-dc3f54"), shape: e.dir === "bull" ? "arrowUp" : "arrowDown", text: e.type})) : []); tmarks();
@@ -734,12 +753,24 @@ async function tload() {
 function tsel(idx) {
   const list = (idx ? TLIST : SLIST) || [];
   $("tstrat").innerHTML = (idx ? `<option value="candidate">★ Nifty intraday · Index ORB</option>` : `<option value="candidate">★ Swing system · VCP</option>`) +
-    list.map(s => `<option value="${esc(s)}">${idx ? "Intraday · " : "Swing · "}${esc(s)}</option>`).join("");
+    list.map(s => `<option value="${esc(s)}">${idx ? "Intraday · " : "Swing · "}${esc(s)}</option>`).join("") +
+    `<optgroup label="Opens the full chart">${idx ? "" : '<option value="ai_intraday">◆ AI intraday</option>'}${MINE.map(s => `<option value="custom:${s.id}">Mine · ${esc(s.name)}</option>`).join("")}<option value="new">＋ Add custom trade (Pine Script)…</option></optgroup>`;
   $("texit").innerHTML = '<option value="">Default exit</option>' + (idx ? [["rr15", "Target 1.5R"], ["rr2", "Target 2R"], ["rr3", "Target 3R"], ["smart", "Smart trailing stop"], ["trail", "2.5-ATR trailing stop"], ["eod", "Hold to 15:15"]] : Object.entries(SEXITS))
     .map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("");
   $("tstrat").value = TSTRAT; $("texit").value = TEXIT;
 }
-$("tstrat").onchange = e => { TSTRAT = e.target.value; tload(); };
+// AI intraday and your own Pine Script setups open in the full stock window: over the dashboard, or in its place when this page is on its own
+let MINE = [];
+const readMine = () => fetch("/api/ps/setups").then(r => r.ok ? r.json() : {setups: []}).then(d => { MINE = d.setups || []; }).catch(() => {});
+readMine();
+addEventListener("message", e => { if (e.origin === location.origin && e.data === "ps-close") readMine().then(() => { if (MSYM && $("modal").style.display === "flex") tsel(isIdx(MSYM)); }); });
+const inFull = s => s === "ai_intraday" || s === "new" || String(s || "").startsWith("custom:");
+$("tstrat").onchange = e => {
+  const v = e.target.value;
+  if (!inFull(v)) { TSTRAT = v; tload(); return; }
+  e.target.value = TSTRAT; const tf = v === "ai_intraday" ? "5m" : MTF;
+  if (window.labShow) window.labShow(MSYM, v, tf); else location.href = "/stock.html?" + new URLSearchParams({sym: MSYM, strat: v, tf});
+};
 $("texit").onchange = e => { TEXIT = e.target.value; tload(); };
 setInterval(() => { if ($("modal").style.display === "flex") tload(); }, 60000);
 function tmarks() {

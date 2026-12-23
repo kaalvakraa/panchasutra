@@ -120,7 +120,7 @@ function setOpen(id) {
 }
 function setLive() {                                                 // every change shows at once
   if (!SET) return;
-  if (SET.spec.only) return tload();
+  if (SET.spec.only) return prefSave({pine_set: PREFS.pine_set}).then(() => tload());      // the engine runs a setup with its saved inputs (Cancel puts them back)
   if (SET.spec.own) return SET.tab === "in" ? pineRefresh() : pineDraw();
   indApply();
 }
@@ -128,9 +128,10 @@ function setClose(ok) {
   if (!SET) return;
   const {spec, was, id} = SET;
   if (!ok) { Object.keys(spec.now).forEach(k => delete spec.now[k]); Object.assign(spec.now, JSON.parse(was)); }
-  if (ok || spec.only) prefSave(spec.own ? {pine_set: PREFS.pine_set} : {studies: STUDIES()});
+  clearTimeout(SETT);
+  const kept = ok || spec.only ? prefSave(spec.own ? {pine_set: PREFS.pine_set} : {studies: STUDIES()}) : null;
   SET = null; $("setbox").style.display = "none"; $("setbox").innerHTML = "";
-  if (spec.only) setTimeout(tload, 150); else if (spec.own) pineRefresh(); else { indApply(); indButton(); }
+  if (spec.only) kept.then(() => tload()); else if (spec.own) pineRefresh(); else { indApply(); indButton(); }
 }
 function setDraw() {
   const {spec, tab, id} = SET, s = spec.now, el = $("setbox"), at = el.querySelector(".sb") ? el.querySelector(".sb").scrollTop : 0;

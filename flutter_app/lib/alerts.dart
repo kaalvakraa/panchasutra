@@ -136,9 +136,12 @@ class Alerts {
 /// Today's alerts, behind the bell in the status bar (toasts missed while away are here).
 Future<void> showTodaysAlerts(BuildContext context, AppState app, void Function(String) openStock) async {
   List alerts = const [];
+  String? failed;
   try {
     alerts = (await app.engine.get('/api/ps/alerts'))['alerts'] as List? ?? const [];
-  } catch (_) {}
+  } catch (e) {
+    failed = "Today's alerts could not be read: $e";
+  }
   if (!context.mounted) return;
   await showDialog<void>(
     context: context,
@@ -147,7 +150,7 @@ Future<void> showTodaysAlerts(BuildContext context, AppState app, void Function(
       content: SizedBox(
         width: 520,
         child: alerts.isEmpty
-            ? const Text('No intraday alerts today.')
+            ? Text(failed ?? 'No intraday alerts today.')
             : ListView(shrinkWrap: true, children: [
                 for (final a in alerts.cast<Map>())
                   ListTile(

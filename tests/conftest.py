@@ -84,3 +84,11 @@ def pytest_sessionfinish(session, exitstatus):
         print(f"\nTests tried to reach the network: {sorted(set(BLOCKED))}")
         print("\n".join(STACKS[:3]))
         session.exitstatus = 1
+
+
+@pytest.fixture(autouse=True)
+def _own_change_log(tmp_path, monkeypatch):
+    """Each test has a change log of its own: a new script's number goes past every one the log knows, so a log shared
+    between tests would make the numbers depend on which tests ran before."""
+    from ps import changelog
+    monkeypatch.setattr(changelog, "LOG", tmp_path / "own_changes.jsonl")

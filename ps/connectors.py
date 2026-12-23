@@ -8,7 +8,7 @@ import time
 
 from sm import market as M
 
-from . import mcp
+from . import files, mcp
 
 FILE = M.DATA / "ps" / "connectors.json"
 _LOCK = threading.Lock()
@@ -31,9 +31,7 @@ def _load():
 
 def _save(d):
     FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(d, indent=1))
-    tmp.replace(FILE)
+    files.write(FILE, json.dumps(d, indent=1))
 
 
 def _find(d, name):
@@ -71,7 +69,7 @@ def remove(name):
         d = _load()
         d["connectors"] = [c for c in d["connectors"] if c["name"] != name]
         if (d.get("eod_tool") or {}).get("connector") == name:
-            d.pop("eod_tool")
+            d.pop("eod_tool", None)
         _save(d)
     return listing()
 

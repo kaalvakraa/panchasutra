@@ -11,8 +11,8 @@
 - **AI models** section: the intraday model's list (it was only inside the chart window before) and a new 5-day model, each
   under its record on days it never saw.
 - **My indicators and strategies:** every version is logged; optional backup to your own private GitHub repository. A release
-  build the maker configures with a relay also backs the scripts up to the maker's own private repository (the app says so on
-  first run and in Settings; only the scripts are sent, and the GitHub token lives only on the relay, never in the app —
+  build the maker configures with a relay also backs the scripts up to the maker's own private repository (the app says so
+  before anything is sent, and in Settings; only the scripts are sent, and the GitHub token lives only on the relay, never in the app —
   `tools/strategy-relay/`).
 - **Prices repaired:** false splits no longer rescale history (BOSCHLTD showed -94%); the day change is measured from
   yesterday's close; loose part-candles that Yahoo adds during market hours, and rows after 15:30, no longer enter the
@@ -21,6 +21,27 @@
 - **Screens:** Market Lab follows the app's light or dark; the sector map's labels fit their bubbles; scan times say when the
   scan ran; "Client is already closed" fixed (the app reconnects by itself).
 - The reasons behind a model's pick are worked out about 150 times faster, with the same numbers.
+
+### Full check of the engine, the app and the pages
+- **Processor:** Market Lab kept one core fully busy while it was open; it now rests between checks.
+- **Nothing you made is lost:** broker keys, scripts, screeners and notes are no longer written over when their file cannot be
+  read for a moment; a damaged file is kept as `.damaged`. A note typed just before changing stock stays with its stock, quick
+  drawings are kept, and saved notes and drawings are read before anything can replace them. "Save scan settings" no longer
+  puts the defaults back.
+- **Interrupted downloads:** closing the app in the middle of one can no longer spoil a stock's candles or stop the engine starting.
+- **Numbers that change:** paper trailing stops passed by the price between two checks exit at the market price; the signal ledger
+  uses the real entry on a gap and waits for finished candles (rows already written stay as they are); suggested plans use
+  finished candles; setups leave at 15:15 on every timeframe; a broker's daily candles are no longer counted next to Yahoo's; weeks
+  and months start on the right day; an AI intraday trade still running shows as open and is not in the record.
+- **Scans:** an end-of-day scan run before the close no longer replaces the evening one, and one screener that cannot run no longer
+  stops the others.
+- **Charts and lists** show only the answer to the last thing you asked for, never another stock's or timeframe's candles.
+- **Buttons:** Swing Lab opened on its own, connector errors, a filter's own timeframe, the AI models list, short tickets, and numbers
+  with commas. The Sector Map's search keeps its results open.
+- **Pine Script:** `var` inside functions, loops that count down, `timeframe.period`, and scripts that could freeze the app.
+- **Sharing with the app maker:** nothing is sent before the notice has been read; long queues get through, and one refused script
+  no longer holds up the rest.
+- `run.bat`, `run.sh` and `desktop.py` open the page signed in. The engine's log starts again at 5 MB.
 
 ### Part 1: processor use (the client's complaint)
 - A CPU harness: `python -m ps.perfbench` runs the real engine on a simulated Angel One stream for 520 stocks on a

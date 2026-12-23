@@ -20,6 +20,7 @@ from sm import market as M
 
 from . import data as D
 from . import engine as E
+from . import files
 from . import indicators as I
 from . import store as S
 
@@ -93,13 +94,18 @@ def settings_version():
     return _SET["ver"]
 
 
+_SAVING = threading.Lock()
+
+
 def save_settings(changes):
-    s = settings()
-    for k in DEFAULTS:
-        if k in changes:
-            s[k] = changes[k]
-    SETTINGS.write_text(json.dumps(s, indent=1))
-    _SET.update(d=None)            # read again at the next question
+    with _SAVING:                      # two changes at once must both be kept
+        _SET.update(d=None)            # what the file says now
+        s = settings()
+        for k in DEFAULTS:
+            if k in changes:
+                s[k] = changes[k]
+        files.write(SETTINGS, json.dumps(s, indent=1))
+        _SET.update(d=None)            # read again at the next question
     return s
 
 
@@ -125,7 +131,7 @@ def filters(all_=False):
         f = dict(f)
         f["enabled"] = f["id"] not in st["disabled"]
         f["fixed"] = False
-        if all_ or f["enabled"]:
+        if all_ or (f["enabled"] and not E.validate(f, FIELDS)):        # one saved by an earlier version that cannot run must not stop the scan
             out.append(f)
     return out
 
@@ -307,7 +313,10 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
     try:                               # the signal ledger: every signal, traded or not, for the filters' real record
         from . import ledger as LED
         from . import paper as PAPER
-        LED.STATE["recorded"] += LED.record(kind, hits, fl, today, PAPER.settings())
+        t = _ist(now)
+        # an end-of-day scan run before the close reads candles that are still forming: not a signal of the day's close
+        if not (kind == "eod" and t.date() == today and M.is_trading_day(today) and t.hour * 60 + t.minute < 15 * 60 + 30):
+            LED.STATE["recorded"] += LED.record(kind, hits, fl, today, PAPER.settings())
     except Exception as e:
         from . import ledger as LED
         LED.STATE["error"] = f"could not record signals: {e}"[:200]

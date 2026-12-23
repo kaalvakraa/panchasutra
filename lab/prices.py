@@ -23,6 +23,7 @@ except ImportError:                        # an older install: run install.bat /
 
 from lab import brokers as B
 from lab import secure as SEC
+from ps import files
 from sm import market as M
 
 SETTINGS = M.DATA / "settings.json"
@@ -73,24 +74,36 @@ def _peek():
         return _CACHE["d"]
     key = _file_key()
     if key != known:
-        d = {}
-        for p in (SETTINGS, OLD_SECRETS):
-            try:
-                x = json.loads(p.read_text(encoding="utf-8"))
-                if isinstance(x, dict):
-                    d = _unseal(x)
-                    break
-            except Exception:
-                pass
-        _CACHE.update(key=key, d=d)
+        try:
+            _CACHE.update(d=_load(), key=key)
+        except OSError:                      # there, but it cannot be read right now: go on with what we had, and look again
+            if known is None or known[0][0] != str(SETTINGS):
+                return {}
     _CACHE["looked"] = now
     return _CACHE["d"]
 
 
+def _load():
+    """The settings in the file. Raises OSError when the file is there but cannot be read."""
+    for p in (SETTINGS, OLD_SECRETS):
+        x = files.load(p, None)
+        if isinstance(x, dict):
+            return _unseal(x)
+    return {}
+
+
 def _read():
-    """A copy of the saved settings, free to change and hand to _write. Always looks at the file."""
+    """A copy of the saved settings, to look at. Always looks at the file."""
     _CACHE["looked"] = 0.0
     return copy.deepcopy(_peek())
+
+
+def _edit():
+    """The saved settings, to change and hand to _write (under _SAVE). What cannot be read is never written over."""
+    try:
+        return _load()
+    except OSError:
+        raise ValueError("Your saved settings could not be read just now, so nothing was changed. Try again in a moment.") from None
 
 
 def _secret_keys(bid):
@@ -104,6 +117,8 @@ def _seal(d):
         a = out.get(bid)
         if isinstance(a, dict):
             a = dict(a)
+            for k, v in (a.pop("_sealed", None) or {}).items():
+                a[k] = a.get(k) or v
             for k in _secret_keys(bid):
                 if a.get(k):
                     a[k] = SEC.seal(str(a[k]))
@@ -119,6 +134,9 @@ def _unseal(d):
         a = out.get(bid)
         if isinstance(a, dict):
             out[bid] = {k: SEC.open_(v) for k, v in a.items()}
+            shut = {k: v for k, v in a.items() if SEC.is_sealed(v) and not out[bid][k]}
+            if shut:                         # Windows would not open these: kept as they are, so the next save does not blank them
+                out[bid]["_sealed"] = shut
     if SEC.is_sealed(out.get("sessions")):
         try:
             out["sessions"] = json.loads(SEC.open_(out["sessions"]) or "{}")
@@ -139,7 +157,7 @@ def protect_saved():
                 for bid in B.ALL) or (isinstance(raw.get("sessions"), dict) and bool(raw["sessions"]))
     if plain:
         with _SAVE:
-            _write(_read())
+            _write(_edit())
     return plain
 
 
@@ -195,7 +213,7 @@ def _write(d):
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)      # readable only by you (no effect on Windows)
     with os.fdopen(fd, "w") as f:
         f.write(json.dumps(_seal(d), indent=1))
-    os.replace(tmp, SETTINGS)
+    files.replace(tmp, SETTINGS)
     _CACHE.update(key=None)                  # read it again at the next question
     if OLD_SECRETS.exists():                 # one place for the keys from now on
         try:
@@ -249,7 +267,7 @@ def _keep(bid, s):
         STATUS["login"] = int(time.time())
     if b.daily:
         with _SAVE:
-            d = _read()
+            d = _edit()
             d.setdefault("sessions", {})[bid] = {"day": _day(b), "s": s}
             _write(d)
 
@@ -257,7 +275,7 @@ def _keep(bid, s):
 def _drop(bid):
     _SESSIONS.pop(bid, None)
     with _SAVE:
-        d = _read()
+        d = _edit()
         if (d.get("sessions") or {}).pop(bid, None):
             _write(d)
 
@@ -293,7 +311,7 @@ def set_mode(m):
         if not saved(m):
             raise ValueError(f"Save your {b.name} keys first.")
     with _SAVE:
-        d = _read()
+        d = _edit()
         d["mode"] = m
         _write(d)
     restart()
@@ -321,7 +339,7 @@ def save_keys(body):
                 msg = msg.replace(v, "•••") if len(v) >= 4 else msg
             raise ValueError(msg)
     with _SAVE:
-        d = _read()
+        d = _edit()
         old = d.get(bid) if isinstance(d.get(bid), dict) else {}
         back = old.get("redirect") if back is None else back       # not asked about: keep the one saved before
         d[bid] = {**keys, "redirect": back} if back else keys
@@ -341,7 +359,7 @@ def login_url(bid, redirect=None):
     if b.sends_redirect and redirect is not None:
         back = clean_redirect(bid, redirect)
         with _SAVE:
-            d = _read()
+            d = _edit()
             if (d[bid].get("redirect") or "") != back:
                 d[bid].pop("redirect", None)
                 if back:
@@ -377,7 +395,7 @@ def finish_login(bid, q):
         raise ValueError(_clean(e, bid))
     _PENDING.pop(bid, None)
     with _SAVE:
-        d = _read()
+        d = _edit()
         d["mode"] = bid
         _write(d)
     restart(bid, s)
@@ -387,7 +405,7 @@ def finish_login(bid, q):
 def forget_keys(bid=None):
     """Delete one broker's keys from this computer (all of them when no broker is named)."""
     with _SAVE:
-        d = _read()
+        d = _edit()
         for i in ([bid] if bid in B.ALL else list(B.ALL)):
             d.pop(i, None)
             _SESSIONS.pop(i, None)
@@ -754,7 +772,7 @@ def set_stream_list(symbols):
         if x and x not in clean and len(x) <= 25 and all(c.isalnum() or c in "&-_" for c in x):
             clean.append(x)
     with _SAVE:
-        d = _read()
+        d = _edit()
         d["stream_list"] = clean[:5000]
         _write(d)
     f = _CUR.get("feed")

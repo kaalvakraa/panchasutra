@@ -239,7 +239,7 @@ button.on{background:var(--x-eef2ff);border-color:var(--blue);color:var(--blue)}
 <body>
 <div id="sm">
 <header><h1>SMART MONEY</h1><span class="sub">Every F&amp;O stock and NIFTY, BANKNIFTY, SENSEX: displacement, structure, zones and liquidity, live</span>
-  <span class="sp"></span><button class="rp" id="themebtn" type="button" title="Light or dark"></button><button class="rp" id="rpbtn" type="button" title="Replay a past session">Replay</button><a href="#sectormap" onclick="document.querySelector('#sector-host').scrollIntoView({behavior:'smooth'});return false">Sector map ↓</a><span class="live" id="live"><span class="dot"></span>LIVE · –</span></header>
+  <span class="sp"></span><button class="rp" id="themebtn" type="button" title="Light or dark"></button><button class="rp" id="rpbtn" type="button" title="Replay a past session">Replay</button><a href="/sector.html" onclick="const s=document.querySelector('#sector-host');if(s){s.scrollIntoView({behavior:'smooth'});return false}">Sector map ↓</a><span class="live" id="live"><span class="dot"></span>LIVE · –</span></header>
 <div id="rbar">
   <span class="rl">Replay</span>
   <select id="rpdate" title="Session to replay"></select>
@@ -817,18 +817,20 @@ async function rpFrame(m) {
     if (REPLAY.playing && m + 5 <= 375) fetch(`/api/sm/replay?date=${REPLAY.date}&m=${m + 5}`).catch(() => {});   // warm the next frame
   } catch (e) { $("live").textContent = "replay: server not reachable"; }
 }
+let RPRUN = 0;                 // one player at a time: Pause and Play again within a step must not leave two running
 async function rpPlay() {
   if (!REPLAY) return;
+  const run = ++RPRUN;
   REPLAY.playing = !REPLAY.playing;
   $("rpplay").textContent = REPLAY.playing ? "❚❚ Pause" : "▶ Play";
   if (REPLAY.m >= 375 && REPLAY.playing) REPLAY.m = 0;
-  while (REPLAY && REPLAY.playing && REPLAY.m < 375) {
+  while (run === RPRUN && REPLAY && REPLAY.playing && REPLAY.m < 375) {
     const t0 = performance.now();
     await rpFrame(REPLAY.m + 5);
     const wait = 1200 / (+$("rpspeed").value || 1) - (performance.now() - t0);
     if (wait > 0) await new Promise(r => setTimeout(r, wait));
   }
-  if (REPLAY && REPLAY.m >= 375) { REPLAY.playing = false; $("rpplay").textContent = "▶ Play"; }
+  if (run === RPRUN && REPLAY && REPLAY.m >= 375) { REPLAY.playing = false; $("rpplay").textContent = "▶ Play"; }
 }
 async function rpStart() {
   const d = await (await fetch("/api/sm/replay/dates")).json();
@@ -869,15 +871,21 @@ function bar() {
 }
 $("mtfs").onclick = e => { if (e.target.dataset.tf) { MTF = e.target.dataset.tf; loadChart(); } };
 $("mlay").onclick = e => { const k = e.target.dataset.l; if (k) { LAY[k] = !LAY[k]; try { localStorage.setItem("ml-layers", JSON.stringify(Object.keys(LAY).filter(x => LAY[x] && x !== "trades"))); } catch (e) {} bar(); layers(); if (k === "trades") tload(); } };
+let LSEQ = 0;                  // counts the charts asked for: only the answer to the latest one is drawn
 async function loadChart() {
+  const seq = ++LSEQ;
   bar();
   const s = BY[MSYM], ix = D && D.indices[MSYM];
   $("mname").textContent = MSYM;
   $("msub").textContent = s ? `${s.sector} · ${s.side === "bull" ? "BULLISH" : "BEARISH"} #${s.rank} OF ${s.side === "bull" ? D.bull.length : D.bear.length}` : ix ? "INDEX" : "";
   $("mbox").style.borderLeftColor = (s ? s.pct : ix ? ix.pct : 0) >= 0 ? "var(--up)" : "var(--down)";
   $("mlv").innerHTML = '<div class="muted">Loading…</div>';
-  const d = await (await fetch(`/api/sm/chart?sym=${encodeURIComponent(MSYM)}&tf=${MTF}`)).json();
-  if (d.error) { $("mlv").innerHTML = `<div class="down">${esc(d.error)}</div>`; return; }
+  let d; try { d = await (await fetch(`/api/sm/chart?sym=${encodeURIComponent(MSYM)}&tf=${MTF}`)).json(); } catch (e) { d = {error: "The chart could not be read: the engine did not answer."}; }
+  if (seq !== LSEQ) return;
+  if (d.error) {                  // no candles: nothing of the last chart may stay under this one's name
+    MD = null; TR = null; if (MS) { MS.setMarkers([]); MS.setData([]); MV.setData([]); PL.forEach(l => MS.removePriceLine(l)); PL = []; }
+    $("mprice").innerHTML = $("mev").innerHTML = ""; $("mlv").innerHTML = `<div class="down">${esc(d.error)}</div>`; tpanel(); overNow(); return;
+  }
   MD = d;
   if (!MC) {
     MC = LightweightCharts.createChart($("mc"), {layout: {background: {color: C.chartBg}, textColor: C.muted, fontFamily: "JetBrains Mono", fontSize: 11},
@@ -915,6 +923,7 @@ async function liveCandle(given) {
 }
 let PL = [];
 function layers() {
+  if (!MD) return;
   const r = MD.read || {}, ch = r.chart || {};
   MV.setData(LAY.vwap ? (ch.vwap || []) : []);
   SMK = (LAY.structure ? (ch.events || []).map(e => ({time: e.time, position: e.dir === "bull" ? "belowBar" : "aboveBar", color: e.dir === "bull" ? CV("--x-2f9e5f") : CV("--x-d6455d"), shape: e.dir === "bull" ? "arrowUp" : "arrowDown", text: e.type})) : []); tmarks();

@@ -60,11 +60,11 @@ def build(d):
             word = "sell below" if side.endswith("short") else "buy above"
             t = (f"{i:>2}. {r['symbol']:<12} {r.get('counts', '')}  close {rupees(r.get('close'))}  {word} {rupees(r.get('entry'))}"
                  f"  stop {rupees(r.get('stop'))}  T1 {rupees(r.get('target1'))}  T2 {rupees(r.get('target2'))}"
-                 f"  qty {r.get('qty', '–')} (risk {rupees(r.get('risk_rupees'), 0)})")
+                 f"  qty {r.get('qty') or '–'} (risk {rupees(r.get('risk_rupees'), 0)})")
             lines.append(t)
             trs.append("<tr>" + "".join(f"<td style='padding:3px 6px;border-bottom:1px solid {LINE}'>{html.escape(str(c))}</td>" for c in (
                 i, r["symbol"], r.get("counts", ""), rupees(r.get("close")), rupees(r.get("entry")), rupees(r.get("stop")),
-                rupees(r.get("target1")), rupees(r.get("target2")), f"{r.get('qty', '–')} · {rupees(r.get('risk_rupees'), 0)}")) + "</tr>")
+                rupees(r.get("target1")), rupees(r.get("target2")), f"{r.get('qty') or '–'} · {rupees(r.get('risk_rupees'), 0)}")) + "</tr>")
         if not rows:
             lines.append("    none today")
         lines.append("")
@@ -136,9 +136,24 @@ def gather(day, source, coverage, prices, partial=False, issues=None):
     prev_hits = {(h["filter_id"], h["symbol"]) for h in S.hits(prev["id"])} if prev else set()
     top = SCORE.top("eod", 60).get("top", []) if scan else []
 
+    st = None
+    if source == "pc":                       # the quantities the app shows: your capital and risk, the market's condition
+        try:
+            from . import paper as PAPER
+            st = PAPER.settings()
+        except Exception:
+            pass
+
+    def plan(sym, bias):
+        return PLAN.for_symbol(sym, "eod", bias, st) or {}
+
     def row(a):
-        p = PLAN.for_symbol(a["symbol"], "eod", "bear" if a["direction"] == "short" else "bull") or {}
+        p = MC.sized(plan(a["symbol"], "bear" if a["direction"] == "short" else "bull"), mk if st else None)
         return {"symbol": a["symbol"], "counts": a.get("counts", ""), "close": (stats.get(a["symbol"]) or {}).get("close"), **p}
+    try:
+        mk = MC.state()
+    except Exception:
+        mk = None
     long_ = [row(a) for a in top if a.get("direction") == "long"][:10]
     short = [row(a) for a in top if a.get("direction") == "short"][:10]
     per = {}
@@ -147,11 +162,7 @@ def gather(day, source, coverage, prices, partial=False, issues=None):
                                             "yours": h["filter_id"] >= 1000})
         f["hits"] += 1
         f["new"] += (h["filter_id"], h["symbol"]) not in prev_hits
-    try:
-        st = MC.state()
-        market = st.get("text") if st.get("known") else None
-    except Exception:
-        market = None
+    market = mk.get("text") if mk and mk.get("known") else None
     paper = None
     if source == "pc":
         try:
@@ -167,4 +178,5 @@ def gather(day, source, coverage, prices, partial=False, issues=None):
             "filters": sorted(per.values(), key=lambda f: -f["hits"]), "paper": paper, "partial": partial, "prices": prices,
             "issues": list(issues or []) + ([note] if note else []),
             "hits": [{"symbol": h["symbol"], "filter": (fl.get(h["filter_id"]) or {}).get("title", h["filter_id"]), "bias": h["bias"],
-                      "close": (stats.get(h["symbol"]) or {}).get("close")} for h in hits]}
+                      "close": (stats.get(h["symbol"]) or {}).get("close"),
+                      **{k: v for k, v in plan(h["symbol"], h["bias"]).items() if k in ("entry", "stop")}} for h in hits]}

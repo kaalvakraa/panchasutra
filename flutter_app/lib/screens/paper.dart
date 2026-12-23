@@ -117,7 +117,7 @@ class _PaperScreenState extends State<PaperScreen> {
     var trail = tr['trail'] == true;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => Owns([stop, target], child: AlertDialog(
         title: Text('Stop and target for ${tr['symbol']}'),
         content: SizedBox(
           width: 380,
@@ -138,13 +138,11 @@ class _PaperScreenState extends State<PaperScreen> {
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
         ],
-      ),
+      )),
     );
-    if (ok == true) {
-      await act('/api/ps/paper/modify', {'id': tr['id'], 'stop': stop.text.trim(), 'target': target.text.trim(), 'trail': trail}, 'Saved the stop and target for ${tr['symbol']}.');
-    }
-    stop.dispose();
-    target.dispose();
+    if (ok != true) return;
+    String n(TextEditingController c) => c.text.replaceAll(',', '').trim();
+    await act('/api/ps/paper/modify', {'id': tr['id'], 'stop': n(stop), 'target': n(target), 'trail': trail}, 'Saved the stop and target for ${tr['symbol']}.');
   }
 
   Future<void> editSettings() async {
@@ -366,7 +364,10 @@ class _PaperScreenState extends State<PaperScreen> {
                 child: Pnl(tr['pnl'] as num?, pct: tr['pnl_pct'] as num?),
               )
             : const SizedBox.shrink(),
-        Text('${tr['exit_reason'] ?? tr['note'] ?? ''}${tr['exit_time'] != null ? ' · ${fmtWhen('${tr['exit_time']}'.substring(0, 16))}' : ''}',
+        Text([
+          if ('${tr['exit_reason'] ?? tr['note'] ?? ''}'.isNotEmpty) '${tr['exit_reason'] ?? tr['note']}',
+          if (tr['exit_time'] != null) fmtWhen('${tr['exit_time']}'.substring(0, 16)),
+        ].join(' · '),
             style: t.textTheme.bodySmall, maxLines: 2),
         const SizedBox.shrink(),
         const SizedBox.shrink(),
@@ -513,7 +514,7 @@ Future<Map<String, dynamic>?> paperMoneyDialog(BuildContext context, Map s, Stri
   var trail = '${s['trail'] ?? 'smart'}' != 'off';
   final ok = await showDialog<bool>(
     context: context,
-    builder: (ctx) => AlertDialog(
+    builder: (ctx) => Owns([cap, risk, maxPos, cutoff], child: AlertDialog(
       title: const Text('Paper trading money'),
       content: SizedBox(
         width: 440,
@@ -564,9 +565,9 @@ Future<Map<String, dynamic>?> paperMoneyDialog(BuildContext context, Map s, Stri
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
       ],
-    ),
+    )),
   );
-  final out = ok == true
+  return ok == true
       ? <String, dynamic>{
           'capital': cap.text.replaceAll(',', '').trim(),
           'risk_pct': risk.text.trim(),
@@ -577,11 +578,6 @@ Future<Map<String, dynamic>?> paperMoneyDialog(BuildContext context, Map s, Stri
           'trail': trail ? 'smart' : 'off',
         }
       : null;
-  cap.dispose();
-  risk.dispose();
-  maxPos.dispose();
-  cutoff.dispose();
-  return out;
 }
 
 /// A list that builds only the parts on screen (the Paper section refreshes every second while it is shown).

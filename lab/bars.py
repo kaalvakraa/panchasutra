@@ -4,6 +4,7 @@ at a time; on HTTP 429 we wait, we do not work around it."""
 import csv
 import io
 import sys
+import threading
 import time
 import urllib.parse
 from pathlib import Path
@@ -12,6 +13,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sm import market as M          # noqa: E402
+from ps import files                # noqa: E402
 
 ROOT = M.DATA / "bars"
 INDICES = {"NIFTY": "^NSEI", "BANKNIFTY": "^NSEBANK", "SENSEX": "^BSESN", "FINNIFTY": "NIFTY_FIN_SERVICE.NS",
@@ -71,20 +73,56 @@ def clean(df, tf):
     return df if ok.all() else df[ok]
 
 
+def tidy(df, tf):
+    """Candles as they are kept: real session candles only, and one a day in the daily series."""
+    return _one_a_day(df) if tf == "1d" else clean(df, tf)
+
+
+def _one_a_day(df):
+    """Daily candles all start at 09:15, as Yahoo's do. Brokers and NSE's files stamp theirs at midnight (or 05:30),
+    and next to a Yahoo candle that made two candles of one day."""
+    if df is None or not len(df) or not isinstance(df.index, pd.DatetimeIndex) or df.index.tz is None:
+        return df
+    t = df.index.tz_convert(M.IST)
+    if (t.hour * 60 + t.minute == 555).all() and (t.second == 0).all():
+        return df
+    df = df.set_axis(t.normalize() + pd.Timedelta(hours=9, minutes=15))
+    return df[~df.index.duplicated(keep="last")]
+
+
+def read(p):
+    """The table stored at `p`; None without one. A file that cannot be read (the app was closed while an earlier
+    version was writing it) counts as missing, so the next download makes it again."""
+    if not p.exists():
+        return None
+    try:
+        return pd.read_pickle(p)
+    except PermissionError:
+        raise                              # there, but another program has it open: not a reason to start over
+    except Exception:
+        return None
+
+
+def write(df, p):
+    """Store a table without ever leaving half a file: the app can be closed at any moment."""
+    tmp = p.with_name(f"{p.name}.{threading.get_ident()}.tmp")
+    df.to_pickle(tmp)
+    files.replace(tmp, p)
+
+
 def save(sym, tf, df):
     """Merge with what is already on disk so the history keeps growing day after day."""
     p = path(sym, tf)
     p.parent.mkdir(parents=True, exist_ok=True)
-    if p.exists():
-        old = pd.read_pickle(p)
-        df = pd.concat([old, df])
+    old = tidy(read(p), tf)
+    if old is not None:
+        df = pd.concat([old, tidy(df, tf)])
         df = df[~df.index.duplicated(keep="last")].sort_index()
-    clean(df, tf).to_pickle(p)
+    write(tidy(df, tf), p)
 
 
 def load(sym, tf):
-    p = path(sym, tf)
-    return clean(pd.read_pickle(p), tf) if p.exists() else None
+    return tidy(read(path(sym, tf)), tf)
 
 
 def fetch_all(syms, tfs=("5m", "60m", "1d"), fresh_hours=6, log=print):

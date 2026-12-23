@@ -283,6 +283,7 @@ def test_eod_scan_waits_when_todays_closing_prices_are_not_in(monkeypatch):
 def test_a_partial_eod_scan_leaves_out_stocks_without_the_days_candle(monkeypatch):
     """The last try of the evening (need_today off) runs anyway, but a stock still on yesterday's candle is left out
     and named, never scored on yesterday's prices, and the scan is marked partial."""
+    monkeypatch.setattr(M, "now_ist", lambda: ist("2026-12-16 21:00"))       # from 22:00 on the note says so: the test failed at night
     _eod_flt(monkeypatch)
     old = pd.DataFrame({"close": [5.0], "rvol": [1.0]}, index=pd.DatetimeIndex(["2026-12-15"]))
     new = pd.DataFrame({"close": [5.0], "rvol": [1.0]}, index=pd.DatetimeIndex(["2026-12-16"]))

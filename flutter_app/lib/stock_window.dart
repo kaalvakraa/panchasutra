@@ -86,10 +86,12 @@ class _StockWindowState extends State<StockWindow> {
   }
 
   Future<void> _start() async {
+    final c = WebviewController();
+    var up = false;
     try {
       await WebSetup.ensure();
-      final c = WebviewController();
       await c.initialize();
+      up = true;
       subs.add(
         c.loadingState.listen((s) {
           if (mounted) setState(() => loading = s == LoadingState.loading);
@@ -97,6 +99,7 @@ class _StockWindowState extends State<StockWindow> {
       );
       subs.add(
         c.onLoadError.listen((e) {
+          if (e == WebErrorStatus.WebErrorStatusOperationCanceled) return;      // another load took its place (Reload pressed twice)
           if (mounted) setState(() => error = 'The chart did not load ($e).');
         }),
       );
@@ -116,14 +119,24 @@ class _StockWindowState extends State<StockWindow> {
       subs.add(c.loadingState.listen((s) {        // the app's theme once the page is in (unless the chart has its own)
         if (s == LoadingState.navigationCompleted) c.executeScript(Appearance.script(follow: Appearance.chartFollows)).catchError((Object _) => null);
       }));
-      await c.loadUrl(await signed());
+      if (mounted) await c.loadUrl(await signed());
+      if (!mounted) return _drop(c);              // closed before it was ready: nothing else would stop the page
       StockWindow.testController = c;
-      if (mounted) setState(() => web = c);
+      setState(() => web = c);
     } catch (e) {
+      if (up) _drop(c);
       if (mounted) {
         setState(() => error = 'The chart window needs Microsoft Edge WebView2, which is part of Windows 10 and 11. ($e)');
       }
     }
+  }
+
+  void _drop(WebviewController c) {
+    for (final s in subs) {
+      s.cancel();
+    }
+    subs.clear();
+    c.dispose();
   }
 
   @override

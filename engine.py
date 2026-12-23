@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 
-from ps import cpu                                       # first: no numpy yet, so the thread caps take effect
+from ps import cpu, files                                # first: no numpy yet, so the thread caps take effect
 cpu.cap_threads()
 
 from desktop import APP, data_dir, free_port  # noqa: E402
@@ -81,7 +81,18 @@ def write_private(path, text):
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(text)
-    os.replace(tmp, path)
+    files.replace(tmp, path)                             # the app may be reading it at this moment
+
+
+def open_log(d, limit=5_000_000):
+    """The log file; a large one is put aside (engine.old.log) and a new one started, so it cannot grow for ever."""
+    p = d / "engine.log"
+    try:
+        if p.stat().st_size > limit:
+            os.replace(p, d / "engine.old.log")
+    except OSError:                                      # none yet, or an engine that is running has it open
+        pass
+    return open(p, "a", buffering=1, encoding="utf-8")
 
 
 def main(argv=None):
@@ -100,8 +111,7 @@ def main(argv=None):
     d.mkdir(parents=True, exist_ok=True)
     os.environ["PANCHASUTRA_DATA"] = str(d)
     if getattr(sys, "frozen", False) or not sys.stdout:  # built without a console: keep a log file
-        log = open(d / "engine.log", "a", buffering=1, encoding="utf-8")
-        sys.stdout = sys.stderr = log
+        sys.stdout = sys.stderr = open_log(d)
     from ps import clock                                 # test runs only (PANCHASUTRA_TEST=1): the CPU harness
     for what in clock.install():
         print(f"test run: {what}", flush=True)

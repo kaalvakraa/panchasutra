@@ -7,6 +7,7 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="/polish.css"><script src="/polish.js"></script>
+<script>try { if (location.pathname.endsWith("/lab.html") && !window.__psThemeNow && localStorage.getItem("ml-theme") === "dark") document.documentElement.classList.add("dark"); } catch (e) {}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Swing Lab</title>
 <style>
@@ -140,7 +141,9 @@ table.lb{width:100%;border-collapse:collapse;font-size:11.5px}
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
 const sg = v => v == null ? "–" : (v > 0 ? "+" : "") + v;
-const show = (sym, strat) => window.labShow && window.labShow(sym, strat || "candidate", "1d");
+// inside the dashboard the chart opens over the page; on its own this page has no chart, so the stock window takes its place
+const show = (sym, strat) => window.labShow ? window.labShow(sym, strat || "candidate", "1d") : location.href = "/stock.html?" + new URLSearchParams({sym, strat: strat || "candidate", tf: "1d"});
+addEventListener("message", e => { if (e.origin === location.origin && e.data === "ps-close") mine(); });      // the chart was closed: a setup may be new, changed or gone
 // the user's own trade setups (Pine Script strategies): saved ones with their test over all stocks, and a new one
 async function mine() {
   let d;
@@ -159,7 +162,7 @@ async function mine() {
 let SWD = null, SWC = null, SWH = null, PREV = "";
 
 async function load() {
-  try { SWD = await (await fetch("/api/lab/swing")).json(); } catch (e) { $("verdict").textContent = "The lab is not answering."; return; }
+  try { SWD = await (await fetch("/api/lab/swing")).json(); } catch (e) { $("verdict").textContent = "The lab is not answering."; clearTimeout(load.again); load.again = setTimeout(load, 15000); return; }
   if (SWD.error) { $("verdict").textContent = SWD.error; if (SWD.live) radar(); clearTimeout(load.again); load.again = setTimeout(load, 15000); return; }
   const c = SWD.candidate, m = c.metrics;
   $("badges").innerHTML = [["Stocks", SWD.stocks], ["Trades simulated", (SWD.trades / 1e5).toFixed(1) + " lakh"], ["Strategies tested", 23], ["Working", Object.keys(SWD.strategies).length], ["Cost / round trip", SWD.cost_pct + "%"]]
@@ -276,6 +279,7 @@ function draw() {
 let DRAWQ = 0;
 const redraw = () => { if (!DRAWQ) DRAWQ = requestAnimationFrame(() => { DRAWQ = 0; draw(); }); };
 new ResizeObserver(redraw).observe($("swc"));
+window.addEventListener("ps-theme", redraw);          // light or dark: the drawing holds its colours
 $("swcv").onmousemove = e => {
   if (!SWC || !draw.g) return;
   const [Lp, R, W, n] = draw.g, r = $("swcv").getBoundingClientRect(), mx = e.clientX - r.left, i = Math.max(0, Math.min(n - 1, Math.round((mx - Lp) / (W - Lp - R) * (n - 1))));

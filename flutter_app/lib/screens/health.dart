@@ -349,7 +349,7 @@ class _DataChecks extends StatelessWidget {
               unmapped.take(10).map((x) => x['now'] != null ? '${x['symbol']} (now ${x['now']})' : '${x['symbol']}').join(', '),
             if (renamed.isNotEmpty) 'Renamed: ${renamed.reversed.take(5).map((r) => '${r['old']} to ${r['new']}').join(', ')}',
             if (sym['checked'] is num)
-              'Last checked ${fmtWhen(DateTime.fromMillisecondsSinceEpoch(((sym['checked'] as num) * 1000).round()).toIso8601String())}',
+              'Last checked ${fmtEpoch(sym['checked'])}',
           ].join('. '),
         ),
         line(

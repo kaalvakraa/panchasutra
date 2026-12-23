@@ -70,12 +70,15 @@ class _ScanScreenState extends State<ScanScreen> {
     load();
   }
 
+  int _run = 0;            // counts what was asked for: a late answer for a list you have left is dropped
+
   Future<void> load() async {
     if (!mounted) return;
+    final run = ++_run;
     setState(() => loading = true);
     try {
       final d = await app.engine.get('/api/ps/scan', {'kind': widget.kind, if (scanId != null) 'id': '$scanId'});
-      if (mounted) {
+      if (mounted && run == _run) {
         setState(() {
           data = d;
           error = null;
@@ -86,9 +89,9 @@ class _ScanScreenState extends State<ScanScreen> {
         };
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted && run == _run) setState(() => error = e.toString());
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted && run == _run) setState(() => loading = false);
     }
   }
 
@@ -130,7 +133,7 @@ class _ScanScreenState extends State<ScanScreen> {
     final groups = [for (final g in (data?['filters'] as List?) ?? const []) Map<String, dynamic>.from(g as Map)];
     final history = (data?['history'] as List?) ?? const [];
     final took = s?['took'] is num ? ' · took ${(s!['took'] as num).toStringAsFixed(1)} s' : '';
-    final candle = (s?['candle'] ?? '') != '' ? ' · newest candle ${fmtWhen(s!['candle'])}' : '';
+    final candle = (s?['candle'] ?? '') != '' ? ' · newest candle ${fmtWhen(widget.kind == 'eod' && '${s!['candle']}'.length > 10 ? '${s['candle']}'.substring(0, 10) : s!['candle'])}' : '';      // a daily candle has a day, no time
     final info = s == null ? about : '$about · as of ${fmtScan(s)}$took$candle${(s['source'] ?? '') != '' ? ' · ${s['source']}' : ''}';
     final q = query.trim().toUpperCase();
     // One flat list of rows (filter headings and stocks), built only as they scroll into view.
@@ -753,7 +756,7 @@ class _HitRow extends StatelessWidget {
               if (plan != null)
                 Padding(
                   padding: const EdgeInsets.only(top: Gap.sm),
-                  child: PlanCard(plan, ltp: ltp, onTrade: onTrade),
+                  child: PlanCard(plan, ltp: ltp, onTrade: infoOnly == null ? onTrade : null),
                 ),
               Padding(
                 padding: const EdgeInsets.only(top: Gap.md),

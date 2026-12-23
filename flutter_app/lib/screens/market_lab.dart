@@ -42,6 +42,15 @@ class WebSetup {
   }
 }
 
+/// The Market Lab page to open next time, from an address the viewer went to; null for one that is not to be remembered
+/// (a sign-in link, a chart, another site). The dashboard itself is "/".
+String? labPage(Uri uri) {
+  if (uri.host != '127.0.0.1' && uri.host != 'localhost') return null;
+  if (uri.queryParameters.containsKey('code') || uri.path == '/stock.html') return null;
+  if (uri.path != '/' && !uri.path.endsWith('.html')) return null;
+  return uri.hasQuery ? '${uri.path}?${uri.query}' : uri.path;
+}
+
 class MarketLabScreen extends StatefulWidget {
   const MarketLabScreen({super.key, this.path = '/'});
   final String path;
@@ -91,6 +100,7 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
         if (mounted) setState(() => (canBack = h.canGoBack, canForward = h.canGoForward));
       }));
       subs.add(c.onLoadError.listen((e) {
+        if (e == WebErrorStatus.WebErrorStatusOperationCanceled) return;        // another load took its place (a new theme, Reload)
         if (mounted) setState(() => error = 'The page did not load ($e).');
       }));
       // broker log-in pages open in their own window, as they did in the browser
@@ -99,9 +109,8 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
       // remember the Market Lab page in use, and open on it next time (pages of this app only, never a sign-in link)
       subs.add(c.url.listen((u) {
         final uri = Uri.tryParse(u);
-        if (uri != null && (uri.host == '127.0.0.1' || uri.host == 'localhost') && uri.path.endsWith('.html') && !uri.queryParameters.containsKey('code')) {
-          UiState.set('lab_path', uri.hasQuery ? '${uri.path}?${uri.query}' : uri.path);
-        }
+        final page = uri == null ? null : labPage(uri);
+        if (page != null) UiState.set('lab_path', page);
       }));
       final last = UiState.get<String>('lab_path');
       await c.loadUrl(await app.engine.signedUrl(last != null && last.startsWith('/') && !last.startsWith('//') ? last : widget.path));

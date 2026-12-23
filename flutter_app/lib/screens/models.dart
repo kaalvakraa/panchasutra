@@ -68,7 +68,11 @@ class _ModelsScreenState extends State<ModelsScreen> {
       if (mounted) {
         setState(() => loading = false);
         timer?.cancel();
-        if (shown) timer = Timer(Duration(seconds: busy ? 3 : 60), load);
+        if (view != want) {
+          load();                                   // the other list was chosen meanwhile
+        } else if (shown) {
+          timer = Timer(Duration(seconds: busy ? 3 : 60), load);
+        }
       }
     }
   }

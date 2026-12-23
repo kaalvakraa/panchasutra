@@ -3,6 +3,7 @@ minutes, 5 by default) from 09:15 plus the interval to 15:30 IST on trading days
 the candle that closed on it has sealed, unless intraday scanning is switched off; and the
 EOD scan once after the EOD time (16:15 IST by default). On the first start it downloads the price history the
 filters need, then runs an EOD scan on it so the screen has results straight away."""
+import datetime as dt
 import threading
 import time
 
@@ -174,9 +175,18 @@ def _notify(scan_id, filters, log=print):
         log(f"panchasutra: notifications: {e}")
 
 
+def eod_done(day):
+    """The day's end-of-day scan is saved. One made before the close (you pressed Run now, or the app's first run) read
+    candles that were still forming, so it does not count."""
+    s = S.latest_scan("eod", day.isoformat())
+    if not s or s.get("started") is None:
+        return bool(s)
+    return float(s["started"]) >= dt.datetime.combine(day, dt.time(15, 30), tzinfo=M.IST).timestamp()
+
+
 def _eod_due(now):
     hh, mm = (int(x) for x in SC.settings()["eod_time"].split(":"))
-    return M.is_trading_day(now.date()) and now.hour * 60 + now.minute >= hh * 60 + mm and not S.latest_scan("eod", now.date().isoformat())
+    return M.is_trading_day(now.date()) and now.hour * 60 + now.minute >= hh * 60 + mm and not eod_done(now.date())
 
 
 def priority(u):

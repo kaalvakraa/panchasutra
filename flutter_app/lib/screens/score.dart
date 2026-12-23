@@ -57,12 +57,15 @@ class _ScoreScreenState extends State<ScoreScreen> {
     if (mounted) tradePlaced(context, tr);
   }
 
+  int _run = 0;            // counts what was asked for: a late answer for a list you have left is dropped
+
   Future<void> load() async {
     if (!mounted) return;
+    final run = ++_run;
     setState(() => loading = true);
     try {
       final d = await app.engine.get('/api/ps/score', {'kind': kind});
-      if (mounted) {
+      if (mounted && run == _run) {
         setState(() {
           data = d;
           error = null;
@@ -70,9 +73,9 @@ class _ScoreScreenState extends State<ScoreScreen> {
         live.symbols = [for (final e in (d['top'] as List?) ?? const []) '${(e as Map)['symbol']}'];
       }
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted && run == _run) setState(() => error = e.toString());
     } finally {
-      if (mounted) setState(() => loading = false);
+      if (mounted && run == _run) setState(() => loading = false);
     }
   }
 

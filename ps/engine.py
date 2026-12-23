@@ -182,6 +182,10 @@ def timeframes(flt):
     return {parse(r)[0] for r in refs(flt)}
 
 
+def _plain(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
 def validate(flt, fields):
     """Problems with a definition, as a list of plain sentences (empty when it is fine)."""
     errs = []
@@ -194,13 +198,20 @@ def validate(flt, fields):
                 parse(c["sequence"])
                 if c.get("direction") not in ("rising", "falling"):
                     errs.append("sequence direction must be rising or falling")
+                if not (int(c.get("from", 0)) <= 0 and 1 <= int(c["steps"]) <= 500):
+                    errs.append("a sequence looks back 1 to 500 bars from the latest bar or an earlier one")
                 continue
             parse(c["field"])
             if c.get("op") not in list(OPS) + ["between", "between_incl"] + sorted(CROSS):
                 errs.append(f"unknown op {c.get('op')}")
-            if isinstance(c.get("ref"), str):
-                parse(c["ref"])
-        except (ValueError, KeyError) as e:
+            ref, two = c.get("ref"), c.get("op") in ("between", "between_incl")
+            if isinstance(ref, str) and not two:
+                parse(ref)
+            elif not (isinstance(ref, list) and len(ref) == 2 and all(map(_plain, ref)) if two else _plain(ref)):
+                errs.append(f"'{c['field']}' {c.get('op')} needs " + ("two numbers" if two else "a number or another indicator") + " on its right side")
+            if not _plain(c.get("mult", 1)):
+                errs.append("a multiplier must be a number")
+        except (ValueError, KeyError, TypeError) as e:
             errs.append(str(e))
     from . import indicators as I
     for r in (refs(flt) if not errs else []):

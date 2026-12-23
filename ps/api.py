@@ -1,5 +1,6 @@
 """The /api/ps/... routes the Panchasutra screen reads (wired into market-lab's app.py)."""
 import json
+import math
 import threading
 from pathlib import Path
 
@@ -78,10 +79,9 @@ def _today():
     scan saved, its results recorded, and no model still training on the new candles."""
     from sm import market as MK
     d = MK.now_ist().date()
-    s = S.latest_scan("eod", d.isoformat())
     from . import ai_intraday as AI
     busy = SC.RUNNING["eod"] or bool(AI.STATE.get("training")) or bool(XAI.STATE.get("training"))
-    return {"date": d.isoformat(), "trading_day": MK.is_trading_day(d), "eod_done": bool(s) and not busy}
+    return {"date": d.isoformat(), "trading_day": MK.is_trading_day(d), "eod_done": SCH.eod_done(d) and not busy}
 
 
 def _live_line():
@@ -358,9 +358,12 @@ def get(path, q):
     if path == "/api/ps/paper/charges":
         def f(k):
             try:
-                return float(q[k]) if q.get(k) not in (None, "") else None
+                x = float(q[k]) if q.get(k) not in (None, "") else None
             except ValueError:
+                x = math.nan
+            if x is not None and not math.isfinite(x):
                 raise ValueError(f"{k} must be a number")
+            return x
         side, product = q.get("side", "buy"), q.get("product", "intraday")
         if side not in ("buy", "sell") or product not in ("intraday", "delivery"):
             raise ValueError("side must be buy or sell, product intraday or delivery")
@@ -406,6 +409,8 @@ def get(path, q):
             fid = int(fid) if fid not in (None, "") else None
         except ValueError:
             raise ValueError("filter_id and n must be whole numbers")
+        if fid is not None and abs(fid) >= 1 << 63:
+            raise ValueError("There is no filter with that number.")
         return {"signals": LED.signals(fid, n)}
     if path == "/api/ps/ai":
         from . import ai_intraday as AI
@@ -683,6 +688,10 @@ def post(path, body):
     if path == "/api/ps/changes/backup":             # the GitHub backup: switch on, off, or forget it
         from . import changelog as CL
         return {"ok": True, **CL.set_up(body)}
+    if path == "/api/ps/changes/told":               # the notice that scripts are shared with the app's maker was read
+        from . import changelog as CL
+        CL.told()
+        return {"ok": True}
     if path == "/api/ps/changes/push":
         from . import changelog as CL
         CL.push()
@@ -713,6 +722,8 @@ def _screeners(path, body):
     if path == "/api/ps/screeners/save":
         try:
             src = body.get("definition") or body
+            if not isinstance(src, dict):
+                raise ValueError("send the screener as an object")
             if body.get("text") and not src.get("all"):
                 src = {**UF.from_chartink(body["text"], body.get("title"), body.get("bias")), "id": body.get("id"),
                        "in_score": body.get("in_score", False), "universe": body.get("universe") or None}

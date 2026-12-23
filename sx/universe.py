@@ -12,6 +12,8 @@ import urllib.parse
 import numpy as np
 import pandas as pd
 
+from ps import files
+
 from . import market as M
 
 CLS = M.DATA / "classification.json"
@@ -77,9 +79,18 @@ def _f(x):
         return None
 
 
+def saved_classification():
+    """What was classified so far ({} when there is nothing, or the file was cut short)."""
+    try:
+        d = json.loads(CLS.read_text())
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def build_classification(log=print):
     """NSE classification for every Nifty 500 stock; resumes where it stopped, weekly refresh."""
-    cls = json.loads(CLS.read_text()) if CLS.exists() else {}
+    cls = saved_classification()
     todo = [s for s in U["list"] if s not in cls or time.time() - cls[s].get("fetched", 0) > 7 * 86400]
     for i, s in enumerate(todo):
         try:
@@ -89,10 +100,10 @@ def build_classification(log=print):
             continue
         if i % 25 == 0:
             U["progress"] = f"classifying stocks {len(cls)}/{len(U['list'])}"
-            CLS.write_text(json.dumps(cls))
+            files.write(CLS, json.dumps(cls))
             U["cls"] = dict(cls)
         time.sleep(0.25)
-    CLS.write_text(json.dumps(cls))
+    files.write(CLS, json.dumps(cls))
     U["cls"] = cls
     log(f"classification: {len(cls)} stocks")
 
@@ -104,15 +115,24 @@ def yahoo_daily(y, rng="1y"):
                         index=pd.to_datetime(d["timestamp"], unit="s", utc=True).tz_convert(M.IST).normalize().tz_localize(None)).dropna(subset=["close"])
 
 
+def _read_history(p):
+    """A saved day of price history, or None (none yet, or a file cut short when the app was closed)."""
+    try:
+        return pd.read_pickle(p)
+    except Exception:
+        return None
+
+
 def build_history(log=print):
     """A year of daily bars per stock, stored per day so a restart does not fetch again."""
     day = M.now_ist().date().isoformat()
     p = HIST / f"{day}.pkl"
-    if p.exists():
-        U["hist"] = pd.read_pickle(p)
+    done = _read_history(p)
+    if done is not None:
+        U["hist"] = done
         return
-    old = sorted(HIST.glob("*.pkl"))
-    hist = pd.read_pickle(old[-1]) if old else {}
+    old = [q for q in sorted(HIST.glob("*.pkl")) if q != p]
+    hist = (_read_history(old[-1]) if old else None) or {}
     U["hist"] = hist
     for i, s in enumerate(U["list"]):
         try:
@@ -127,7 +147,9 @@ def build_history(log=print):
             hist["IDX:" + name] = yahoo_daily(y)
         except Exception:
             pass
-    pd.to_pickle(hist, p)
+    tmp = p.with_suffix(".tmp")
+    pd.to_pickle(hist, tmp)
+    files.replace(tmp, p)
     for q in old:
         q.unlink(missing_ok=True)
     U["hist"] = hist

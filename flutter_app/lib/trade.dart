@@ -331,7 +331,7 @@ class _PaperTicketState extends State<PaperTicket> {
   late Map<String, dynamic>? plan = widget.plan;
   late bool suggested = widget.plan != null;
   late String side = '${widget.plan?['side'] ?? 'buy'}';
-  late String product = widget.kind == 'intraday' ? 'intraday' : 'delivery';
+  late String product = widget.kind == 'intraday' || side == 'sell' ? 'intraday' : 'delivery';      // shorts are intraday only
   bool atMarket = false;
 
   /// null: what Paper trading's settings say, until the switch is touched.
@@ -342,6 +342,9 @@ class _PaperTicketState extends State<PaperTicket> {
   String? feedText, error;
   String _previewKey = '';
   bool busy = false;
+
+  /// Something was typed or chosen: a first answer that comes late does not write over it. And one price question at a time.
+  bool _touched = false, _asking = false;
   Timer? _timer;
   late final AppState app = AppScope.read(context);
 
@@ -370,6 +373,7 @@ class _PaperTicketState extends State<PaperTicket> {
     final p = plan;
     if (p == null) return;
     side = '${p['side'] ?? side}';
+    if (side == 'sell') product = 'intraday';
     price.text = _f(p['entry']);
     stop.text = _f(p['stop']);
     target.text = _f(p['target1']);
@@ -378,6 +382,8 @@ class _PaperTicketState extends State<PaperTicket> {
   }
 
   Future<void> _quote({bool first = false}) async {
+    if (_asking) return;
+    _asking = true;
     try {
       final d = await app.engine.get('/api/ps/paper/quote', {'symbol': widget.symbol, 'kind': widget.kind == 'eod' ? 'eod' : 'intraday', 'side': side});
       if (!mounted) return;
@@ -387,7 +393,7 @@ class _PaperTicketState extends State<PaperTicket> {
         trailDefault = d['trail'] != false;
         if (first && plan == null && d['plan'] != null) {
           plan = Map<String, dynamic>.from(d['plan'] as Map);
-          if (suggested || widget.plan == null) {
+          if (suggested || !_touched) {
             suggested = true;
             _usePlan();
           }
@@ -397,8 +403,13 @@ class _PaperTicketState extends State<PaperTicket> {
       _charges();
     } on ApiError catch (e) {
       if (mounted && first) setState(() => error = e.message);
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _asking = false;
+    }
   }
+
+  int? get _qty => int.tryParse(qty.text.replaceAll(',', '').trim());
 
   double? _n(TextEditingController c) => double.tryParse(c.text.replaceAll(',', '').trim());
 
@@ -406,7 +417,7 @@ class _PaperTicketState extends State<PaperTicket> {
   Future<void> _charges() async {
     final ltp = quote?['ltp'] as num?;
     final entry = atMarket ? ltp?.toDouble() : _n(price);
-    final q = int.tryParse(qty.text.trim()) ?? 0;
+    final q = _qty ?? 0;
     if (entry == null || q <= 0) return;
     final args = {'side': side, 'product': product, 'qty': '$q', 'entry': entry.toStringAsFixed(2),
                   if (_n(stop) != null) 'stop': '${_n(stop)}', if (_n(target) != null) 'target': '${_n(target)}'};
@@ -435,7 +446,7 @@ class _PaperTicketState extends State<PaperTicket> {
       error = null;
     });
     try {
-      final q = int.tryParse(qty.text.trim());
+      final q = _qty;
       final body = <String, dynamic>{
         'symbol': widget.symbol,
         'side': side,
@@ -464,7 +475,7 @@ class _PaperTicketState extends State<PaperTicket> {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final ltp = quote?['ltp'] as num?;
-    final p = _n(price), s = _n(stop), tg = _n(target), q = int.tryParse(qty.text.trim()) ?? 0;
+    final p = _n(price), s = _n(stop), tg = _n(target), q = _qty ?? 0;
     final entry = atMarket ? ltp?.toDouble() : p;
     final risk = (entry != null && s != null) ? (entry - s).abs() * q : null;
     final reward = (entry != null && tg != null) ? (tg - entry).abs() * q : null;
@@ -487,6 +498,7 @@ class _PaperTicketState extends State<PaperTicket> {
             inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
             decoration: InputDecoration(labelText: label, helperText: helper, prefixText: c == qty ? null : '₹ '),
             onChanged: (_) {
+              _touched = true;
               setState(() => suggested = false);
               _charges();
             },
@@ -534,6 +546,7 @@ class _PaperTicketState extends State<PaperTicket> {
                   showSelectedIcon: false,
                   onSelectionChanged: (v) => setState(() {
                     side = v.first;
+                    _touched = true;
                     suggested = false;
                     if (side == 'sell') product = 'intraday';
                   }),
@@ -571,6 +584,7 @@ class _PaperTicketState extends State<PaperTicket> {
               subtitle: const Text('Otherwise the order waits until the price reaches your entry'),
               onChanged: (v) => setState(() {
                 atMarket = v ?? false;
+                _touched = true;
                 suggested = false;
               }),
             ),
@@ -629,7 +643,7 @@ void tradePlaced(BuildContext context, Map<String, dynamic>? tr) {
   final what = '${sideWord('${tr['side']}')} ${tr['qty']} ${tr['symbol']}';
   final msg = tr['status'] == 'open'
       ? 'Paper trade placed: $what at ₹${fmtNum(tr['fill_price'])}. See it in Paper trading.'
-      : 'Paper order waiting: $what when the price reaches ₹${fmtNum(tr['price'])}. See it in Paper trading.';
+      : 'Paper order waiting: $what when ${tr['price'] == null ? 'a live price arrives' : 'the price reaches ₹${fmtNum(tr['price'])}'}. See it in Paper trading.';
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
 }
 

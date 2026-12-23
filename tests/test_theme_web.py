@@ -36,3 +36,29 @@ def test_every_page_loads_the_theme_helpers_first():
         assert first and "polish.js" in first.group(0), page.name
     js = (WEB / "polish.js").read_text(encoding="utf-8")
     assert "window.CV" in js and "window.__psTheme" in js
+
+
+PARTS = ("smart.html", "sector.html", "lab.html")          # index.html puts each of these in a shadow root of its own
+
+
+def test_a_click_seen_from_the_whole_page_is_not_looked_up_from_its_target():
+    """Outside a part, an event's target is the part's host: target.closest(".search") never finds anything there."""
+    for name in PARTS:
+        s = (WEB / name).read_text(encoding="utf-8")
+        for m in re.finditer(r"^(?:document|window)?\.?addEventListener\((.*)$", s, re.M):
+            assert "e.target.closest" not in m.group(1), f"{name}: {m.group(0)[:120]}"
+
+
+def test_a_part_opened_on_its_own_still_opens_charts():
+    lab = (WEB / "lab.html").read_text(encoding="utf-8")
+    assert "window.labShow ? window.labShow(" in lab and '"/stock.html?"' in lab
+    for name in ("smart.html", "sector.html"):              # both charts' lists offer your own setups
+        assert "Add custom trade (Pine Script)" in (WEB / name).read_text(encoding="utf-8"), name
+
+
+def test_what_a_part_puts_over_the_page_carries_its_own_look():
+    css = (WEB / "polish.css").read_text(encoding="utf-8")
+    for name in PARTS:
+        s = (WEB / name).read_text(encoding="utf-8")
+        if "document.body.appendChild(" in s:
+            assert "#fullchart" in css and 'w.id = "fullchart"' in s and "w.style.cssText" in s, name

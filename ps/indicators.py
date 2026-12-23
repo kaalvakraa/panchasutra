@@ -252,6 +252,7 @@ PARAMS = {
 }
 _PARAM_RE = _re.compile(r"^(" + "|".join(sorted(PARAMS, key=len, reverse=True)) + r")(.*)$")
 MAX_LEN = 500
+FRACTION = {"supertrend": 1, "bbu": 1, "bbl": 1}      # which setting may have a decimal part: the multiplier
 
 
 def _n(s):
@@ -271,6 +272,8 @@ def parse_param(field):
     g = list(mm.groups())
     src = g.pop(0) if kind in ("sma", "ema", "wma") else None
     nums = [_n(x) for x in g]
+    if any(isinstance(v, float) and i != FRACTION.get(kind) for i, v in enumerate(nums)):
+        return None                                  # a number of bars is a whole number
     if any((isinstance(v, int) and not 1 <= v <= MAX_LEN) or (isinstance(v, float) and not 0 < v <= 50) for v in nums):
         return None
     return kind, src, nums

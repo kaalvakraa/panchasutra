@@ -124,6 +124,48 @@ String fmtScan(Map scan) {
   return '${fmtWhen(asOf)} close, scanned ${sameDay ? ran.substring(ran.indexOf(', ') + 2) : ran}';
 }
 
+/// Calls [onShow] each time the section it is on comes back to the front (the sections are kept, so nothing else tells
+/// a card that what it read earlier may have changed on another section).
+mixin ReadsOnShow<T extends StatefulWidget> on State<T> {
+  bool? _wasOn;
+
+  void onShow();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final on = TickerMode.valuesOf(context).enabled;
+    if (on && _wasOn == false) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) onShow();
+      });
+    }
+    _wasOn = on;
+  }
+}
+
+/// Keeps [things] (a dialog's text controllers) until the dialog has really gone: its boxes still use them while it fades out.
+class Owns extends StatefulWidget {
+  const Owns(this.things, {super.key, required this.child});
+  final List<ChangeNotifier> things;
+  final Widget child;
+  @override
+  State<Owns> createState() => _OwnsState();
+}
+
+class _OwnsState extends State<Owns> {
+  @override
+  void dispose() {
+    for (final x in widget.things) {
+      x.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 Future<void> openLink(String url) async {
   final u = Uri.tryParse(url);
   if (u != null && (u.scheme == 'https' || u.scheme == 'http')) {

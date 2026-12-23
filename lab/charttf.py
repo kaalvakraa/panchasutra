@@ -8,6 +8,7 @@ anchored to the NSE session that opens at 09:15 IST, the way trading terminals d
     4h  from 60m candles  09:15, 13:15
 
 A candle is only built from the candles inside it, so a gap stays a gap."""
+import urllib.error
 import urllib.parse
 
 import pandas as pd
@@ -65,7 +66,12 @@ def yahoo(ysym, tf, get_json):
     """(candles DataFrame indexed by UTC time, Yahoo's meta) for one Yahoo symbol and timeframe."""
     tf = norm(tf)
     interval, rng, rule, _ = TFS[tf]
-    d = get_json(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(ysym)}?interval={interval}&range={rng}")["chart"]["result"][0]
+    try:
+        d = get_json(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(ysym)}?interval={interval}&range={rng}")["chart"]["result"][0]
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+        raise LookupError(f"No prices were found for {ysym.removesuffix('.NS')}. Check the symbol; a newly listed stock can take a day or two to appear.") from None
     o = d["indicators"]["quote"][0]
     df = pd.DataFrame({k: o[k] for k in ("open", "high", "low", "close", "volume")},
                       index=pd.to_datetime(d["timestamp"], unit="s", utc=True)).dropna(subset=["open", "high", "low", "close"])

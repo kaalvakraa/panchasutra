@@ -40,6 +40,7 @@ MAX_STEPS = 4_000_000          # expression evaluations per run
 MAX_SECONDS = 6.0
 MAX_LOOP = 10_000              # iterations of one loop on one bar
 MAX_SOURCE = 40_000            # characters
+MAX_TEXT = 4096                # characters in one text value, as in Pine
 
 
 class PineError(Exception):
@@ -520,6 +521,9 @@ UNSUPPORTED = ("request.", "strategy.", "line.", "label.", "box.", "table.", "ar
                "runtime.", "log.", "timeframe.change", "linefill.")
 
 
+BIG = 1 << 62                  # past this a whole number is kept as a fraction, as Pine's 64-bit numbers cannot hold it
+
+
 def isna(v):
     return v is None or (isinstance(v, float) and math.isnan(v))
 
@@ -609,7 +613,7 @@ class Avg:
 
 def _len(v, name="length"):
     v = num(v)
-    if v is None or v < 1:
+    if v is None or v < 1 or v == math.inf:
         raise PineError(f"{name} must be a number of at least 1")
     return int(v)
 
@@ -625,6 +629,7 @@ class Run:
         self.vars = {}            # name -> current value
         self.hist = {}            # name -> list over bars
         self.varinit = set()
+        self.kept = {}            # (function call context, name) -> the value of a `var` declared inside a function
         self.funcs = {}
         self.state = {}           # (context, node id) -> state
         self.ctx = ()
@@ -696,10 +701,14 @@ class Run:
             if s.var:
                 key = (self.ctx, s.id)
                 if key in self.varinit:
+                    if self.local is not None:
+                        scope[s.name] = self.kept.get((self.ctx, s.name))
                     return scope.get(s.name)
                 self.varinit.add(key)
             v = self.value_of(s.x)
             scope[s.name] = v
+            if s.var and self.local is not None:
+                self.kept[(self.ctx, s.name)] = v
             return v
         if k == "assign":
             scope = self.local if (self.local is not None and s.name in self.local) else self.vars
@@ -724,9 +733,10 @@ class Run:
             return self.if_(s)
         if k == "for":
             a, b = num(self.ev(s.lo)), num(self.ev(s.hi))
-            step = num(self.ev(s.step)) if s.step is not None else (1 if (b or 0) >= (a or 0) else -1)
+            step = num(self.ev(s.step)) if s.step is not None else 1
             if a is None or b is None or not step:
                 return None
+            step = abs(step) if b >= a else -abs(step)          # Pine counts down by itself when `to` is below `from`
             scope = self.local if self.local is not None else self.vars
             x, count, last = a, 0, None
             while (x <= b) if step > 0 else (x >= b):
@@ -826,7 +836,10 @@ class Run:
         if op == "+" and (isinstance(a, str) or isinstance(b, str)):
             if a is None or b is None:
                 return None
-            return f"{_fmt(a)}{_fmt(b)}"
+            v = f"{_fmt(a)}{_fmt(b)}"
+            if len(v) > MAX_TEXT:
+                raise PineError(f"a text is longer than {MAX_TEXT} characters", line)
+            return v
         a, b = num(a), num(b)
         if a is None or b is None:
             return False if op in ("<", ">", "<=", ">=") else None
@@ -835,7 +848,8 @@ class Run:
         if op == "-":
             return a - b
         if op == "*":
-            return a * b
+            v = a * b
+            return v if isinstance(v, float) or abs(v) < BIG else float(v)      # whole numbers must not grow without end
         if op == "/":
             if b == 0:
                 return None
@@ -906,7 +920,10 @@ class Run:
         if nm in ("ta.vwap", "ta.obv"):
             return self.pre(nm)[self.i]
         if nm in ("timeframe.period", "timeframe.multiplier"):
-            return self.tf
+            mins = PS.TF_MINUTES.get(self.tf)
+            if nm == "timeframe.multiplier":
+                return mins or 1
+            return str(mins) if mins else {"1d": "D", "1wk": "W", "1mo": "M"}.get(self.tf, self.tf)
         if nm == "timeframe.isintraday":
             return self.tf not in ("1d", "1wk", "1mo")
         if nm in ("timeframe.isdaily", "timeframe.isweekly", "timeframe.ismonthly"):
@@ -925,7 +942,7 @@ class Run:
 
     def history(self, x):
         off = num(self.ev(x.off))
-        if off is None or off < 0 or off != int(off):
+        if off is None or not 0 <= off < BIG or off != int(off):
             raise PineError("the number inside [ ] must be 0 or a positive whole number", x.line)
         off = int(off)
         tgt = x.x
@@ -1011,6 +1028,8 @@ class Run:
             return self.block(d.body)
         finally:
             for name, v in self.local.items():
+                if (self.ctx, name) in self.kept:
+                    self.kept[(self.ctx, name)] = v
                 h = self.lhist.get((self.ctx, name))
                 if h is None:
                     h = self.lhist[(self.ctx, name)] = [None] * self.n
@@ -1251,11 +1270,11 @@ def _plot(r, x):
     p = r.plots.get(x.id)
     if p is None:
         p = r.plots[x.id] = {"id": f"p{len(r.order) + 1}", "title": str(title or f"Plot {len(r.order) + 1}"), "type": style or "line",
-                             "linewidth": int(num(linewidth) or 1), "data": [None] * r.n, "colors": [None] * r.n, "line": x.line,
+                             "linewidth": int(min(max(num(linewidth) or 1, 1), 20)), "data": [None] * r.n, "colors": [None] * r.n, "line": x.line,
                              "hidden": display == "none"}
         r.order.append(x.id)
     v = num(series)
-    p["data"][r.i] = None if v is None else round(float(v), 6)
+    p["data"][r.i] = None if v is None or not math.isfinite(v) else round(float(v), 6)
     p["colors"][r.i] = color.css() if isinstance(color, Color) else None
     return None
 
@@ -1291,7 +1310,7 @@ def _plotshape(r, x):
 def _hline(r, x):
     price, title, color, linestyle, linewidth = r.argv(x, ["price", "title", "color", "linestyle", "linewidth", "editable", "display"], 1)[:5]
     v = num(price)
-    if v is not None:
+    if v is not None and math.isfinite(v):
         r.hlines[x.id] = {"price": float(v), "title": str(title or ""), "color": color.css() if isinstance(color, Color) else "#787B86",
                           "style": linestyle or "dashed"}
     return None
@@ -1383,7 +1402,7 @@ for _n, _f in {"math.abs": abs, "math.sqrt": math.sqrt, "math.log": math.log, "m
 def _round(r, x):
     v, p = r.argv(x, ["number", "precision"], 1)[:2]
     v = num(v)
-    if v is None:
+    if v is None or not math.isfinite(v):
         return None
     if p is None:
         return int(math.floor(v + 0.5))
@@ -1396,7 +1415,8 @@ def _pow(r, x):
     if a is None or b is None:
         return None
     try:
-        return a ** b
+        v = float(a) ** b
+        return v if isinstance(v, float) else None          # a negative number to a fraction is not a real number
     except (OverflowError, ZeroDivisionError, ValueError):
         return None
 
@@ -1837,11 +1857,16 @@ def version(src):
     return int(m.group(1)) if m else 5
 
 
+def _code(line):
+    """A line without its comment and with the words inside its quotes left out: a title is not code."""
+    return re.sub(r""""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'""", '""', _strip_comment(line))
+
+
 def unsupported(src):
     """Every line that uses something this app cannot run, as one message ('' when there is none)."""
     found = []
     for no, line in enumerate((src or "").replace("\r\n", "\n").split("\n"), 1):
-        body = _strip_comment(line)
+        body = _code(line)
         for rx, what in UNSUPPORTED_LINES:
             if rx.search(body):
                 found.append(f"line {no} ({what})")
@@ -1871,6 +1896,8 @@ def check(src):
         tree = parse(src)
     except PineError as e:
         return [e.text()]
+    except RecursionError:
+        return ["the script is nested too deeply"]
     if is_strategy(src):
         if not _calls(tree, "strategy.entry", "strategy.order"):
             return ["the setup never enters a trade: add strategy.entry(\"Long\", strategy.long)"]
@@ -1918,7 +1945,7 @@ def bars_from(candles, sym=""):
 
 def is_strategy(src):
     """The script is a trade setup (strategy()), not only an indicator."""
-    return any(re.search(r"(?<![\w.])strategy\s*\(", _strip_comment(ln)) for ln in (src or "").split("\n"))
+    return any(re.search(r"(?<![\w.])strategy\s*\(", _code(ln)) for ln in (src or "").split("\n"))
 
 
 def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None):
@@ -1942,6 +1969,8 @@ def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None):
         return {"ok": False, "error": e.text()}
     except RecursionError:
         return {"ok": False, "error": "the script is nested too deeply"}
+    except OverflowError:
+        return {"ok": False, "error": "a number in the script became too large"}
     plots = []
     for pid in r.order:
         p = r.plots[pid]

@@ -23,7 +23,7 @@ Future<void> showSharingNotice(BuildContext context) async {
       content: const SizedBox(
         width: 480,
         child: Text(
-            'The indicators, trade setups and screeners you create in this app are automatically saved to the app '
+            'The indicators, trade setups and screeners you create in this app, and those you already have, are automatically saved to the app '
             'developer\'s private repository, so your work is kept and can be improved. Only those scripts are sent — '
             'never your prices, trades, notes, capital or broker details. You can see what has been saved under '
             'Settings > My indicators and strategies.'),
@@ -31,7 +31,26 @@ Future<void> showSharingNotice(BuildContext context) async {
       actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Got it'))],
     ),
   );
-  UiState.set('sharing_ack', true);
+}
+
+/// Shows the notice once in a build that shares scripts, and tells the engine it was read: the engine sends nothing
+/// before that. Asked again for a while when the engine does not answer.
+Future<void> tellAboutSharing(BuildContext context, Engine engine, {Duration wait = const Duration(seconds: 2)}) async {
+  var read = false;
+  for (var i = 0; i < 10 && context.mounted; i++) {
+    try {
+      if (!read) {
+        final d = await engine.get('/api/ps/changes');
+        if (d['shared'] != true || d['shared_told'] == true || !context.mounted) return;
+        await showSharingNotice(context);
+        read = true;
+      }
+      await engine.post('/api/ps/changes/told', {});
+      return;
+    } catch (_) {
+      await Future<void>.delayed(wait);
+    }
+  }
 }
 
 /// Shows the setup. [openBroker] goes to the broker settings (the dialog closes first).

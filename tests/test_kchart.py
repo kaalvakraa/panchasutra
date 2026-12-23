@@ -133,3 +133,70 @@ def test_the_tools_and_candle_kinds_the_page_offers_can_be_saved():
     assert set(re.findall(r'"(\w+)"', re.search(r"const TOOLS = \[(.*?)\]", page)[1])) == set(CP.TOOLS)
     kinds = re.search(r"const types = \[(.*?)\];", (WEB / "studies.js").read_text(encoding="utf-8"))[1]
     assert set(re.findall(r'\["(\w+)",', kinds)) == set(CP.TYPES)
+
+
+NOTES = r"""
+const fs = require("fs"), src = fs.readFileSync(process.argv[1], "utf8");
+const el = {}, $ = id => el[id] = el[id] || {value: "", textContent: "", className: "", innerHTML: "", on: {}, addEventListener(t, f) { this.on[t] = f; }};
+const sent = [], kept = {B: {side: "long", buy: 10, target: 12, stop: 9, text: "note of B"}}, left = {};
+const jget = async u => kept[decodeURIComponent(u.split("symbol=")[1])] || {};
+const jpost = async (path, body, last) => { sent.push([body.symbol, body.text, body.buy, !!last]); return {ok: true}; };
+const addEventListener = (t, f) => { left[t] = f; }, KC = {ready: false}, rrbar = () => "", CV = x => x;
+let MSYM = "A", DRAWN = null, TR = null;
+const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
+eval(cut("const num = ", "const money") + cut("let PLAN = ", '$("pfill").onclick') + ";(" + async function () {
+  const wait = ms => new Promise(r => setTimeout(r, ms)), type = (id, v) => { $(id).value = v; $(id).on.input(); };
+  await planLoad();
+  type("pnote", "an idea about A"); type("pbuy", "1,235.50");
+  MSYM = "B"; await planLoad(); await wait(900);              // another stock before the pause is over
+  const shown = $("pnote").value;
+  type("pnote", "about B"); left.pagehide(); await wait(900); // the window closes before the pause is over
+  console.log(JSON.stringify({sent, shown}));
+} + ")()");
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node to run the chart's own code")
+def test_a_note_is_kept_for_the_stock_it_was_typed_on():
+    r = node(NOTES, WEB / "stockwin.js")
+    assert r["sent"] == [["A", "an idea about A", 1235.5, False], ["B", "about B", 10, True]]      # once each, B's own never overwritten
+    assert r["shown"] == "note of B"
+
+
+def test_only_the_chart_asked_for_last_is_drawn():
+    for page, fn in (("stock.html", "loadChart"), ("smart.html", "loadChart"), ("sector.html", "mload")):
+        s = (WEB / page).read_text(encoding="utf-8")
+        body = s[s.index(f"async function {fn}()"):]
+        body = body[:body.index("\n}\n")]
+        assert body.index("++LSEQ") < body.index("await fetch") < body.index("seq !== LSEQ") < body.index("MD = d;"), page
+        assert "MD = null" in body, page                                       # an error leaves no other stock's candles on show
+
+
+EARLY = r"""
+const fs = require("fs"), src = fs.readFileSync(process.argv[1], "utf8");
+const el = {}, $ = id => el[id] = el[id] || {value: "", textContent: "", className: "", innerHTML: "", disabled: false, on: {}, addEventListener(t, f) { this.on[t] = f; }};
+const sent = [], said = [], loaded = []; let up = false, drew = null;
+const jget = async u => { if (!up) throw 1; return u.includes("drawings") ? {items: ["saved"]} : {text: "the saved note"}; };
+const jpost = async (path, body) => { sent.push(path); return {ok: true}; };
+const addEventListener = () => {}, rrbar = () => "", CV = x => x, toolbar = () => {}, toast = t => said.push(t), HIDDEN = false;
+const KC = {ready: false, onDraw: f => { drew = f; }, drawLoad: i => loaded.push(...i)}, setTimeout = (f, ms) => globalThis.setTimeout(f, ms / 20);
+let MSYM = "A", TR = null, DSAVE = 0, DRAWN = null, DRAWN_OK = null;
+const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
+eval(cut("const num = ", "const money") + cut("KC.onDraw(", "const candlesForRun") + cut("let PLAN = ", '$("pfill").onclick') + ";(" + async function () {
+  const wait = ms => new Promise(r => globalThis.setTimeout(r, ms));
+  planLoad(); drawingsLoad("A"); await wait(60);
+  const shut = $("pnote").disabled; drew(["new"]); await wait(60);
+  const early = sent.length;
+  up = true; await wait(400);
+  drew(["saved", "new"]); await wait(60);
+  console.log(JSON.stringify({shut, early, said: said.length, loaded, open: !$("pnote").disabled, note: $("pnote").value, sent}));
+} + ")()");
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node to run the chart's own code")
+def test_saved_notes_and_drawings_are_never_replaced_before_they_were_read():
+    r = node(EARLY, WEB / "stockwin.js")
+    assert r["shut"] and r["early"] == 0 and r["said"] == 1                        # the engine did not answer yet: nothing is written
+    assert r["open"] and r["note"] == "the saved note" and r["loaded"] == ["saved"]     # asked again until it did
+    assert r["sent"] == ["/api/ps/chart/drawings"]

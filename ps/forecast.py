@@ -29,6 +29,7 @@ from lab import trail as TRAIL
 from sm import market as M
 
 from . import data as D
+from . import files
 from . import xai as X
 
 FILE = D.DIR / "forecast.json"
@@ -211,9 +212,7 @@ def train(symbols=None, loader=None, log=print, blocks=BLOCKS, block=BLOCK):
         models = _fit(f, known, place, tick)
         out = {"version": VERSION, "features": NAMES, "trained": M.now_ist().isoformat(timespec="seconds"), "stocks": p["close"].shape[1], "days": n_days,
                "rows": int(known.sum()), "last_day": names[-1], "record": _record(rows), "models": models}
-        tmp = FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(out), encoding="utf-8")
-        tmp.replace(FILE)
+        files.write(FILE, json.dumps(out))
         _MODEL.update(m=None, mtime=None)
         _TODAY.update(key=None, d=None)
         log(f"panchasutra: 5-day model trained on {out['stocks']} stocks; record {({k: v for k, v in (out['record'] or {}).items() if k not in ('curve', 'blocks')})}")

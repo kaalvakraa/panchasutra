@@ -158,6 +158,8 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
     return '${o.tf}.$field${o.offset != 0 ? '[${o.offset}]' : ''}';
   }
 
+  static String _plain(num v) => v == v.roundToDouble() ? '${v.toInt()}' : '$v';       // Supertrend(10, 2.5), not (10, 3)
+
   String label(Operand o) {
     final tf = (cat?['timeframes'] as List? ?? const []).cast<Map>().where((t) => t['key'] == o.tf).firstOrNull?['label'] ?? o.tf;
     final ind = indicator(o.kind);
@@ -169,7 +171,7 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
       var k = 0;
       final args = [
         for (final p in ps)
-          if (p['type'] == 'source') o.source ?? '${p['default']}' else fmtNum((k < o.nums.length ? o.nums[k++] : p['default']) as num, 0),
+          if (p['type'] == 'source') o.source ?? '${p['default']}' else _plain((k < o.nums.length ? o.nums[k++] : p['default']) as num),
       ];
       what = '${ind['label']}${args.isEmpty ? '' : '(${args.join(', ')})'}';
     }
@@ -603,6 +605,7 @@ class _OperandEditor extends StatelessWidget {
                   return Tooltip(
                     message: '${p['name']}',
                     child: _NumField(
+                      key: ValueKey('${o.kind}/${p['name']}'),          // another indicator: its own numbers, not the last one's
                       o.nums[i].toDouble(),
                       width: 64,
                       label: '${p['name']}',
@@ -623,7 +626,7 @@ class _OperandEditor extends StatelessWidget {
 }
 
 class _NumField extends StatefulWidget {
-  const _NumField(this.value, {required this.onChanged, this.width = 90, this.label, this.integer = false});
+  const _NumField(this.value, {super.key, required this.onChanged, this.width = 90, this.label, this.integer = false});
   final double value;
   final double width;
   final String? label;
@@ -652,7 +655,7 @@ class _NumFieldState extends State<_NumField> {
       keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
       decoration: InputDecoration(isDense: true, labelText: widget.label, border: const OutlineInputBorder()),
       onChanged: (s) {
-        final v = double.tryParse(s.trim());
+        final v = double.tryParse(s.replaceAll(',', '').trim());
         if (v != null) widget.onChanged(v);
       },
     ),

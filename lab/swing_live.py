@@ -113,7 +113,8 @@ def trades_for(sym, strat=None, exit_mode=None, nifty=None):
     rs = [x["R"] for x in closed]
     state = setup_state(f) if strat == CAND["strat"] else None
     if state is not None and out and out[-1]["status"] in ("SIGNAL", "OPEN"):
-        state = {**state, "state": out[-1]["status"], **{k: out[-1][k] for k in ("p_in", "stop", "target")}}
+        more = ("trail", "trail_note") if exit_mode == "smart" and "trail" in out[-1] else ()
+        state = {**state, "state": out[-1]["status"], **{k: out[-1][k] for k in ("p_in", "stop", "target", *more)}}
     return {"sym": sym, "tf": "1d", "state": state, "days_held": [x["days"] for x in closed], "strat": strat, "exit": exit_mode, "exit_name": EXIT_NAMES[exit_mode], "swing": True,
             "candidate": strat == CAND["strat"] and exit_mode == CAND["exit"], "cost_pct": round(S.COST * 100, 3), "trades": out,
             "summary": {"n": len(rs), "win": round(100 * np.mean([x > 0 for x in rs]), 1) if rs else None,
@@ -327,4 +328,7 @@ def run(log=print):
                 build(log)
         except Exception as e:
             log(f"swing scan error: {e}")
-        DEMAND.wait(300)
+        if DEMAND.wanted():
+            time.sleep(60)              # wait() returns at once while Market Lab is looked at: this loop must still rest
+        else:
+            DEMAND.wait(300)

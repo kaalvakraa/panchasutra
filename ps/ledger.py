@@ -146,12 +146,25 @@ def _bars(sym, tf):
     return D._load(sym, tf)
 
 
-def _after_signal(daily, day):
-    """Daily bars after the signal's day, oldest first."""
+def _after_signal(daily, day, now=None):
+    """Finished daily bars after the signal's day, oldest first: today's counts once the market has shut, because an
+    outcome is never changed once it is written."""
     if daily is None or not len(daily):
         return daily
+    now = now or M.now_ist()
     idx = pd.DatetimeIndex([t.date() for t in daily.index])
-    return daily[idx > pd.Timestamp(day)]
+    done = idx <= pd.Timestamp(now.date()) if now.hour * 60 + now.minute >= 15 * 60 + 30 else idx < pd.Timestamp(now.date())
+    return daily[(idx > pd.Timestamp(day)) & done]
+
+
+def _started_at(side, entry, bars):
+    """The price a plan was entered at: its entry, or the open of the bar that opened past it (as in play)."""
+    buy = side == "long"
+    for _, b in bars.iterrows():
+        o, h, l = (float(b.get(k, b["close"])) for k in ("open", "high", "low"))
+        if (h >= entry) if buy else (l <= entry):
+            return max(o, entry) if buy else min(o, entry)
+    return entry
 
 
 def play(side, entry, stop, target, bars, square_off=None):
@@ -210,28 +223,29 @@ def _resolve_plan(s, today, now):
         if not len(day_bars):
             return None
         res, px, t = play(s["direction"], s["entry"], s["stop"], s["target"], day_bars, square_off=SQUARE_OFF)
-        product = "intraday"
+        product, bars = "intraday", day_bars
     else:
-        after = _after_signal(_bars(s["symbol"], "1d"), s["day"])
+        after = _after_signal(_bars(s["symbol"], "1d"), s["day"], now)
         if after is None or not len(after):
             return None
         res, px, t = play(s["direction"], s["entry"], s["stop"], s["target"], after.iloc[:PLAN_DAYS])
         if res in (None, "time") and len(after) < PLAN_DAYS:
             return None                                        # still running, or may still start
-        product = "delivery"
+        product, bars = "delivery", after
     if res is None:
         return {"result": "not started", "r": None, "exit_price": None, "exit_time": None, "costs": 0.0}
     from . import costs as COST
     sgn = 1 if s["direction"] == "long" else -1
     qty = s["qty"] or max(int(100000 // s["entry"]), 1)
-    buy_v, sell_v = (s["entry"] * qty, px * qty) if sgn > 0 else (px * qty, s["entry"] * qty)
+    at = _started_at(s["direction"], s["entry"], bars)
+    buy_v, sell_v = (at * qty, px * qty) if sgn > 0 else (px * qty, at * qty)
     ch = COST.charges(product, buy_v, sell_v)["total"]
-    r = (sgn * (px - s["entry"]) * qty - ch) / (risk * qty)
+    r = (sgn * (px - at) * qty - ch) / (risk * qty)
     return {"result": res, "r": round(r, 3), "exit_price": round(px, 2), "exit_time": str(t), "costs": round(ch, 2)}
 
 
-def _resolve_days(s, n):
-    after = _after_signal(_bars(s["symbol"], "1d"), s["day"])
+def _resolve_days(s, n, now=None):
+    after = _after_signal(_bars(s["symbol"], "1d"), s["day"], now)
     if after is None or len(after) < n or not s["price"]:
         return None
     w = after.iloc[:n]
@@ -266,7 +280,7 @@ def resolve(today=None, now=None, limit=5000):
     stamp = now.isoformat(timespec="seconds")
     for s in todo:
         done = have.get(s["id"], set())
-        jobs = [("plan", lambda s=s: _resolve_plan(s, today, now))] + [(f"{n}d", lambda s=s, n=n: _resolve_days(s, n)) for n in HORIZONS]
+        jobs = [("plan", lambda s=s: _resolve_plan(s, today, now))] + [(f"{n}d", lambda s=s, n=n: _resolve_days(s, n, now)) for n in HORIZONS]
         for hz, fn in jobs:
             if hz in done:
                 continue

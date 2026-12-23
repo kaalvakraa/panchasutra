@@ -26,10 +26,21 @@ class _FiltersScreenState extends State<FiltersScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => load());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      app.scansDone.addListener(load);          // a scan finished (last hits, records) or a filter's timeframe was changed
+      load();
+    });
+  }
+
+  @override
+  void dispose() {
+    app.scansDone.removeListener(load);
+    super.dispose();
   }
 
   Future<void> load() async {
+    if (!mounted) return;
     setState(() => loading = true);
     try {
       final d = await app.engine.get('/api/ps/filters');

@@ -15,6 +15,7 @@ What travels: only the scripts and a random per-install id. Never a name, email,
 Set GITHUB_TOKEN in the host's own secret store, never on a command line that is logged, and never in this repository.
 """
 import base64
+import hashlib
 import json
 import os
 import re
@@ -26,7 +27,8 @@ API = "https://api.github.com"
 KINDS = {"strategy": ("strategies", "pine"), "indicator": ("indicators", "pine"), "screener": ("screeners", "json")}
 MAX_CHANGES = 200
 MAX_BODY = 2 * 1024 * 1024
-_REPO_PRIVATE = {}                                                   # repo -> True once checked, so we ask GitHub once
+PRIVATE_FOR = 600                                                    # seconds a "yes, it is private" from GitHub is trusted
+_REPO_PRIVATE = {}                                                   # repo -> when GitHub last said it is private
 
 
 def _gh(method, path, token, body=None):
@@ -61,15 +63,18 @@ def _put(gh, repo, token, path, text, message):
         if have.get("sha"):
             gh("DELETE", f"/repos/{repo}/contents/{path}", token, {"message": message, "sha": have["sha"]})
         return
-    body = {"message": message, "content": base64.b64encode(text.encode("utf-8")).decode()}
+    raw = text.encode("utf-8")
+    if have.get("sha") == hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest():
+        return                                                       # already there: a post sent again after a lost answer
+    body = {"message": message, "content": base64.b64encode(raw).decode()}
     if have.get("sha"):
         body["sha"] = have["sha"]
     gh("PUT", f"/repos/{repo}/contents/{path}", token, body)
 
 
 def _valid(e):
-    return (isinstance(e, dict) and e.get("kind") in KINDS and e.get("action") in ("added", "changed", "deleted")
-            and isinstance(e.get("name"), str) and e.get("name").strip()
+    return (isinstance(e, dict) and isinstance(e.get("kind"), str) and e["kind"] in KINDS and e.get("action") in ("added", "changed", "deleted")
+            and isinstance(e.get("name"), str) and isinstance(e.get("was", ""), str)
             and (e.get("action") == "deleted" or isinstance(e.get("content"), str)))
 
 
@@ -83,22 +88,29 @@ def handle(payload, *, gh, repo, token):
     if not isinstance(changes, list) or not changes:
         return 400, {"error": "no changes"}
     if len(changes) > MAX_CHANGES or any(not _valid(e) for e in changes):
-        return 400, {"error": "a change is missing fields or there are too many"}
-    if repo not in _REPO_PRIVATE:
+        return 400, {"error": "a change is missing fields or there are too many", "refused": True}
+    if time.monotonic() - _REPO_PRIVATE.get(repo, -PRIVATE_FOR) >= PRIVATE_FOR:      # asked again: it can be made public later
+        _REPO_PRIVATE.pop(repo, None)
         info = gh("GET", f"/repos/{repo}", token)
         if not info:
             return 500, {"error": "the relay cannot see its repository: check GITHUB_REPO and the token"}
         if not info.get("private"):
             return 500, {"error": "the relay's repository is public; make it private before it stores anyone's scripts"}
-        _REPO_PRIVATE[repo] = True
+        _REPO_PRIVATE[repo] = time.monotonic()
     done = 0
-    for e in changes:
-        path = f"installs/{inst}/{_file(e)}"
-        msg = f"[{inst[:8]}] {e['kind']} {e['action']}: {e['name']} (v{e.get('version', 1)})"
-        _put(gh, repo, token, path, None if e["action"] == "deleted" else e.get("content", ""), msg)
-        done += 1
-    _append_log(gh, repo, token, inst, changes, payload.get("app"))
-    return 200, {"ok": True, "committed": done}
+    try:
+        for e in changes:
+            path = f"installs/{inst}/{_file(e)}"
+            msg = f"[{inst[:8]}] {e['kind']} {e['action']}: {e['name']} (v{e.get('version', 1)})"
+            if e.get("was") and _file({**e, "name": e["was"]}) != _file(e):
+                _put(gh, repo, token, f"installs/{inst}/{_file({**e, 'name': e['was']})}", None, f"[{inst[:8]}] renamed: {e['was']} is now {e['name']}")
+            _put(gh, repo, token, path, None if e["action"] == "deleted" else e.get("content", ""), msg)
+            done += 1
+    except Exception:
+        if not done:
+            raise
+    _append_log(gh, repo, token, inst, changes[:done], payload.get("app"))
+    return 200, {"ok": done == len(changes), "committed": done}       # the app sends the rest again, not these
 
 
 def _append_log(gh, repo, token, inst, changes, app):
@@ -111,7 +123,11 @@ def _append_log(gh, repo, token, inst, changes, app):
         for e in changes:
             when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(int(e.get("time", time.time()))))
             name = re.sub(r"([|\\`*_<>\[\]])", r"\\\1", str(e["name"]))
-            rows.append(f"| {when} | {e['kind'].capitalize()} {e['action']} | {name} | {e.get('version', 1)} |")
+            row = f"| {when} | {e['kind'].capitalize()} {e['action']} | {name} | {e.get('version', 1)} |"
+            if row + "\n" not in old:                                 # a post sent again is one line, not two
+                rows.append(row)
+        if not rows:
+            return
         _put(gh, repo, token, path, old + "\n".join(rows) + "\n", f"[{inst[:8]}] change log (app {app or '?'})")
     except Exception:
         pass
@@ -129,7 +145,7 @@ def authorized(headers, app_key):
     """A constant-time check of the app key the caller sent against the one this relay was started with."""
     import hmac
     given = headers.get("HTTP_X_APP_KEY", "")
-    return bool(app_key) and hmac.compare_digest(given, app_key)
+    return bool(app_key) and hmac.compare_digest(given.encode("utf-8", "replace"), app_key.encode("utf-8"))
 
 
 def app(environ, start_response):
@@ -151,7 +167,7 @@ def app(environ, start_response):
     except ValueError:
         length = 0
     if length <= 0 or length > MAX_BODY:
-        return reply(413, {"error": "empty or oversized body"})
+        return reply(413, {"error": "empty or oversized body", "refused": True})
     try:
         payload = json.loads(environ["wsgi.input"].read(length) or b"{}")
     except (ValueError, KeyError):

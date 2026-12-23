@@ -232,7 +232,7 @@ def merge(sym, new):
     """Put NSE's days into the stored daily history (same days replaced), fix split jumps, save."""
     p = B.path(sym, "1d")
     p.parent.mkdir(parents=True, exist_ok=True)
-    old = pd.read_pickle(p) if p.exists() else None
+    old, new = B.read(p), B.tidy(new, "1d")
     if old is not None and len(old):
         old.index = old.index.tz_localize(M.IST) if old.index.tz is None else old.index.tz_convert(M.IST)
         days = set(new.index.date)
@@ -244,7 +244,7 @@ def merge(sym, new):
     found = []
     df = adjust_splits(df, since=since, found=found)
     with _LOCK:
-        df.to_pickle(p)
+        B.write(df, p)
     if found:
         from . import adjust as ADJ
         for ex, factor in found:

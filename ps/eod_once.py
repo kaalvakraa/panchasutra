@@ -174,11 +174,12 @@ def save_pc(url=None, token=None, on=None):
     except Exception:
         d = {}
     if url is not None:
+        url = str(url)
         if url and not url.startswith("https://script.google.com/"):
             raise ValueError("The relay URL is the Apps Script web app address (https://script.google.com/macros/s/.../exec).")
         d["url"] = SEC.seal(url) if url else ""
     if token is not None:
-        d["token"] = SEC.seal(token) if token else ""
+        d["token"] = SEC.seal(str(token)) if token else ""
     if on is not None:
         d["on"] = bool(on)
     _file().write_text(json.dumps(d), encoding="utf-8")

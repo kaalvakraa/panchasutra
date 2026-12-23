@@ -3,6 +3,7 @@ Sector Map (sectors, the stocks inside, one stock up close) below, on one page.
 Run ./run.sh, then open http://localhost:8810.
 
 Two data engines run side by side: sm/ (the Smart Money tape) and sx/ (the Sector Map)."""
+import datetime
 import html
 import gzip
 import hmac
@@ -61,6 +62,12 @@ def new_code():
     return c
 
 
+def sign_in_url(port, page="/", host="127.0.0.1"):
+    """The address that opens `page` signed in: every price and scan needs this launch's key, and a page opened by its
+    plain address has none. For one use, within CODE_TTL seconds."""
+    return f"http://{host}:{port}/auth?code={new_code()}&next={urllib.parse.quote(page)}"
+
+
 def take_code(c):
     t = CODES.pop(c or "", None)
     return t is not None and t >= time.time()
@@ -85,6 +92,15 @@ def cached(key, secs, fn):
 
 def r2(x):
     return None if x is None or (isinstance(x, float) and np.isnan(x)) else round(float(x), 2)
+
+
+def no_nan(x):
+    """`x` with every number that is not a number (or endless) as None."""
+    if isinstance(x, float):
+        return x if np.isfinite(x) else None
+    if isinstance(x, dict):
+        return {k: no_nan(v) for k, v in x.items()}
+    return [no_nan(v) for v in x] if isinstance(x, (list, tuple)) else x
 
 
 # ---------- sectors ----------
@@ -284,13 +300,13 @@ def sector_view(name, rng):
     groups = {}
     for r in rows:
         groups.setdefault(r["group"], []).append(r)
-    glist = [{"name": g, "n": len(v), "mid": r2(np.median([r["pct"] for r in v if r["pct"] is not None])), "above50": sum(r["above50"] for r in v),
+    glist = [{"name": g, "n": len(v), "mid": r2(np.median([r["pct"] for r in v if r["pct"] is not None])), "above50": sum(bool(r["above50"]) for r in v),
               "stocks": sorted(v, key=lambda r: -(r["mcap"] or 0))} for g, v in groups.items()]
     glist.sort(key=lambda g: -sum(r["mcap"] or 0 for r in g["stocks"]))
     if len(glist) > 6:     # small groups fold into one
         rest = [r for g in glist[5:] for r in g["stocks"]]
         glist = glist[:5] + [{"name": "Other index members", "n": len(rest), "mid": r2(np.median([r["pct"] for r in rest])),
-                              "above50": sum(r["above50"] for r in rest), "stocks": rest}]
+                              "above50": sum(bool(r["above50"]) for r in rest), "stocks": rest}]
     ix = L.index_value(sec["index"])
     rk, vals = ranks_now("today")
     snaps = L.S["day"]["snaps"]
@@ -322,7 +338,7 @@ def sector_view(name, rng):
             "nifty": {"pct": r2(nifty_move("today")), "w1": r2(nifty_move("w1")), "m1": r2(nifty_move("m1")), "m3": r2(nifty_move("m3")), "pe": nifty_pe},
             "rank": rk.get(sec["name"]), "rank_open": rk_open, "n": len(rows), "middle": mid, "groups": glist, "others": others[:14],
             "rank_hist": rank_history(sec["name"]),
-            "inside": {"above50": sum(r["above50"] for r in rows), "above50_wk": wk_above, "rose_week": sum((r["w1"] or 0) > 0 for r in rows),
+            "inside": {"above50": sum(bool(r["above50"]) for r in rows), "above50_wk": wk_above, "rose_week": sum((r["w1"] or 0) > 0 for r in rows),
                        "near_high": sum(r["near_high"] for r in rows), "busy": sum((r["vol_ratio"] or 0) > 1.5 for r in rows), "n": len(rows)},
             "movers": sorted([r for r in rows if r["w1"] is not None], key=lambda r: -r["w1"])[:6],
             "laggards": sorted([r for r in rows if r["w1"] is not None], key=lambda r: r["w1"])[:4],
@@ -389,6 +405,24 @@ def search(q):
         if len(out) > 14:
             break
     return out
+
+
+class BadQuestion(ValueError):
+    """A page address with a value that cannot be answered: 400, not a fault of the server."""
+
+
+def known_tf(q):
+    from lab import charttf as TF
+    try:
+        return TF.norm(q.get("tf", "5m"))
+    except ValueError as e:
+        raise BadQuestion(str(e)) from None
+
+
+def setup_id(text):
+    if not text.isdigit():
+        raise BadQuestion("strat must be custom: and the setup's number")
+    return int(text)
 
 
 def chart(sym, tf):
@@ -540,7 +574,10 @@ class Handler(SimpleHTTPRequestHandler):
         return bool(given) and hmac.compare_digest(given.encode(), TOKEN.encode())
 
     def send_json(self, obj, code=200):
-        body = json.dumps(obj, default=str, separators=(",", ":")).encode()
+        try:
+            body = json.dumps(obj, default=str, separators=(",", ":"), allow_nan=False).encode()
+        except ValueError:                           # an average of nothing: JSON has no NaN, and one makes the whole answer unreadable
+            body = json.dumps(no_nan(obj), default=str, separators=(",", ":")).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")
@@ -795,7 +832,12 @@ class Handler(SimpleHTTPRequestHandler):
         if not self._authorized():
             return self.send_json({"error": "forbidden: this request did not carry the app's key (restart the app if this keeps happening)"}, 403)
         try:
-            body = json.loads(raw or b"{}")
+            try:
+                body = json.loads(raw or b"{}")
+            except RecursionError:
+                raise ValueError("The request is nested too deeply.") from None
+            if not isinstance(body, dict):
+                raise ValueError("Send the request as a JSON object.")
             if u.path == "/api/rt/keys":
                 url = AN.save_keys(body)                  # daily brokers: the address of their login page
                 return self.send_json({"ok": True, "login_url": url, **AN.public_status()})
@@ -864,14 +906,18 @@ class Handler(SimpleHTTPRequestHandler):
                 out["updating"] = DEMAND.updating(F.STATE.get("cycled_at", 0.0))
                 return self.send_json(out)
             if u.path == "/api/sm/chart":
-                return self.send_json(F.chart(q.get("sym", "NIFTY").upper(), q.get("tf", "5m")))
+                return self.send_json(F.chart(q.get("sym", "NIFTY").upper(), known_tf(q)))
             if u.path == "/api/sm/quote":
                 return self.send_json(F.quote(q.get("sym", "NIFTY").upper()))
             # Smart Money replay: any saved past session, minute by minute
             if u.path == "/api/sm/replay/dates":
                 return self.send_json({"dates": RP.dates()})
             if u.path == "/api/sm/replay":
-                return self.send_json(RP.frame(q.get("date", ""), int(q.get("m", "375"))))
+                try:
+                    day, m = datetime.date.fromisoformat(q.get("date", "")).isoformat(), int(q.get("m", "375"))
+                except ValueError:
+                    return self.send_json({"error": "Give a date like 2026-12-23 and a minute from 5 to 375."}, 400)
+                return self.send_json(RP.frame(day, m))
             # A broker's login page sends the browser back here with a one-time code
             if u.path.startswith("/broker/") and u.path.endswith("/callback"):
                 return self.broker_callback(u.path.split("/")[2], q)
@@ -901,7 +947,7 @@ class Handler(SimpleHTTPRequestHandler):
                                            "note": "The AI intraday model reads stocks; indices have the Nifty intraday system."})
                 return self.send_json(ai_on_chart_feed(sym, q.get("exit") or None))
             if u.path == "/api/lab/trades" and str(q.get("strat") or "").startswith("custom:"):     # your own Pine setup
-                return self.send_json(custom_trades(q.get("sym", "").upper(), q.get("tf", "1d"), q["strat"][7:], q.get("exit") or ""))
+                return self.send_json(custom_trades(q.get("sym", "").upper(), q.get("tf", "1d"), setup_id(q["strat"][7:]), q.get("exit") or ""))
             if u.path == "/api/lab/trades":
                 sym = q.get("sym", "NIFTY").upper()
                 if sym not in LV.B.INDICES:          # stocks: swing system only
@@ -923,7 +969,10 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"ready": bool(L.S["indices"]) and bool(U.U["cls"]), "progress": U.U["progress"], "time": L.S["time"],
                                        "classified": len(U.U["cls"]), "history": len(U.U["hist"])})
             if u.path == "/api/horizon":
-                return self.send_json(horizon(q.get("range", "today")))
+                rng = q.get("range", "today")
+                if rng not in ("today", "w1", "m1", "m3"):
+                    return self.send_json({"error": "range must be today, w1, m1 or m3"}, 400)
+                return self.send_json(horizon(rng))
             if u.path == "/api/sector":
                 return self.send_json(sector_view(q.get("name", "Energy"), q.get("range", "today")))
             if u.path == "/api/stock":
@@ -931,9 +980,11 @@ class Handler(SimpleHTTPRequestHandler):
             if u.path == "/api/search":
                 return self.send_json(search(q.get("q", "")))
             if u.path == "/api/chart":
-                return self.send_json(chart(q.get("sym", "RELIANCE").upper(), q.get("tf", "5m")))
+                return self.send_json(chart(q.get("sym", "RELIANCE").upper(), known_tf(q)))
             if u.path == "/api/tick":
                 return self.send_json(tick([s for s in q.get("syms", "").split(",") if s][:150]))
+        except BadQuestion as e:
+            return self.send_json({"error": str(e)}, 400)
         except Exception as e:
             import traceback
             traceback.print_exc()
@@ -955,8 +1006,7 @@ def boot(scanner_only=False):
         U.U["list"] = U.nifty500()
     except Exception as e:                           # offline at start (desktop app): keep going, retried below
         log(f"Nifty 500 list not reachable yet ({str(e)[:80]}); will retry")
-    if U.CLS.exists():
-        U.U["cls"] = json.loads(U.CLS.read_text())
+    U.U["cls"] = U.saved_classification()
     if not scanner_only:
         threading.Thread(target=L.run, kwargs={"log": log}, daemon=True).start()
         threading.Thread(target=F.run, kwargs={"log": log}, daemon=True).start()
@@ -1033,4 +1083,7 @@ def serve(port=PORT, scanner_only=False):
 if __name__ == "__main__":
     srv = serve()
     print(f"Panchasutra (built on Market Lab): http://localhost:{PORT}  (scanner: http://localhost:{PORT}/panchasutra.html)", flush=True)
+    print("It opens in your browser by itself. In that browser both addresses work until you stop this program.", flush=True)
+    import webbrowser
+    webbrowser.open(sign_in_url(PORT, host="localhost"))
     srv.serve_forever()

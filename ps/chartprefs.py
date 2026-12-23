@@ -7,6 +7,7 @@ import re
 import threading
 
 from . import data as D
+from . import files
 
 FILE = D.DIR / "chart_prefs.json"
 DRAWINGS = D.DIR / "drawings"
@@ -151,9 +152,7 @@ def save(body):
 
 def _write(path, d):
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(d), encoding="utf-8")
-    tmp.replace(path)
+    files.write(path, json.dumps(d))
 
 
 # ----------------------------------------------------------------------------- drawings, one file per stock

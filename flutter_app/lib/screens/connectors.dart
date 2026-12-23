@@ -41,16 +41,18 @@ class _ConnectorsScreenState extends State<ConnectorsScreen> {
 
   List<Map<String, dynamic>> _list(Object? v) => [for (final x in (v as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
 
-  Future<void> load() async {
+  /// [keepErr]: read again after something was refused; what went wrong stays on screen.
+  Future<void> load({bool keepErr = false}) async {
     try {
       final d = await app.engine.get('/api/ps/connectors');
-      if (mounted) setState(() => (data = d, loaded = true, err = null));
+      if (mounted) setState(() => (data = d, loaded = true, err = keepErr ? err : null));
     } on ApiError catch (e) {
       if (mounted) setState(() => (err = e.message, loaded = true));
     }
   }
 
-  Future<void> _post(String path, Map<String, dynamic> body, {String? done}) async {
+  /// Returns whether the engine did it.
+  Future<bool> _post(String path, Map<String, dynamic> body, {String? done}) async {
     setState(() => (msg = null, err = null));
     try {
       final r = await app.engine.post(path, body);
@@ -59,12 +61,13 @@ class _ConnectorsScreenState extends State<ConnectorsScreen> {
     } on ApiError catch (e) {
       err = e.message;
     }
-    await load();
+    final ok = err == null;
+    await load(keepErr: !ok);
+    return ok;
   }
 
   Future<void> add(String n, String u) async {
-    await _post('/api/ps/connectors/add', {'name': n.trim(), 'url': u.trim()}, done: 'Added ${n.trim()}. Testing it now.');
-    if (err == null) {
+    if (await _post('/api/ps/connectors/add', {'name': n.trim(), 'url': u.trim()}, done: 'Added ${n.trim()}. Testing it now.')) {
       name.clear();
       url.clear();
       await test(n.trim());
@@ -73,13 +76,15 @@ class _ConnectorsScreenState extends State<ConnectorsScreen> {
 
   Future<void> test(String n) async {
     setState(() => testing.add(n));
+    String? failed;
     try {
       await app.engine.post('/api/ps/connectors/test', {'name': n});
     } on ApiError catch (e) {
-      err = e.message;
+      failed = e.message;
     }
     testing.remove(n);
-    await load();
+    err = failed;
+    await load(keepErr: failed != null);
   }
 
   Future<void> remove(String n) async {

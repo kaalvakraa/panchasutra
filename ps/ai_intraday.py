@@ -37,6 +37,7 @@ from sm import market as M
 
 from . import costs as COST
 from . import data as D
+from . import files
 from . import indicators as I
 from . import xai as X
 
@@ -308,9 +309,7 @@ def train(symbols=None, loader=None, log=print):
                                  "avg_r": round(float(rb[pick].mean()), 3) if pick.any() else None,
                                  "all_avg_r": round(float(np.nanmean(rb)), 3) if len(rb) else None,
                                  "base_win": round(float((rb > 0).mean() * 100), 1) if len(rb) else None}
-        tmp = FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(out), encoding="utf-8")
-        tmp.replace(FILE)
+        files.write(FILE, json.dumps(out))
         _MODEL.update(m=None, mtime=None)
         log(f"panchasutra: AI intraday model trained on {out['stocks']} stocks, {out['days']} days; test {out['test']}")
         return {k: v for k, v in out.items() if k != "models"}
@@ -524,6 +523,9 @@ def trades_for(sym, df=None, now=None, exit_mode=None):
     times = np.array([int(t.timestamp()) for t in idx])
     test_from = pd.Timestamp(m["test_from"]).tz_localize(M.IST)
     trades, busy_until = [], -1
+    on = pd.Timestamp(now or M.now_ist())
+    on = (on.tz_convert(M.IST) if on.tzinfo else on.tz_localize(M.IST)).date()
+    before_square_off = idx[-1].date() == on and idx[-1].hour * 60 + idx[-1].minute < SQUARE_OFF[0] * 60 + SQUARE_OFF[1] - 5
     cost_pct = COST.charges("intraday", NOTIONAL, NOTIONAL)["total"] / NOTIONAL * 100
     c = r["df"]["close"].to_numpy()
     o = r["df"]["open"].to_numpy()
@@ -544,17 +546,20 @@ def trades_for(sym, df=None, now=None, exit_mode=None):
                 if got is None:
                     continue
                 R, j, px = got
-            trades.append({"t_in": int(times[e]), "p_in": round(float(entry), 2), "side": side, "status": "CLOSED",
+            # neither stop nor target yet, and the day is not over: it still runs, and its numbers are those at the latest price
+            running = before_square_off and j == len(F) - 1 and px == c[j]
+            trades.append({"t_in": int(times[e]), "p_in": round(float(entry), 2), "side": side, "status": "OPEN" if running else "CLOSED",
                            "stop": round(float(entry - side * a * STOP_ATR), 2),
                            "target": None if smart else round(float(entry + side * a * TARGET_ATR), 2),
                            "t_out": int(times[j]), "p_out": round(px, 2), "R": round(float(R), 2),
                            "pct": round(float(side * (px / entry - 1) * 100) - cost_pct, 2), "chance": round(float(P[i]) * 100, 1)})
             busy_until = j
             break
-    n = len(trades)
-    wins = sum(1 for t in trades if t["R"] > 0)
-    summary = {"n": n, "win": round(wins / n * 100) if n else None, "totR": round(sum(t["R"] for t in trades), 2),
-               "avgR": round(sum(t["R"] for t in trades) / n, 2) if n else None, "pct": round(sum(t["pct"] for t in trades), 2)}
+    done = [t for t in trades if t["status"] == "CLOSED"]
+    n = len(done)
+    wins = sum(1 for t in done if t["R"] > 0)
+    summary = {"n": n, "win": round(wins / n * 100) if n else None, "totR": round(sum(t["R"] for t in done), 2),
+               "avgR": round(sum(t["R"] for t in done) / n, 2) if n else None, "pct": round(sum(t["pct"] for t in done), 2)}
     # the suggestion for the next candle, from the last closed one
     now = now or M.now_ist()
     k = len(F) - 1

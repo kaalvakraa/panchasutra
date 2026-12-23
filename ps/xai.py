@@ -29,6 +29,7 @@ import pandas as pd
 from sm import market as M
 
 from . import data as D
+from . import files
 from . import indicators as I
 
 DIR = M.DATA / "ps"
@@ -322,7 +323,7 @@ def train(kind, symbols=None, log=print):
                   "auc": round(score, 3) if score is not None else None, "rate": round(float(y.mean()), 3),
                   "what": KINDS[kind]["what"], "stocks": len(set(symbols))})
     DIR.mkdir(parents=True, exist_ok=True)
-    _path(kind).write_text(json.dumps(model))
+    files.write(_path(kind), json.dumps(model))
     with _LOCK:
         _MODELS[kind] = model
         _CACHE.clear()

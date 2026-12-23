@@ -14,6 +14,8 @@ import numpy as np
 from lab import trail as TRAIL
 
 TICK = 0.05
+TF_MINUTES = {"1m": 1, "3m": 3, "5m": 5, "10m": 10, "15m": 15, "30m": 30, "60m": 60, "1h": 60, "1H": 60, "2h": 120, "2H": 120, "4h": 240, "4H": 240}
+SQUARE_OFF, LAST_ENTRY = 15 * 60 + 15, 15 * 60          # minutes after midnight
 FIRST_STOP_ATR = 2.0          # the first stop when the script gives none and the smart stop is on
 CONST = {"strategy.long": "long", "strategy.short": "short", "strategy.percent_of_equity": "percent", "strategy.cash": "cash",
          "strategy.fixed": "fixed", "strategy.commission.percent": "percent", "strategy.commission.cash_per_order": "cash",
@@ -63,6 +65,7 @@ class Book:
     def __init__(self, bars, tf="", smart=True, cost=0.0):
         self.b, self.tf, self.smart, self.cost = bars, tf, smart, cost
         self.intraday = tf not in ("1d", "1wk", "1mo", "")
+        self.mins = TF_MINUTES.get(tf, 5)  # how long a candle lasts
         self.atr = wilder_atr(bars["high"], bars["low"], bars["close"])
         self.side = 0
         self.t = None                      # the open trade
@@ -131,10 +134,12 @@ class Book:
             if self.t:
                 self._out(i, o, self.closing)
             self.closing = None
+        if self.t and self.intraday and mins >= SQUARE_OFF:         # the candle that ends at 15:15 is missing
+            self._out(i, o, "15:15 square-off")
         if self.t:
             self._protect(i, o, h, l)
         for oid, e in list(self.entries.items()):
-            if self.intraday and mins >= 15 * 60:
+            if self.intraday and mins >= LAST_ENTRY:
                 self.entries.clear()
                 break
             px, s = self._reached(e, o, h, l), e["side"]
@@ -148,7 +153,7 @@ class Book:
             self._in(i, px, s, oid)
             # after an entry inside the candle only the stop side is certain, so the target waits for the next candle
             self._protect(i, px, h if s < 0 else px, l if s > 0 else px, entered=True)
-        if self.t and self.intraday and mins >= 15 * 60 + 10:
+        if self.t and self.intraday and mins + self.mins >= SQUARE_OFF:        # the candle that ends at 15:15
             self._out(i, self.b["close"][i], "15:15 square-off")
 
     @staticmethod
@@ -263,8 +268,8 @@ class Book:
             if self.closing:
                 state["leave"] = True
         for oid, e in self.entries.items():
-            if e["side"] == self.side:
-                continue
+            if e["side"] == self.side or (self.intraday and self.minute(last) + self.mins >= LAST_ENTRY):
+                continue                       # the next candle is too late for an entry: the order will never be filled
             a = self.atr[last] if math.isfinite(self.atr[last]) else None
             px = e["stop"] if e["stop"] is not None else e["limit"] if e["limit"] is not None else self.b["close"][last]
             probe = Book(self.b, self.tf, self.smart, self.cost)

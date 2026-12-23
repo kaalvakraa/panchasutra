@@ -265,7 +265,7 @@ def settings():
 
 def set_settings(body):
     with _LOCK:
-        s = _doc()["settings"]
+        s = dict(_doc()["settings"])                 # a refused change leaves everything as it was
         if "capital" in body:
             c = _num(body["capital"], "capital")
             if not 1000 <= c <= 1e10:
@@ -304,6 +304,7 @@ def set_settings(body):
             s["max_position_pct"] = mp
         if "capital" in body:
             s["capital_set"] = True
+        _doc()["settings"].update(s)
         _event(None, "settings", **{k: body[k] for k in ("capital", "risk_pct", "costs", "slippage", "trail", "intraday_cutoff", "max_position_pct")
                                     if k in body})
         _save()
@@ -631,8 +632,8 @@ def _start_trail(t):
     t["trail_from"] = {"entry": px, "risk": round(risk, 4), "best": px, "atr": t.get("atr") or round(risk / 1.5, 4), "first_stop": stop}
 
 
-def _trail(t, lo, hi):
-    """Move the stop after a check in which the price covered lo to hi. Returns True when the stop moved."""
+def _trail(t, lo, hi, px=None):
+    """Move the stop after a check in which the price covered lo to hi and stood at px. Returns True when the stop moved."""
     if not t.get("trail"):
         return False
     if not t.get("trail_from"):
@@ -651,6 +652,7 @@ def _trail(t, lo, hi):
     if old is not None and sgn * (new - old) < max(0.05, 0.1 * f["atr"]):
         return False
     t["stop"], f["moved"] = new, True
+    f["past"] = px is not None and sgn * (px - new) <= 0       # the price ran up and came back since the last check
     _event(t, "trailed", stop=new, was=old, best=round(f["best"], 2))
     return True
 
@@ -820,7 +822,7 @@ def modify(body):
         if isinstance(body.get("trail"), bool):
             t["trail"] = body["trail"]
         if is_open and "stop" in new and t.get("trail_from"):
-            t["trail_from"]["moved"] = False         # your own stop from here, until the trail moves it on
+            t["trail_from"].update(moved=False, past=False)         # your own stop from here, until the trail moves it on
         if "price" in new and q.get("ltp"):           # which way the price must now go to reach the order
             t["dir"] = "up" if new["price"] > q["ltp"] else "down"
         _event(t, "changed", **new)
@@ -1049,6 +1051,8 @@ def step(now_ist=None):
             target_hit = target is not None and ((buy and hi >= target) or (not buy and lo <= target))
             trailed = (t.get("trail_from") or {}).get("moved")
             if stop_hit:
+                if (t.get("trail_from") or {}).get("past"):       # the stop was never in the market at that price
+                    stop = min(stop, q["ltp"]) if buy else max(stop, q["ltp"])
                 _close(t, stop, "trailing stop hit" if trailed else "stop hit", q["src"],
                        note="The stop and the target were both touched between two checks; the stop is taken as first." if target_hit else None)
                 changed = True
@@ -1057,7 +1061,7 @@ def step(now_ist=None):
                 changed = True
             else:
                 _MARK[t["id"]] = _mark_of(q, today)
-                changed = _trail(t, lo, hi) or changed           # for the next check, never for this one
+                changed = _trail(t, lo, hi, q["ltp"]) or changed           # for the next check, never for this one
         if changed:
             _save()
     return changed
