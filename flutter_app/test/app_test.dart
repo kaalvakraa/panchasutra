@@ -938,4 +938,36 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Connected: 1 stream healthy, 95 stocks, last message 0.8 s ago.'), findsOneWidget);
   });
+
+  testWidgets('FYERS is sent the redirect address saved in the FYERS app, and other brokers get no box for one', (t) async {
+    final (_, fake) = await pumpApp(t);
+    await t.tap(find.text('Settings').first);
+    await t.pumpAndSettle();
+    final list = find.descendant(of: find.byType(SettingsScreen), matching: find.byType(Scrollable)).first;
+    await t.scrollUntilVisible(find.text('Check connection'), 200, scrollable: list);
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('broker-redirect')), findsNothing);
+    final menu = find.byWidgetPredicate((w) => w is DropdownButton<String> && w.items!.any((i) => i.value == 'fyers'));
+    await t.ensureVisible(menu);
+    await t.pumpAndSettle();
+    await t.tap(menu);
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('FYERS').last);
+    await t.pumpAndSettle();
+    await t.tap(find.text('FYERS').last);
+    await t.pumpAndSettle();
+    final box = find.byKey(const Key('broker-redirect'));
+    await t.scrollUntilVisible(box, 200, scrollable: list);
+    expect(t.widget<TextField>(box).controller!.text, 'http://127.0.0.1:8810/broker/fyers/callback');
+    await t.ensureVisible(find.text("Use FYERS's own page"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Use FYERS's own page"));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Save and log in'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Save and log in'));
+    await t.pumpAndSettle();
+    expect(fake.posts['/api/rt/keys']!['broker'], 'fyers');
+    expect(fake.posts['/api/rt/keys']!['redirect'], 'https://trade.fyers.in/api-login/redirect-uri/index.html');
+  });
 }

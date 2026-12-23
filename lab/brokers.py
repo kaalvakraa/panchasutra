@@ -28,6 +28,8 @@ from sm import market as M
 
 DIR = M.DATA / "brokers"
 PORT = int(os.environ.get("MARKETLAB_PORT", "8810"))
+HOME_PORT = PORT          # the port in the address people save in their broker app: it stays the same when PORT is
+                          # taken and the engine moves, because a broker refuses a login whose address has changed
 INDICES = ("NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX")
 NSE_INDEX_TOKENS = {"NIFTY": "26000", "BANKNIFTY": "26009", "FINNIFTY": "26037", "MIDCPNIFTY": "26074"}
 qs = urllib.parse.quote
@@ -282,8 +284,13 @@ class Broker:
     history_tfs = ()          # candle sizes `history` can download ("1m", "5m", "60m", "1d"); empty: none
     ping = None               # ws: (seconds, message)
 
-    def redirect(self):
-        return f"http://127.0.0.1:{PORT}/broker/{self.id}/callback"
+    sends_redirect = False    # True: the login names the return address, and the broker refuses one that is not saved in its app
+    own_page = None           # the broker's own return page, when it offers one (it shows the code to copy)
+    code_name = None          # the code's name in the return address, when people may paste the code alone
+
+    def redirect(self, k=None):
+        """The return address: the one the user says is saved in their broker app, else ours."""
+        return (k or {}).get("redirect") or f"http://127.0.0.1:{HOME_PORT}/broker/{self.id}/callback"
 
     def login(self, k):
         """Keys -> session. Raises Refused with the broker's own words when they are wrong."""
@@ -380,6 +387,7 @@ class Broker:
         return {"id": self.id, "name": self.name, "site": self.site, "docs": self.docs, "color": self.color, "cost": self.cost, "free": self.free,
                 "speed": self.speed, "daily": self.daily, "tested": self.tested, "ready": list(self.ready), "fields": list(self.fields),
                 "steps": [list(x) for x in self.steps], "redirect": self.redirect() if self.daily else None,
+                "sends_redirect": self.sends_redirect, "own_page": self.own_page,
                 "streams": self.kind == "ws" or self.stream, "stream_tested": self.tested and self.kind == "ws" or self.stream_tested,
                 "history": list(self.history_tfs), "history_tested": self.history_tested}
 
@@ -397,7 +405,7 @@ def DAILY(b):
 
 
 def REDIRECT(b):
-    return f'<code class="copy">http://127.0.0.1:{PORT}/broker/{b}/callback</code>'
+    return f'<code class="copy">http://127.0.0.1:{HOME_PORT}/broker/{b}/callback</code>'
 
 
 # ------------------------------------------------------------------------------------------------ Angel One
@@ -889,18 +897,21 @@ class Fyers(Broker):
     site, docs = "https://myapi.fyers.in/dashboard", "https://fyers.in/api-docs/v3/"
     cost, free, speed = "Free (Prime is faster)", True, "About once a minute on the free plan, every second or two on Prime"
     kind, daily = "rest", True
+    sends_redirect, code_name = True, "auth_code"
+    own_page = "https://trade.fyers.in/api-login/redirect-uri/index.html"
     ready = ("Your FYERS client ID", "Your FYERS PIN and TOTP, for the daily login")
     fields = (field("api_key", "App ID", "Looks like XXXXXXXXXX-100", False), field("api_secret", "App secret", "Shown once, when the app is created"))
     steps = (
         ("Open the API dashboard", f"Go to {a('https://myapi.fyers.in/dashboard', 'myapi.fyers.in/dashboard')} and log in to FYERS."),
         ("Create a non-trading app", "Press <b>Create non-trading app</b>. That is the data-only kind: it cannot place orders and needs no static IP."),
-        ("Fill in the form", f"Type any name. As <b>Redirect URL</b> paste exactly: {REDIRECT('fyers')} Accept the terms and press <b>Create</b>."),
+        ("Fill in the form", f"Type any name. As <b>Redirect URL</b> paste exactly: {REDIRECT('fyers')} Accept the terms and press <b>Create</b>. "
+                             "Using an app you already have? Copy the Redirect URL saved in it into the redirect address box below: FYERS says <b>redirectUrl mismatch</b> when the two differ."),
         ("Copy the two keys", "Copy the <b>App ID</b> (it ends in <code>-100</code> or similar) and the <b>App Secret</b>."),
         DAILY("FYERS"))
 
     def login_url(self, k, state):
         return "https://api-t1.fyers.in/api/v3/generate-authcode?" + urllib.parse.urlencode(
-            {"client_id": k["api_key"], "redirect_uri": self.redirect(), "response_type": "code", "state": state})
+            {"client_id": k["api_key"], "redirect_uri": self.redirect(k), "response_type": "code", "state": state})
 
     def exchange(self, k, q):
         code = q.get("auth_code") or q.get("code")
@@ -1617,13 +1628,15 @@ class IIFL(Broker):
     site, docs = "https://developers.iiflcapital.com/", "https://developers.iiflcapital.com/"
     cost, free, speed = "Free with an IIFL Capital account", True, "Live stream (untested on a real account)"
     kind, daily = "rest", True
+    sends_redirect = True
     tested = False
     ready = ("Your IIFL Capital login", "A static public IP (fixed internet address) registered on your IIFL app")
     fields = (field("app_key", "App Key", "My Apps, then the three dots, then View All Details", False),
               field("app_secret", "App Secret", "Shown with the App Key; can be regenerated there"))
     steps = (
         ("Open the developer portal", f"Go to {a('https://developers.iiflcapital.com/', 'developers.iiflcapital.com')} and log in with your IIFL Capital account."),
-        ("Create an app", f"Create an app for yourself. As <b>Redirect URL</b> paste exactly: {REDIRECT('iifl')}"),
+        ("Create an app", f"Create an app for yourself. As <b>Redirect URL</b> paste exactly: {REDIRECT('iifl')} "
+                          "Using an app you already have? Copy the Redirect URL saved in it into the redirect address box below; the two must be the same."),
         ("Register your static IP", "IIFL accepts calls only from one fixed public internet address (a <b>static IP</b>) registered on the app. "
                                     "A home connection usually has an address that changes; ask your internet provider for a static one."),
         ("Copy the two keys", "Open <b>My Apps</b>, press the three dots, then <b>View All Details</b>, and copy the <b>App Key</b> and <b>App Secret</b>."),
@@ -1640,7 +1653,7 @@ class IIFL(Broker):
 
     def login_url(self, k, state):
         from ps.feed import iifl as IF
-        return IF.login_url(k["app_key"], self.redirect(), state)
+        return IF.login_url(k["app_key"], self.redirect(k), state)
 
     def _post(self, path, body, s=None):
         from ps.feed import iifl as IF

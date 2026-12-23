@@ -18,6 +18,12 @@
   efficiency mode follows it. Settings > Performance (Light, Balanced, Full) and a watchdog with Undo.
 - New installs open on Top 10. Numbers: `docs/perf/baseline.md`, `docs/perf/after.md`.
 
+### Broker logins
+- FYERS and IIFL: a box for the redirect address saved in your broker app, sent exactly as it is there. Before, the
+  app always sent its own address, and FYERS answered "redirectUrl mismatch" for an app made with another one.
+- The login can be finished by pasting the code alone, as FYERS's own page shows it. The address in the instructions
+  and in the login stay the same when the engine has to use another port.
+
 ### Part 2: logo
 - The owner's logo in the exe, window, taskbar, tray, installer, sidebar, start-up, first run, About, PDF and every
   web page's tab; the Android launcher on its own branch.

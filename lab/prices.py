@@ -14,6 +14,7 @@ import secrets
 import random
 import threading
 import time
+import urllib.parse
 
 try:
     import websocket                       # websocket-client (in requirements.txt)
@@ -148,6 +149,29 @@ def _keys(bid, d=None):
     return {f["key"]: str(a.get(f["key"], "")).strip() for f in B.ALL[bid].fields}
 
 
+def _login_keys(bid):
+    """The keys, and the return address saved in the user's broker app when it is not ours."""
+    a = _peek().get(bid)
+    return {**_keys(bid), "redirect": str((a if isinstance(a, dict) else {}).get("redirect") or "")}
+
+
+def clean_redirect(bid, url):
+    """The return address exactly as typed, once it is one a login may be sent to. "" for our own."""
+    url = str(url or "").strip()
+    if not url or url == B.ALL[bid].redirect():
+        return ""
+    try:
+        u = urllib.parse.urlparse(url)
+        host, _port = u.hostname, u.port                # .port raises on a port that is not a number
+    except ValueError:
+        host = u = None
+    here = host in ("127.0.0.1", "localhost")
+    if not host or len(url) > 300 or any(c.isspace() for c in url) or u.username or not (u.scheme == "https" or u.scheme == "http" and here):
+        raise ValueError("That redirect address does not look right. Copy the whole Redirect URL from your broker app; it starts with "
+                         "https:// (or http://127.0.0.1).")
+    return url
+
+
 def saved(bid, d=None):
     return bid in B.ALL and all(_keys(bid, d).values())
 
@@ -244,7 +268,9 @@ def public_status():
     d, m = _read(), mode()
     b = B.ALL.get(m)
     return {"mode": m, "name": b.name if b else None, "speed": b.speed if b else None, "daily": bool(b and b.daily), "has_keys": saved(m, d) if b else False,
-            "saved": [i for i in B.ALL if saved(i, d)], "state": STATUS["state"], "error": STATUS["error"], "subscribed": STATUS["subscribed"],
+            "saved": [i for i in B.ALL if saved(i, d)],
+            "redirects": {i: d[i]["redirect"] for i, x in B.ALL.items() if x.sends_redirect and isinstance(d.get(i), dict) and d[i].get("redirect")},
+            "state": STATUS["state"], "error": STATUS["error"], "subscribed": STATUS["subscribed"],
             "ticks": STATUS["ticks"], "since": STATUS["since"], "library": websocket is not None,
             "stream": {"state": STATUS["stream_state"], "error": STATUS["stream_error"], "streamed": STATUS["streamed"],
                        "limit": STATUS["stream_limit"], "polled": STATUS["polled"], "can": bool(b and (b.kind == "ws" or b.stream)),
@@ -282,6 +308,7 @@ def save_keys(body):
     missing = [f["label"] for f in b.fields if not keys[f["key"]]]
     if missing:
         raise ValueError("Fill in every box: " + ", ".join(missing))
+    back = clean_redirect(bid, body.get("redirect")) if b.sends_redirect and body.get("redirect") is not None else None
     if b.kind == "ws" and websocket is None:
         raise ValueError("A library is missing. Close the dashboard, run install.bat (Windows) or install.sh (Mac) again, then start it.")
     s = None
@@ -295,7 +322,9 @@ def save_keys(body):
             raise ValueError(msg)
     with _SAVE:
         d = _read()
-        d[bid] = keys
+        old = d.get(bid) if isinstance(d.get(bid), dict) else {}
+        back = old.get("redirect") if back is None else back       # not asked about: keep the one saved before
+        d[bid] = {**keys, "redirect": back} if back else keys
         (d.get("sessions") or {}).pop(bid, None)
         d["mode"] = bid
         _write(d)
@@ -304,13 +333,32 @@ def save_keys(body):
     return None if s is not None else login_url(bid)
 
 
-def login_url(bid):
+def login_url(bid, redirect=None):
+    """Start a daily login. `redirect`: the return address saved in the broker app, when the user has just set it."""
     b = _broker(bid)
     if not b.daily or not saved(bid):
         raise ValueError(f"Save your {b.name} keys first.")
+    if b.sends_redirect and redirect is not None:
+        back = clean_redirect(bid, redirect)
+        with _SAVE:
+            d = _read()
+            if (d[bid].get("redirect") or "") != back:
+                d[bid].pop("redirect", None)
+                if back:
+                    d[bid]["redirect"] = back
+                _write(d)
     state = secrets.token_urlsafe(12)
     _PENDING[bid] = (state, time.time())
-    return b.login_url(_keys(bid), state)
+    return b.login_url(_login_keys(bid), state)
+
+
+def pasted_answer(bid, text):
+    """What the user pasted after logging in, the whole address or only the code -> the values in it."""
+    b, text = _broker(bid), str(text or "").strip()
+    q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(text).query or text).items()}
+    if not q and b.code_name and len(text) > 20 and not any(c.isspace() or c in "/?&=" for c in text):
+        q = {b.code_name: text}
+    return q
 
 
 def finish_login(bid, q):

@@ -129,7 +129,7 @@ def main(argv=None):
     if port != BR.PORT:
         print(f"port {BR.PORT} is taken, so the engine uses {port}. Broker logins that send you back to "
               f"http://127.0.0.1:{BR.PORT}/broker/... will not reach it until {BR.PORT} is free again.", flush=True)
-    app.PORT = BR.PORT = port                            # the callback address shown in Settings is the real one
+    app.PORT = BR.PORT = port                            # the login address stays on BR.HOME_PORT: it must match the broker app
     stage("Loading stock lists and starting Market Lab", 50)
     srv = app.serve(port, scanner_only=a.scanner_only)
     cpu.start_watchdog(parent=a.parent_pid or None, log=lambda m: print(m, flush=True))   # steps down when the app runs hot

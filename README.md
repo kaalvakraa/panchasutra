@@ -586,7 +586,7 @@ The same guides are inside the app. Click your broker to open it.
 
 1. **Open the API dashboard.** Go to [myapi.fyers.in/dashboard](https://myapi.fyers.in/dashboard) and log in to FYERS.
 2. **Create a non-trading app.** Press **Create non-trading app**. That is the data-only kind: it cannot place orders and needs no static IP.
-3. **Fill in the form.** Type any name. As **Redirect URL** paste exactly: `http://127.0.0.1:8810/broker/fyers/callback` Accept the terms and press **Create**.
+3. **Fill in the form.** Type any name. As **Redirect URL** paste exactly: `http://127.0.0.1:8810/broker/fyers/callback` Accept the terms and press **Create**. Using an app you already have? Copy the Redirect URL saved in it into the redirect address box below: FYERS says **redirectUrl mismatch** when the two differ.
 4. **Copy the two keys.** Copy the **App ID** (it ends in `-100` or similar) and the **App Secret**.
 5. **Paste, save, log in.** Paste the two values in the app and press **Save & log in**. FYERS's own login page opens; log in there. You come back to Market Lab and the prices start. FYERS asks for this login **once every day**: just press the blue **Log in** button at the top.
 

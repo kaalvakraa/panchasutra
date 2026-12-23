@@ -133,6 +133,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   TextEditingController _field(String key) => fields.putIfAbsent('$pick.$key', TextEditingController.new);
 
+  /// The return address saved in the user's broker app: what they saved here before, else ours.
+  TextEditingController _redirect(Map<String, dynamic> b) => fields.putIfAbsent('${b['id']}.redirect',
+      () => TextEditingController(text: '${(rt['redirects'] as Map?)?[b['id']] ?? plain('${b['redirect']}')}'));
+
+  /// What to do after the broker's page opens: the browser comes back by itself only to our own address.
+  String _afterLogin() {
+    final b = broker!;
+    if (b['sends_redirect'] != true || _redirect(b).text.trim() == plain('${b['redirect']}')) {
+      return "${b['name']}'s login page is open in your browser. Log in there; prices start when you come back.";
+    }
+    return "${b['name']}'s login page is open in your browser. Log in there, then copy the address the browser ends on (or the code "
+        'it shows), paste it below and press Finish login.';
+  }
+
   Future<void> _do(Future<void> Function() fn) async {
     setState(() {
       busy = true;
@@ -156,6 +170,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         for (final f in (b['fields'] as List)) {
           body['${f['key']}'] = _field('${f['key']}').text.trim();
         }
+        if (b['sends_redirect'] == true) body['redirect'] = _redirect(b).text.trim();
         final r = await app.engine.post('/api/rt/keys', body);
         for (final f in (b['fields'] as List)) {
           _field('${f['key']}').clear();
@@ -163,16 +178,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final url = r['login_url'] as String?;
         if (url != null) {
           await openLink(url);
-          brokerMsg = "${b['name']}'s login page is open in your browser. Log in there; prices start when you come back.";
+          brokerMsg = _afterLogin();
         } else {
           brokerMsg = 'Keys checked and saved. Prices start in a few seconds.';
         }
       });
 
   Future<void> loginToday() => _do(() async {
-        final r = await app.engine.post('/api/rt/login', {'broker': pick});
+        final b = broker!;
+        final r = await app.engine.post('/api/rt/login', {
+          'broker': pick,
+          if (b['sends_redirect'] == true) 'redirect': _redirect(b).text.trim(),
+        });
         await openLink('${r['login_url']}');
-        brokerMsg = "${broker?['name']}'s login page is open in your browser. Log in there.";
+        brokerMsg = _afterLogin();
       });
 
   Future<void> sendPasted() => _do(() async {
@@ -387,7 +406,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               for (final l in links)
                 TextButton.icon(onPressed: () => openLink(l), icon: const Icon(Icons.open_in_new, size: 14), label: Text(Uri.parse(l).host)),
             ]),
-          if (b['redirect'] != null)
+          if (b['redirect'] != null && b['sends_redirect'] != true)
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Row(children: [
@@ -418,6 +437,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
             ),
+          if (b['sends_redirect'] == true) ...[
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: SizedBox(
+                width: 460,
+                child: TextField(
+                  key: const Key('broker-redirect'),
+                  controller: _redirect(b),
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    labelText: 'Redirect address saved in your ${b['name']} app',
+                    helperText: 'Must be the same as in your ${b['name']} app, letter for letter. If they differ, ${b['name']} refuses the login '
+                        '("redirectUrl mismatch").',
+                    helperMaxLines: 3,
+                    border: const OutlineInputBorder(),
+                    suffixIcon: IconButton(
+                      tooltip: 'Copy',
+                      icon: const Icon(Icons.copy, size: 16),
+                      onPressed: () => Clipboard.setData(ClipboardData(text: _redirect(b).text.trim())),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Wrap(spacing: 8, children: [
+              TextButton(onPressed: () => setState(() => _redirect(b).text = plain('${b['redirect']}')), child: const Text("Use Panchasutra's address")),
+              if (b['own_page'] != null)
+                TextButton(onPressed: () => setState(() => _redirect(b).text = '${b['own_page']}'), child: Text("Use ${b['name']}'s own page")),
+            ]),
+          ],
           const SizedBox(height: 12),
           Wrap(spacing: 8, runSpacing: 8, children: [
             FilledButton(onPressed: busy ? null : saveKeys, child: Text(daily ? 'Save and log in' : 'Test and save')),
@@ -428,7 +479,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ]),
           if (saved && daily) ...[
             const SizedBox(height: 12),
-            Text("If the browser didn't come back to the app after you logged in, paste the address it ended on:", style: t.textTheme.bodySmall),
+            Text("If the browser didn't come back to the app after you logged in, paste the address it ended on (or the code it shows):", style: t.textTheme.bodySmall),
             const SizedBox(height: 4),
             Row(children: [
               SizedBox(

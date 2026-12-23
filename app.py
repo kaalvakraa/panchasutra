@@ -772,10 +772,9 @@ class Handler(SimpleHTTPRequestHandler):
                 url = AN.save_keys(body)                  # daily brokers: the address of their login page
                 return self.send_json({"ok": True, "login_url": url, **AN.public_status()})
             if u.path == "/api/rt/login":                 # daily brokers: start today's login
-                return self.send_json({"ok": True, "login_url": AN.login_url(body.get("broker"))})
+                return self.send_json({"ok": True, "login_url": AN.login_url(body.get("broker"), body.get("redirect"))})
             if u.path == "/api/rt/code":                  # ... and finish it by hand, with the address the browser ended on
-                pasted = str(body.get("url") or "").strip()
-                AN.finish_login(body.get("broker"), {k: v[0] for k, v in parse_qs(urlparse(pasted).query or pasted).items()})
+                AN.finish_login(body.get("broker"), AN.pasted_answer(body.get("broker"), body.get("url")))
                 return self.send_json({"ok": True, **AN.public_status()})
             if u.path == "/api/rt/mode":
                 AN.set_mode(body.get("mode"))
