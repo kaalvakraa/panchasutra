@@ -144,13 +144,27 @@ void main() {
     expect(find.textContaining('Click-through check'), findsWidgets, reason: 'the saved screener is not in the list');
     final engine = await Engine.connect();                // the running engine, with this launch's key
     final saved = ((await engine.get('/api/ps/filters'))['filters'] as List).cast<Map>().firstWhere((f) => f['title'] == 'Click-through check');
-    await engine.post('/api/ps/run', {'kind': 'eod', 'refresh': false});
-    var found = false;
-    for (var i = 0; i < 90 && !found; i++) {
+    Future<Map<String, dynamic>> scanNow() => engine.get('/api/ps/scan', {'kind': 'eod'}).catchError((_) => <String, dynamic>{});
+    final before = ((await scanNow())['scan'] as Map?)?['id'];
+    var asked = false;
+    Map<String, dynamic> after = const {};
+    for (var i = 0; i < 90; i++) {
+      if (!asked) asked = (await engine.post('/api/ps/run', {'kind': 'eod', 'refresh': false}))['busy'] != true;
       await pumpFor(tester, const Duration(seconds: 2));
-      final scan = await engine.get('/api/ps/scan', {'kind': 'eod'}).catchError((_) => <String, dynamic>{});
-      found = ((scan['hits'] as List?) ?? const []).any((h) => h['filter_id'] == saved['id']);
+      after = await scanNow();
+      final id = (after['scan'] as Map?)?['id'];
+      if (asked && id != null && id != before) break;
     }
-    expect(found, isTrue, reason: "the saved screener's hits were not in the next scan");
+    final scan = after['scan'] as Map?;
+    expect(scan != null && scan['id'] != before, isTrue, reason: 'no new end-of-day scan was filed');
+    // the scan's answer lists each filter with its own hits
+    final mine = ((after['filters'] as List?) ?? const []).cast<Map>().where((f) => f['id'] == saved['id']).toList();
+    expect(mine, hasLength(1), reason: 'the saved screener is not part of the next scan');
+    final stocks = (scan!['n_symbols'] as num?) ?? 0;
+    if (stocks > 0) {                                     // a fresh computer may have no stored prices to scan yet
+      expect((mine.first['hits'] as List?) ?? const [], isNotEmpty, reason: 'every stock closes above 0, yet the saved screener has no hits');
+    }
+    // ignore: avoid_print
+    print('own screener in the next scan: ${(mine.first['hits'] as List?)?.length ?? 0} hits of $stocks stocks');
   });
 }
