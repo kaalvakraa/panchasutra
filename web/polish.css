@@ -30,3 +30,11 @@ button, a, select, input, [role="button"] { touch-action: manipulation; }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important;
     transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+/* The full-chart overlay (custom trade setups and the AI intraday chart). It is created with document.body.appendChild,
+   so it lands in the MAIN document even when Smart Money / Swing Lab run inside a shadow root; its styles must live here,
+   in the page's own stylesheet, not in a part's scoped <style>. */
+#fullchart { position: fixed; inset: 0; z-index: 400; background: var(--card); }
+#fullchart iframe { width: 100%; height: 100%; border: 0; display: block; }
+#fullchart button { position: absolute; right: 10px; top: 10px; width: 30px; height: 30px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); cursor: pointer; }
