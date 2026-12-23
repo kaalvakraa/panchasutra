@@ -24,9 +24,20 @@ from .data import DIR
 
 PATH = DIR / "adjustments.json"
 _LOCK = threading.Lock()
+RULE = 2                 # rows found by today's rule; older rows are checked once (repair)
 MIN_CHANGE = 0.02        # same-day prices further apart than 2% are not the usual small difference between sources
 STEADY = 0.01            # ... and they must differ by the same factor (within 1%) on every such day
+STEADY_SMALL = 0.003     # a small change (a rights issue, a demerger) must be this steady ...
+MIN_BARS = 5             # ... over at least this many finished bars. One bar 2-6% apart is a candle that was stored
+                         # before it closed, or two sources' closing prices: never a reason to rescale history
+RATIOS = (1.25, 4 / 3, 1.5, 5 / 3, 2, 2.5, 3, 4, 5, 6, 8, 10, 15, 20, 25, 50, 100)
 PRICE = ["open", "high", "low", "close"]
+
+
+def split_like(f):
+    """A price factor that is a usual split or bonus ratio (either way round), within 3.5%."""
+    x = 1 / f if f < 1 else f
+    return any(abs(x / r - 1) <= 0.035 for r in RATIOS)
 
 
 def _read():
@@ -45,7 +56,7 @@ def record(sym, ex_date, factor, source, timeframes=()):
         row = next((r for r in rows if r["symbol"] == sym and r["ex_date"] == ex), None)
         if row is None:
             row = {"symbol": sym, "ex_date": ex, "factor": round(float(factor), 6), "source": source,
-                   "found": time.strftime("%Y-%m-%d %H:%M:%S"), "timeframes": []}
+                   "found": time.strftime("%Y-%m-%d %H:%M:%S"), "timeframes": [], "rule": RULE}
             rows.append(row)
         row["timeframes"] = sorted(set(row.get("timeframes", [])) | set(timeframes))
         rows.sort(key=lambda r: (r["ex_date"], r["symbol"]))
@@ -88,8 +99,15 @@ def reconcile(old, new):
     if not len(off):
         return old, None, None
     f = float(off.median())
+    if not split_like(f):               # small or odd: the newest stored candle may have been saved before it closed
+        off = off[off.index < o.index.max()]
+        if len(off) < MIN_BARS or (off / float(off.median()) - 1).abs().max() > STEADY_SMALL:
+            return old, None, None
+        f = float(off.median())
     if (off / f - 1).abs().max() > STEADY:
         return old, None, None          # not one steady factor: a bad download, not a split; leave it alone
+    if len(off) < 0.9 * (r.index <= off.index.max()).sum():
+        return old, None, None          # days in between agree, so the older days are not on another scale
     last = off.index.max()               # the last day still on the old scale; the ex-date is the next bar
     after = n.index[n.index > last]
     ex = after[0] if len(after) else last + pd.Timedelta(days=1)
@@ -125,6 +143,71 @@ def rescale(sym, tf, before, factor):
     return True
 
 
+def align(sym):
+    """Put the stored hourly and 5-minute bars on the daily bars' scale. Sources adjust their intraday history for a
+    split days before or after their daily history; whole days that are off by a split's ratio are rescaled. Returns
+    the timeframes that changed."""
+    d1 = B.load(sym, "1d")
+    if d1 is None or not len(d1):
+        return []
+    d1 = _ist(d1)
+    daily = d1["close"].astype(float).groupby(d1.index.date).last()
+    changed = []
+    for tf in ("60m", "5m"):
+        df = B.load(sym, tf)
+        if df is None or not len(df):
+            continue
+        days = _ist(df).index.date
+        close = df["close"].astype(float).groupby(days).last()
+        r = (daily.reindex(close.index) / close).dropna()
+        fix = {}
+        for d, x in r.items():
+            if 1 / 1.2 < x < 1.2:
+                continue
+            y = 1 / x if x < 1 else x
+            k = min(RATIOS, key=lambda q: abs(y / q - 1))
+            if abs(y / k - 1) <= 0.05:
+                fix[d] = 1 / k if x < 1 else float(k)
+        if not fix:
+            continue
+        m = pd.Series(days, index=df.index).map(fix).fillna(1.0).to_numpy(float)
+        df = df.copy()
+        for c in PRICE:
+            df[c] = df[c].astype(float) * m
+        if "volume" in df:
+            df["volume"] = df["volume"].astype(float) / m
+        df.to_pickle(B.path(sym, tf))
+        changed.append(tf)
+    return changed
+
+
+def doubtful():
+    """Stocks whose history an earlier version rescaled for a difference that was not a split (one unfinished
+    candle was enough): their stored candles must be downloaded again."""
+    return sorted({r["symbol"] for r in _read() if r.get("rule", 1) < 2 and str(r.get("source", "")).startswith("yahoo")})
+
+
+def repair(download, log=print):
+    """Once per doubtful stock: download its whole daily, hourly and 5-minute history again (the new bars replace the
+    stored ones), then forget the rows that were not splits. download(symbol) -> True when all of it arrived."""
+    fixed = []
+    for sym in doubtful():
+        if not download(sym):
+            continue                                    # offline or refused: tried again at the next start
+        align(sym)
+        with _LOCK:
+            rows = [r for r in _read() if r["symbol"] != sym or r.get("rule", 1) >= 2 or split_like(r["factor"])]
+            for r in rows:
+                if r["symbol"] == sym:
+                    r["rule"] = RULE
+            PATH.write_text(json.dumps(rows, indent=1))
+        fixed.append(sym)
+    if fixed:
+        log(f"panchasutra: downloaded the candles of {len(fixed)} stocks again (their prices had been rescaled by mistake): "
+            + ", ".join(fixed[:12]) + ("..." if len(fixed) > 12 else ""))
+    return fixed
+
+
 def save(sym, tf, df, source="yahoo"):
     """Store downloaded bars like lab.bars.save (merge, the new bars win on the same times), after putting the
     stored bars on the new download's scale when a split or bonus happened in between."""
@@ -138,10 +221,13 @@ def save(sym, tf, df, source="yahoo"):
         merged = merged[~merged.index.duplicated(keep="last")].sort_index()
     else:
         merged = df
+    merged = B.clean(merged, tf)            # no loose rows Yahoo adds while the market trades, none after 15:30
     merged.to_pickle(p)
     if factor is not None:
         row = record(sym, ex, factor, f"{source} {tf}", [tf])
         if tf == "1d":                      # the daily series found it: bring the intraday bars along, once each
             done = [x for x in ("60m", "5m") if x not in row["timeframes"] and rescale(sym, x, ex, factor)]
             record(sym, ex, factor, f"{source} {tf}", done)
+    if tf == "1d" and (factor is not None or recent(sym, days=10)):
+        align(sym)
     return factor

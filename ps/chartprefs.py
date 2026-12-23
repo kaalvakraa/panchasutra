@@ -28,8 +28,81 @@ def _indicators(d):
             and isinstance(v, list) and 1 <= len(v) <= 8 and all(_number(x, 0.01, 1000) for x in v)} if isinstance(d, dict) else {}
 
 
+SOURCES = ("open", "high", "low", "close", "hl2", "hlc3", "ohlc4", "hlcc4", "volume")
+SPANS = ("minutes", "hours", "days", "weeks", "months")
+MAX_STUDIES = 40
+
+
+def _look(d):
+    """How one indicator is drawn: {part: {"on", "c": [colours], "op", "w", "line", "type", "v"}}, unknown things left out."""
+    out = {}
+    for k, v in list(d.items())[:40] if isinstance(d, dict) else []:
+        if not isinstance(k, str) or len(k) > 60 or not isinstance(v, dict):
+            continue
+        q = {}
+        if isinstance(v.get("on"), bool):
+            q["on"] = v["on"]
+        if isinstance(v.get("c"), list) and len(v["c"]) <= 8:
+            q["c"] = [c if isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c) else None for c in v["c"]]
+        if _number(v.get("op"), 0, 100):
+            q["op"] = v["op"]
+        if _number(v.get("w"), 1, 4):
+            q["w"] = v["w"]
+        if v.get("line") in ("solid", "dashed", "dotted"):
+            q["line"] = v["line"]
+        if v.get("type") in ("line", "stepline", "area", "columns", "histogram", "circles", "cross"):
+            q["type"] = v["type"]
+        if _number(v.get("v"), -1e9, 1e9):
+            q["v"] = v["v"]
+        if q:
+            out[k] = q
+    return out
+
+
+def _settings(d):
+    """The settings box of one indicator: inputs, style, precision, visibility."""
+    d = d if isinstance(d, dict) else {}
+    out = {"inputs": {k: v for k, v in list(d["inputs"].items())[:60] if isinstance(k, str) and len(k) <= 120
+                      and (isinstance(v, bool) or _number(v, -1e12, 1e12) or isinstance(v, str) and len(v) <= 200)}
+           if isinstance(d.get("inputs"), dict) else {}, "style": _look(d.get("style"))}
+    if _number(d.get("precision"), 0, 8):
+        out["precision"] = int(d["precision"])
+    if isinstance(d.get("spans"), list):
+        out["spans"] = [s for s in SPANS if s in d["spans"]]
+    for k in ("hidden", "label", "values"):
+        if isinstance(d.get(k), bool):
+            out[k] = d[k]
+    return out
+
+
+def _studies(v):
+    out, seen = [], set()
+    for s in v if isinstance(v, list) else []:
+        if isinstance(s, dict) and isinstance(s.get("kind"), str) and re.fullmatch(r"[A-Z0-9]{2,12}", s["kind"]) \
+                and isinstance(s.get("id"), str) and re.fullmatch(r"[a-z0-9]{1,16}", s["id"]) and s["id"] not in seen:
+            seen.add(s["id"])
+            out.append({"id": s["id"], "kind": s["kind"], **_settings(s)})
+    return out[:MAX_STUDIES]
+
+
+def _by_name(v, name):
+    return {k: _settings(x) for k, x in list(v.items())[:200] if isinstance(k, str) and re.fullmatch(name, k)} if isinstance(v, dict) else {}
+
+
+def _older(ind):
+    """The indicators of an earlier version ({"RSI": [14]}) as studies."""
+    names = {"BOLL": ("len", "mult"), "ST": ("len", "mult"), "VOL": ("len",), "RSI": ("len",), "MACD": ("fast", "slow", "sig"), "STOCH": ("len", "k", "d"),
+             "DMI": ("len", "smooth"), "ATR": ("len",), "CCI": ("len",), "WR": ("len",), "ROC": ("len",)}
+    out = []
+    for k, v in ind.items():
+        rows = [("SMA" if k == "MA" else "EMA", {"len": n}) for n in v] if k in ("MA", "EMA") else [(k, dict(zip(names.get(k, ()), v)))]
+        for kind, inputs in rows:
+            out.append({"id": f"v{len(out) + 1}", "kind": kind, "inputs": inputs, "style": {}})
+    return out[:MAX_STUDIES]
+
+
 def load():
-    """{"layers", "pine", "ind", "type", "saved"}; saved is False until something was chosen."""
+    """{"layers", "pine", "studies", "defaults", "pine_set", "type", "saved"}; saved is False until something was chosen."""
     try:
         d = json.loads(FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -38,12 +111,14 @@ def load():
     d = d if ok else {}
     return {"layers": [x for x in LAYERS if x in (d.get("layers") or [])],
             "pine": [x for x in d.get("pine") or [] if isinstance(x, int) and not isinstance(x, bool)],
-            "ind": _indicators(d.get("ind")), "type": d.get("type") if d.get("type") in TYPES else TYPES[0], "saved": ok}
+            "studies": _studies(d["studies"]) if "studies" in d else _older(_indicators(d.get("ind"))),
+            "defaults": _by_name(d.get("defaults"), r"[A-Z0-9]{2,12}"), "pine_set": _by_name(d.get("pine_set"), r"\d{1,9}"), "type": d.get("type") if d.get("type") in TYPES else TYPES[0], "saved": ok}
 
 
 def save(body):
-    """Change only what is named: layers, pine (the ids of your indicators that are on), ind (built-in indicators that
-    are on, with their settings), type (the kind of candles)."""
+    """Change only what is named: layers, pine (the ids of your indicators that are on), studies (the built-in indicators
+    on the chart, in order, each with its inputs, style, precision and visibility), defaults (what you saved as the default
+    for a kind of indicator), pine_set (the same settings for your own scripts), type (the kind of candles)."""
     with _LOCK:
         d = load()
         if "layers" in body:
@@ -56,16 +131,21 @@ def save(body):
             if not isinstance(v, list) or any(isinstance(x, bool) or not isinstance(x, int) for x in v):
                 raise ValueError("pine must be a list of indicator numbers")
             d["pine"] = list(dict.fromkeys(v))
-        if "ind" in body:
-            v = body["ind"]
-            if not isinstance(v, dict) or len(_indicators(v)) != len(v):
-                raise ValueError("ind must name indicators, each with one to eight numbers from 0.01 to 1000")
-            d["ind"] = v
+        if "studies" in body:
+            v = body["studies"]
+            if not isinstance(v, list) or len(v) > MAX_STUDIES or len(_studies(v)) != len(v):
+                raise ValueError(f"studies must be a list of up to {MAX_STUDIES} indicators, each with its own id and a kind")
+            d["studies"] = _studies(v)
+        for k, name in (("defaults", r"[A-Z0-9]{2,12}"), ("pine_set", r"\d{1,9}")):
+            if k in body:
+                if not isinstance(body[k], dict) or len(_by_name(body[k], name)) != len(body[k]):
+                    raise ValueError(f"{k} must name indicators, each with its settings")
+                d[k] = _by_name(body[k], name)
         if "type" in body:
             if body["type"] not in TYPES:
                 raise ValueError("type must be one of " + ", ".join(TYPES))
             d["type"] = body["type"]
-        _write(FILE, {k: d[k] for k in ("layers", "pine", "ind", "type")})
+        _write(FILE, {k: d[k] for k in ("layers", "pine", "studies", "defaults", "pine_set", "type")})
         return load()
 
 

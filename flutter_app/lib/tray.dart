@@ -27,6 +27,9 @@ class AppTray with WindowListener, TrayListener {
   final GlobalKey<NavigatorState> navigator;
   Timer? _watch;
   bool _hidden = false;
+
+  /// The tray is running, so [onWindowClose] decides whether closing the window quits the app (and stops the scanner).
+  bool decides = false;
   static bool get supported => Platform.isWindows && !Platform.environment.containsKey('FLUTTER_TEST');
 
   Future<void> start() async {
@@ -34,6 +37,7 @@ class AppTray with WindowListener, TrayListener {
     try {
       await windowManager.ensureInitialized();
       await windowManager.setPreventClose(true);
+      decides = true;
       await _restoreBounds();
       windowManager.addListener(this);
       trayManager.addListener(this);
@@ -43,6 +47,10 @@ class AppTray with WindowListener, TrayListener {
       app.addListener(_menuIfChanged);
     } catch (_) {
       // no tray on this system: closing the window simply quits
+      decides = false;
+      try {
+        await windowManager.setPreventClose(false);
+      } catch (_) {}
     }
   }
 

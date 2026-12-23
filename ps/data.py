@@ -118,6 +118,14 @@ def fetch(sym, tf, rng, log=print):
     return False
 
 
+def repair(log=print):
+    """Candles an earlier version rescaled by mistake: downloaded again, once (ps/adjust.py)."""
+    from . import adjust as ADJ
+    if not ADJ.doubtful():
+        return []
+    return ADJ.repair(lambda s: all(fetch(s, tf, rng, log=log) for tf, rng in (("1d", "5y"), ("60m", "1y"), ("5m", "60d"))), log=log)
+
+
 def fetch_many(syms, jobs, workers=6, label="", log=print, pause=0.1):
     """jobs: [(tf, range)]. Runs a few symbols at a time over reused connections, with a short pause per request;
     a 429 (too many requests) pauses every thread for a minute."""

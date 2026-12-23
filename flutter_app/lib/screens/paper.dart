@@ -114,17 +114,25 @@ class _PaperScreenState extends State<PaperScreen> {
   Future<void> editLevels(Map<String, dynamic> tr) async {
     final stop = TextEditingController(text: tr['stop'] is num ? (tr['stop'] as num).toStringAsFixed(2) : '');
     final target = TextEditingController(text: tr['target'] is num ? (tr['target'] as num).toStringAsFixed(2) : '');
+    var trail = tr['trail'] == true;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Stop and target for ${tr['symbol']}'),
         content: SizedBox(
           width: 380,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
+          child: StatefulBuilder(builder: (ctx, setDialog) => Column(mainAxisSize: MainAxisSize.min, children: [
             TextField(controller: stop, decoration: const InputDecoration(labelText: 'Stop (empty for none)', prefixText: '₹ ')),
             const SizedBox(height: Gap.md),
             TextField(controller: target, decoration: const InputDecoration(labelText: 'Target (empty for none)', prefixText: '₹ ')),
-          ]),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: trail,
+              onChanged: (v) => setDialog(() => trail = v),
+              title: const Text('Smart trailing stop'),
+              subtitle: Text(tr['trail_note'] is String ? '${tr['trail_note']}' : 'Moves the stop behind the price as the trade gains, never back'),
+            ),
+          ])),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
@@ -133,7 +141,7 @@ class _PaperScreenState extends State<PaperScreen> {
       ),
     );
     if (ok == true) {
-      await act('/api/ps/paper/modify', {'id': tr['id'], 'stop': stop.text.trim(), 'target': target.text.trim()}, 'Saved the stop and target for ${tr['symbol']}.');
+      await act('/api/ps/paper/modify', {'id': tr['id'], 'stop': stop.text.trim(), 'target': target.text.trim(), 'trail': trail}, 'Saved the stop and target for ${tr['symbol']}.');
     }
     stop.dispose();
     target.dispose();
@@ -302,7 +310,13 @@ class _PaperScreenState extends State<PaperScreen> {
           message: 'If you closed now: ₹${fmtNum(tr['gross_pnl'])} on the price, less about ₹${fmtNum(tr['costs_est'] ?? 0)} in charges and slippage',
           child: Pnl(tr['pnl'] as num?, pct: tr['pnl_pct'] as num?),
         ),
-        Text(fmtNum(tr['stop']), style: TextStyle(color: Palette.bear, fontFeatures: tabular)),
+        Tooltip(
+          message: tr['trail'] == true ? '${tr['trail_note'] ?? 'Smart trailing stop: on'}' : 'Fixed stop',
+          child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (tr['trail'] == true) ...[Icon(Icons.trending_up, size: 14, color: Palette.text2), const SizedBox(width: 4)],
+            Text(fmtNum(tr['stop']), style: TextStyle(color: Palette.bear, fontFeatures: tabular)),
+          ])),
+        ),
         Text(fmtNum(tr['target']), style: TextStyle(color: Palette.bull, fontFeatures: tabular)),
         Wrap(alignment: WrapAlignment.end, crossAxisAlignment: WrapCrossAlignment.center, children: [
           IconButton(tooltip: 'Change stop or target', onPressed: () => editLevels(tr), icon: const Icon(Icons.edit_outlined, size: 18)),
@@ -325,7 +339,13 @@ class _PaperScreenState extends State<PaperScreen> {
               )
             : Text(tr['away_pct'] == null ? '' : '${fmtNum((tr['away_pct'] as num).abs())}% ${(tr['away_pct'] as num) >= 0 ? 'above' : 'below'}',
                 style: t.textTheme.bodySmall),
-        Text(fmtNum(tr['stop']), style: TextStyle(color: Palette.bear, fontFeatures: tabular)),
+        Tooltip(
+          message: tr['trail'] == true ? '${tr['trail_note'] ?? 'Smart trailing stop: on'}' : 'Fixed stop',
+          child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (tr['trail'] == true) ...[Icon(Icons.trending_up, size: 14, color: Palette.text2), const SizedBox(width: 4)],
+            Text(fmtNum(tr['stop']), style: TextStyle(color: Palette.bear, fontFeatures: tabular)),
+          ])),
+        ),
         Text(fmtNum(tr['target']), style: TextStyle(color: Palette.bull, fontFeatures: tabular)),
         Wrap(alignment: WrapAlignment.end, crossAxisAlignment: WrapCrossAlignment.center, children: [
           IconButton(tooltip: 'Change stop or target', onPressed: () => editLevels(tr), icon: const Icon(Icons.edit_outlined, size: 18)),
@@ -490,6 +510,7 @@ Future<Map<String, dynamic>?> paperMoneyDialog(BuildContext context, Map s, Stri
   final cutoff = TextEditingController(text: '${s['intraday_cutoff'] ?? '15:15'}');
   var costs = s['costs'] != false;
   var slip = '${s['slippage'] ?? 'auto'}' != 'off';
+  var trail = '${s['trail'] ?? 'smart'}' != 'off';
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
@@ -529,6 +550,13 @@ Future<Map<String, dynamic>?> paperMoneyDialog(BuildContext context, Map s, Stri
               title: const Text('Allow for slippage'),
               subtitle: const Text('Market orders and stops fill a little worse, more on thinly traded stocks'),
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: trail,
+              onChanged: (v) => setDialog(() => trail = v),
+              title: const Text('Smart trailing stop on new trades'),
+              subtitle: const Text('Moves the stop behind the price as the trade gains, never back. Each ticket can change it'),
+            ),
           ]),
         ),
       ),
@@ -546,6 +574,7 @@ Future<Map<String, dynamic>?> paperMoneyDialog(BuildContext context, Map s, Stri
           'intraday_cutoff': cutoff.text.trim(),
           'costs': costs,
           'slippage': slip ? 'auto' : 'off',
+          'trail': trail ? 'smart' : 'off',
         }
       : null;
   cap.dispose();

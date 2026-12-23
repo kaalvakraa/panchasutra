@@ -18,20 +18,84 @@ class Engine {
   Engine._(this.base, this.process, [http.Client? client, this.token]) : _client = client ?? http.Client();
 
   /// For tests: an engine answered by `client` (for example http/testing's MockClient).
-  factory Engine.forTest(String base, http.Client client) => Engine._(base, null, client);
+  /// `reconnect` stands in for finding or starting the engine again.
+  factory Engine.forTest(String base, http.Client client, {Future<Engine> Function()? reconnect}) =>
+      Engine._(base, null, client).._reconnect = reconnect;
 
   /// The engine's address, like http://127.0.0.1:8810
-  final String base;
+  String base;
 
   /// The engine program this app started, or null when it found one already running.
-  final Process? process;
+  Process? process;
 
   /// This launch's key, from engine.json (the engine makes a new one each time it starts and refuses requests
   /// without it, so other programs and websites cannot use it).
-  final String? token;
+  String? token;
 
   static const defaultPort = 8810;
   final http.Client _client;
+  bool _stopped = false;
+  Future<bool>? _recovering;
+  DateTime? _lastTry;
+  Future<Engine> Function()? _reconnect;
+
+  /// The engine went away (it stopped, or was started again on another port): find it or start it again, once at a
+  /// time and at most every 20 seconds. Returns whether it answers now.
+  Future<bool> _recover() {
+    if (_stopped) return Future.value(false);
+    final running = _recovering;
+    if (running != null) return running;
+    final last = _lastTry;
+    if (last != null && DateTime.now().difference(last) < const Duration(seconds: 20)) return Future.value(false);
+    return _recovering = () async {
+      try {
+        if (_reconnect == null && await _answers(base)) return true;   // a passing hiccup
+        final e = await (_reconnect ?? connect)();
+        if (_stopped) {
+          e.process?.kill();
+          return false;
+        }
+        base = e.base;
+        token = e.token;
+        process = e.process ?? process;
+        return true;
+      } catch (_) {
+        return false;
+      } finally {
+        _lastTry = DateTime.now();
+        _recovering = null;
+      }
+    }();
+  }
+
+  /// Send a request; when the scanner cannot be reached, bring it back and ask once more.
+  Future<http.Response> _send(Future<http.Response> Function() request, {bool again = true}) async {
+    if (_stopped) throw ApiError('Panchasutra is closing.');
+    try {
+      final r = await request();
+      if (r.statusCode == 403 && process == null && _reconnect == null) {
+        final i = _info();                                // the scanner was started again: it has a new key
+        final key = i?['token'], port = i?['port'];
+        if (key is String && port is num && key != token && token != null) {
+          base = 'http://127.0.0.1:${port.toInt()}';
+          token = key;
+          return await request();
+        }
+      }
+      return r;
+    } on TimeoutException {
+      throw ApiError('The scanner is busy and did not answer in time. Try again in a moment.');
+    } catch (_) {
+      if (_stopped) throw ApiError('Panchasutra is closing.');
+      if (await _recover()) {
+        if (!again) throw ApiError('The scanner was started again. Please do that once more.');
+        try {
+          return await request();
+        } catch (_) {}
+      }
+      throw ApiError('The scanner is not answering. Panchasutra is starting it again; this can take a minute.');
+    }
+  }
 
   /// Where the engine keeps its data and writes engine.json (the same folder engine.py uses).
   static Directory dataDir() {
@@ -171,18 +235,10 @@ class Engine {
   }
 
   Future<Map<String, dynamic>> get(String path, [Map<String, String>? query]) async {
-    try {
-      final r = await _client
-          .get(Uri.parse('$base$path').replace(queryParameters: query), headers: _getHeaders)
-          .timeout(const Duration(seconds: 30));
-      return Map<String, dynamic>.from(await _decode(r) as Map);
-    } on ApiError {
-      rethrow;
-    } on TimeoutException {
-      throw ApiError('The scanner is busy and did not answer in time. Try again in a moment.');
-    } catch (e) {
-      throw ApiError('Cannot reach the scanner: $e');
-    }
+    final r = await _send(() => _client
+        .get(Uri.parse('$base$path').replace(queryParameters: query), headers: _getHeaders)
+        .timeout(const Duration(seconds: 30)));
+    return _map(await _decode(r));
   }
 
   /// The address that opens one of the engine's pages signed in: a one-time code (good for 30 seconds, used once)
@@ -229,22 +285,19 @@ class Engine {
   }
 
   Future<Map<String, dynamic>> post(String path, Map<String, dynamic> body) async {
-    try {
-      final r = await _client
-          .post(Uri.parse('$base$path'), headers: _headers, body: jsonEncode(body))
-          .timeout(const Duration(seconds: 60));
-      return Map<String, dynamic>.from(await _decode(r) as Map);
-    } on ApiError {
-      rethrow;
-    } on TimeoutException {
-      throw ApiError('The scanner is busy and did not answer in time. Try again in a moment.');
-    } catch (e) {
-      throw ApiError('Cannot reach the scanner: $e');
-    }
+    // not sent twice by itself: the scanner may have done it before the connection broke
+    final r = await _send(() => _client
+        .post(Uri.parse('$base$path'), headers: _headers, body: jsonEncode(body))
+        .timeout(const Duration(seconds: 60)), again: path == '/api/auth/code');
+    return _map(await _decode(r));
   }
+
+  static Map<String, dynamic> _map(Object? j) =>
+      j is Map ? Map<String, dynamic>.from(j) : throw ApiError('The scanner sent an answer the app does not understand.');
 
   /// Stop the engine this app started (an engine that was already running is left alone).
   void stop() {
+    _stopped = true;
     _client.close();
     process?.kill();
   }

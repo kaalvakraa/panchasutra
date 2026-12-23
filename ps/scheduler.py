@@ -291,6 +291,10 @@ def _train(log):
     from . import cpu
     with cpu.job("train.xai", "background"):
         XAI.train_due(log=log)
+    from . import forecast as FO
+    if FO.due():
+        with cpu.job("train.five_day", "background"):
+            FO.train(log=log)
 
 
 def _bg(fn, *a, **k):
@@ -311,6 +315,9 @@ def run(log=print):
     if D.need_bootstrap(u):
         log("panchasutra: first run, downloading price history for the filters (keep the app open, about 20-40 minutes)")
         D.bootstrap(u, log=log)
+    from . import changelog as CL
+    _bg(CL.start_up)                             # your own scripts' change log, and its backup if you switched it on
+    _bg(D.repair, log=log)                       # candles an earlier version rescaled by mistake, downloaded again
     if not S.scans("eod", 1):
         _bg(SC.run_quiet, "eod", log=log, refresh=False)
     # the SHAP explanation models (trained if missing or a week old) and the broker's deep history wait for a
@@ -376,8 +383,17 @@ def tick(st, now, log=print, clock=time.time):
             _bg(_email, "status", now, log, stage="waiting for data", note=str(e)[:200])
             raise
         _bg(_email, "summary", now, log)
+        _bg(_setups, log)
         STATE["last_error"] = None
         _bg(_models, log)
+
+
+def _setups(log=print):
+    """After the end-of-day scan: your own trade setups, checked on every stock for tomorrow's entries."""
+    from . import setups as SU
+    todo = SU.stale()
+    if todo:
+        SU.test_in_background(todo, log=log)
 
 
 def _models(log=print):
@@ -387,6 +403,10 @@ def _models(log=print):
     from . import heal as HEAL
     with cpu.job("train.xai", "background"):
         XAI.train_due(log=log)
+    from . import forecast as FO
+    if FO.due():
+        with cpu.job("train.five_day", "background"):
+            FO.train(log=log)
     for kind in XAI.KINDS:
         try:
             HEAL.check_drift(kind, log=log)

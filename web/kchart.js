@@ -69,6 +69,8 @@ const KC = (() => {
       return {...r, from: lo, to: hi, range: hi - lo, realFrom: lo, realTo: hi, realRange: hi - lo, displayFrom: lo, displayTo: hi, displayRange: hi - lo};
     }});
     new ResizeObserver(() => chart.resize()).observe(el);
+    chart.subscribeAction("onIndicatorTooltipFeatureClick", d => { const id = d && d.indicator && d.indicator.id; if (id) setTimeout(() => tool(id, d.feature.id), 0); });
+    el.addEventListener("dblclick", e => { const id = hit(e); if (id) tool(id, "set"); });
   }
   const bar = c => ({timestamp: c.time * 1000, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume || 0});
   let shown = "";
@@ -121,67 +123,102 @@ const KC = (() => {
   const line = (price, d) => chart.createOverlay({name: "psLine", groupId: "lines", lock: true, points: [{value: +price}], extendData: d});
   const unline = id => chart.removeOverlay({id});
 
-  // ------------------------------------------------------------------------------------------------ studies: values worked out by the engine
+  // ------------------------------------------------------------------------------------------------ studies: indicators, built in and your own
+  // d: {title, args, overlay, plots: [{k, title, type, c: [colours], op, linewidth, line: solid | dashed | dotted, on, data, colors}],
+  //     hlines: [{k, price, color, style, w, op, on}], fills: [{a, b, c, c2, op, on}], compute(candles) or times (seconds) with each
+  //     plot's data, hidden, label: values on the price scale, values: values in the legend, precision, big: 1.2 L, tools: legend buttons}
+  // A colour is "--name" (the theme's, light or dark) or your own.
   const STUDY = new Map();                                          // id -> what to draw. Kept here: the library copies what it is given, and a Map does not survive that
-  let turn = 0;
+  let turn = 0, tool = () => {};
+  const paintOf = c => String(c || "").startsWith("--") ? CV(c) : c;
+  const DASH = {solid: [], dashed: [6, 4], dotted: [1.5, 3]};
+  const plotColour = (d, p, n, i) => (p.colors && p.colors[i]) || paintOf(p.c[(d.pick && d.pick[n] && d.pick[n][i]) || 0] || p.c[0]);
   function drawStudy({ctx, chart: ch, indicator: ind, bounding: b, xAxis, yAxis}) {
-    const d = STUDY.get(ind.id); if (!d) return true;
-    const res = ind.result, vis = ch.getVisibleRange(), a = Math.max(0, vis.realFrom - 1), z = Math.min(res.length, vis.realTo + 1);
-    const X = i => xAxis.convertToPixel(i), Y = v => yAxis.convertToPixel(v), half = Math.max(.5, ch.getBarSpace().halfGapBar);
-    ctx.save();
-    d.hlines.forEach(h => {
-      const yy = Y(h.price); ctx.strokeStyle = h.color; ctx.lineWidth = 1; ctx.setLineDash(h.style === "solid" ? [] : h.style === "dotted" ? [1, 3] : [5, 4]);
+    const d = STUDY.get(ind.id); if (!d || d.hidden) return true;
+    const size = ind.result.length, vis = ch.getVisibleRange(), a = Math.max(0, vis.realFrom - 1), more = vis.realTo >= size - 1 ? Math.max(0, ...d.vals.map(v => v.length - size)) : 0;
+    const z = Math.min(size, vis.realTo + 1) + more, X = i => xAxis.convertToPixel(i), Y = v => yAxis.convertToPixel(v), half = Math.max(.5, ch.getBarSpace().halfGapBar);
+    ctx.save(); ctx.lineJoin = "round";
+    const at = k => { const n = d.plots.findIndex(p => p.k === k); if (n >= 0) return i => d.vals[n][i]; const h = d.hlines.find(q => q.k === k); return () => h && h.price; };
+    (d.fills || []).filter(f => f.on !== false).forEach(f => {
+      const A = at(f.a), B = at(f.b); ctx.globalAlpha = f.op / 100;
+      for (let i = a + 1; i < z; i++) {
+        const p = A(i - 1), q = A(i), r = B(i), t = B(i - 1); if (p == null || q == null || r == null || t == null) continue;
+        ctx.fillStyle = paintOf(f.c2 && q < r ? f.c2 : f.c); ctx.beginPath(); ctx.moveTo(X(i - 1), Y(p)); ctx.lineTo(X(i) + .4, Y(q)); ctx.lineTo(X(i) + .4, Y(r)); ctx.lineTo(X(i - 1), Y(t)); ctx.fill();
+      }
+    });
+    d.hlines.filter(h => h.on !== false).forEach(h => {
+      const yy = Y(h.price); ctx.globalAlpha = (h.op ?? 100) / 100; ctx.strokeStyle = paintOf(h.color); ctx.lineWidth = h.w || 1; ctx.setLineDash(DASH[h.style] || DASH.dashed);
       ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(b.width, yy); ctx.stroke();
     });
     d.plots.forEach((p, n) => {
-      const V = i => res[i] ? res[i]["p" + n] : undefined, col = i => (p.colors && res[i] && res[i]["c" + n]) || p.color, w = Math.max(1, Math.min(4, p.linewidth || 1));
-      ctx.setLineDash(p.dash ? [5, 4] : []); ctx.lineWidth = w; ctx.lineJoin = "round";
+      if (p.on === false) return;
+      const V = i => d.vals[n][i], col = i => plotColour(d, p, n, i), w = Math.max(1, Math.min(4, p.linewidth || 1)), op = (p.op ?? 100) / 100;
+      ctx.setLineDash(DASH[p.line] || (p.dash ? DASH.dashed : [])); ctx.lineWidth = w; ctx.globalAlpha = op;
       if (p.type === "histogram" || p.type === "columns") {
-        const y0 = Math.max(0, Math.min(b.height, Y(0)));
-        for (let i = a; i < z; i++) { const v = V(i); if (v == null) continue; const yy = Y(v); ctx.fillStyle = col(i); ctx.fillRect(X(i) - half, Math.min(yy, y0), half * 2, Math.max(1, Math.abs(yy - y0))); }
+        const y0 = Math.max(0, Math.min(b.height, Y(0))), wide = p.type === "columns" ? half : Math.min(half, w);
+        for (let i = a; i < z; i++) { const v = V(i); if (v == null) continue; const yy = Y(v); ctx.fillStyle = col(i); ctx.fillRect(X(i) - wide, Math.min(yy, y0), wide * 2, Math.max(1, Math.abs(yy - y0))); }
         return;
       }
       if (p.type === "circles" || p.type === "cross") {
-        for (let i = a; i < z; i++) { const v = V(i); if (v == null) continue; ctx.fillStyle = col(i); ctx.beginPath(); ctx.arc(X(i), Y(v), Math.max(1.5, w), 0, 7); ctx.fill(); }
+        for (let i = a; i < z; i++) {
+          const v = V(i); if (v == null) continue; const xx = X(i), yy = Y(v), r = Math.max(1.5, w + .5);
+          if (p.type === "cross") { ctx.strokeStyle = col(i); ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(xx - r, yy); ctx.lineTo(xx + r, yy); ctx.moveTo(xx, yy - r); ctx.lineTo(xx, yy + r); ctx.stroke(); }
+          else { ctx.fillStyle = col(i); ctx.beginPath(); ctx.arc(xx, yy, r, 0, 7); ctx.fill(); }
+        }
         return;
       }
-      for (let i = a; i < z; i++) {
-        const v = V(i), u = i > a ? V(i - 1) : undefined; if (v == null || u == null) continue;       // a gap stays a gap
-        if (p.type === "area") {
-          ctx.globalAlpha = .15; ctx.fillStyle = col(i); ctx.beginPath(); ctx.moveTo(X(i - 1), b.height); ctx.lineTo(X(i - 1), Y(u)); ctx.lineTo(X(i), Y(v)); ctx.lineTo(X(i), b.height); ctx.fill(); ctx.globalAlpha = 1;
-        }
-        ctx.strokeStyle = col(i); ctx.beginPath(); ctx.moveTo(X(i - 1), Y(u)); if (p.type === "stepline") ctx.lineTo(X(i), Y(u)); ctx.lineTo(X(i), Y(v)); ctx.stroke();
+      if (p.type === "area") {
+        ctx.globalAlpha = op * .15;
+        for (let i = a + 1; i < z; i++) { const v = V(i), u = V(i - 1); if (v == null || u == null) continue; ctx.fillStyle = col(i); ctx.beginPath(); ctx.moveTo(X(i - 1), b.height); ctx.lineTo(X(i - 1), Y(u)); ctx.lineTo(X(i), Y(v)); ctx.lineTo(X(i), b.height); ctx.fill(); }
+        ctx.globalAlpha = op;
       }
+      // one stroke for each run of a colour, so dashes and see-through lines stay even; a gap stays a gap
+      let now = null;
+      for (let i = a + 1; i < z; i++) {
+        const v = V(i), u = V(i - 1), c = v == null || u == null ? null : col(i);
+        if (c !== now) { if (now) ctx.stroke(); now = c; if (c) { ctx.strokeStyle = c; ctx.beginPath(); ctx.moveTo(X(i - 1), Y(u)); } }
+        if (!c) continue;
+        if (p.type === "stepline") ctx.lineTo(X(i), Y(u));
+        ctx.lineTo(X(i), Y(v));
+      }
+      if (now) ctx.stroke();
     });
     ctx.restore();
     return true;
   }
+  const button = (id, code, title) => ({id, title, position: "middle", marginLeft: 6, marginTop: 5, marginRight: 0, marginBottom: 0, paddingLeft: 2, paddingTop: 1, paddingRight: 2, paddingBottom: 1, size: 13,
+    color: C.muted, activeColor: C.ink, backgroundColor: "transparent", activeBackgroundColor: C.chartGrid, type: "icon_font", content: {code, family: "Segoe UI Symbol, Segoe UI, sans-serif"}});
   K.registerIndicator({
     name: "PS_STUDY", shortName: "", figures: [], precision: 2, shouldUpdate: () => ({calc: true, draw: true}),
-    calc: (list, ind) => { const d = STUDY.get(ind.id); return list.map(k => (d && (d.rows.get(k.timestamp) || d.fixed)) || {}); },
+    calc: (list, ind) => {
+      const d = STUDY.get(ind.id); if (!d) return list.map(() => ({}));
+      if (d.compute) { const r = d.compute(list); d.vals = d.plots.map(p => r[p.k] || []); d.pick = d.plots.map(p => r[p.k + "#"] || null); }
+      else { d.vals = d.plots.map(p => list.map(k => { const i = d.where.get(k.timestamp); return i == null ? null : p.data[i]; })); }
+      const fixed = {}; d.hlines.forEach((h, n) => { if (h.on !== false) fixed["h" + n] = h.price; });
+      return list.map((_, i) => { const o = {...fixed}; if (!d.hidden) d.plots.forEach((p, n) => { const v = d.vals[n][i]; if (p.on !== false && v != null) o["p" + n] = v; }); return o; });
+    },
     draw: drawStudy,
     createTooltipDataSource: ({indicator: ind, crosshair: c}) => {
-      const d = STUDY.get(ind.id) || {title: "", plots: []}, i = c.dataIndex == null ? ind.result.length - 1 : Math.min(c.dataIndex, ind.result.length - 1), r = ind.result[i] || {};
-      return {name: d.title, calcParamsText: "", features: [], legends: d.plots.map((p, n) => {
-        const v = r["p" + n], col = r["c" + n] || p.color;
-        return {title: {text: d.plots.length > 1 && !/^Plot \d+$/.test(p.title || "") ? p.title + " " : "", color: col}, value: {text: v == null ? "–" : Math.abs(v) >= 1e5 ? short(v) : inr(v), color: col}};
-      })};
+      const d = STUDY.get(ind.id) || {title: "", plots: [], vals: []}, last = ind.result.length - 1, i = c.dataIndex == null ? last : Math.min(c.dataIndex, last), many = d.plots.filter(p => p.on !== false).length > 1;
+      const legends = d.hidden || d.values === false ? [] : d.plots.map((p, n) => {
+        const v = (d.vals[n] || [])[i], col = plotColour(d, p, n, i);
+        return p.on === false || (d.compute && !(d.vals[n] || []).length) ? null : {title: {text: many && !/^Plot \d+$/.test(p.title || "") ? p.title + " " : "", color: col}, value: {text: v == null ? "–" : d.big || Math.abs(v) >= 1e6 ? short(v) : inr(v, d.precision ?? 2), color: col}};
+      }).filter(Boolean);
+      return {name: d.title + (d.hidden ? " (hidden)" : ""), calcParamsText: d.args ? " " + d.args : "", legends, features: d.tools ? [button("eye", d.hidden ? "○" : "◉"), button("set", "⚙"), button("off", "✕")] : []};
     },
   });
   const paneOf = id => { const i = chart.getIndicators({id})[0]; return i ? i.paneId : null; };
-  // d: {title, overlay, times (seconds), plots: [{title, type, color, colors, linewidth, data, dash}], hlines: [{price, color, style}]}
   function study(id, d) {
-    const fixed = {}; d.hlines.forEach((h, n) => { fixed["h" + n] = h.price; });
-    const rows = new Map();
-    d.times.forEach((t, i) => {
-      const r = {...fixed}; let any = false;
-      d.plots.forEach((p, n) => { const v = p.data[i]; if (v != null) { r["p" + n] = v; any = true; } if (p.colors && p.colors[i]) r["c" + n] = p.colors[i]; });
-      if (any || d.hlines.length) rows.set(t * 1000, r);
-    });
-    const figures = [...d.plots.map((_, n) => ({key: "p" + n})), ...d.hlines.map((_, n) => ({key: "h" + n}))];       // these keys set the scale
+    d.hlines = d.hlines || []; d.vals = d.plots.map(() => []);
+    d.plots.forEach(p => { p.c = p.c || [p.color]; });
+    if (!d.compute) d.where = new Map(d.times.map((t, i) => [t * 1000, i]));
+    if (d.plots.some(p => p.colors) && d.times) { const w = d.where, all = bars.map(k => w.get(k.timestamp)); d.plots.forEach(p => { if (p.colors) { const own = p.colors; p.colors = all.map(i => i == null ? null : own[i]); } }); }
+    const shown = d.plots.map((p, n) => [p, n]).filter(([p]) => p.on !== false && !d.hidden), lines = d.hlines.map((h, n) => [h, n]).filter(([h]) => h.on !== false);
+    const figures = [...shown.map(([p, n]) => ({key: "p" + n, type: "line", styles: ({data} = {}) => ({color: plotColour(d, p, n, Math.max(0, d.vals[n].length - 1))})})), ...lines.map(([, n]) => ({key: "h" + n}))];       // these keys set the scale
     const own = "pane_" + id, pane = paneOf(id), want = d.overlay ? MAIN : own;
-    STUDY.set(id, {title: d.title, plots: d.plots, hlines: d.hlines, rows, fixed});
-    const ind = {name: "PS_STUDY", id, shortName: d.title, figures, extendData: ++turn};
+    STUDY.set(id, d);
+    const ind = {name: "PS_STUDY", id, shortName: d.title, figures, extendData: ++turn, precision: d.precision ?? 2, shouldFormatBigNumber: !!d.big,
+      styles: {lastValueMark: {show: !!d.label && !d.hidden, text: {show: true, style: "fill", color: CV("--x-ffffff"), size: 11, family: FONT, weight: "normal", borderStyle: "solid", borderSize: 0, borderDashedValue: [2, 2], borderColor: "transparent", borderRadius: 2, paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2}}}};
     if (pane === want) { chart.overrideIndicator(ind); return; }
     if (pane) chart.removeIndicator({id});
     chart.createIndicator({...ind, paneId: want}, d.overlay);
@@ -190,32 +227,18 @@ const KC = (() => {
   }
   function unstudy(id) { STUDY.delete(id); if (paneOf(id)) { chart.removeIndicator({id}); fit(); } }
   const studies = prefix => chart.getIndicators({name: "PS_STUDY"}).map(i => i.id).filter(i => i.startsWith(prefix));
-
-  // ------------------------------------------------------------------------------------------------ built-in indicators
-  const two = (a, b) => [{key: a, title: a + ": ", type: "line"}, {key: b, title: b + ": ", type: "line"}];
-  K.registerIndicator({name: "MACD", shortName: "MACD", calcParams: [12, 26, 9], calc: (l, i) => KIND.macd(l, i.calcParams),      // not doubled, as in the scans and on TradingView
-    figures: [{key: "macd", title: "MACD: ", type: "line"}, {key: "signal", title: "signal: ", type: "line"},
-      {key: "hist", title: "histogram: ", type: "bar", baseValue: 0, styles: ({data: {prev, current: k}}) => {
-        const v = k ? k.hist : 0, grow = !prev || prev.hist == null || Math.abs(v) >= Math.abs(prev.hist), c = v >= 0 ? C.up : C.down;
-        return {style: grow ? "fill" : "stroke", color: c, borderColor: c};
-      }}]});
-  K.registerIndicator({name: "ATR", shortName: "ATR", calcParams: [14], calc: (l, i) => KIND.atr(l, i.calcParams), figures: [{key: "atr", title: "ATR: ", type: "line"}]});
-  K.registerIndicator({name: "ST", shortName: "Supertrend", series: "price", precision: 2, calcParams: [10, 3], calc: (l, i) => KIND.supertrend(l, i.calcParams),
-    figures: [{key: "up", title: "up: ", type: "line", styles: () => ({color: C.up})}, {key: "down", title: "down: ", type: "line", styles: () => ({color: C.down})}]});
-  K.registerIndicator({name: "STOCH", shortName: "Stochastic", calcParams: [14, 3, 3], minValue: 0, maxValue: 100, calc: (l, i) => KIND.stoch(l, i.calcParams), figures: two("k", "d")});
-  // [name, what it is called here, on the price?, usual settings]
-  const LIST = [["MA", "Moving averages", true, [20, 50, 200]], ["EMA", "Exponential averages", true, [9, 21, 50]], ["BOLL", "Bollinger bands", true, [20, 2]],
-    ["ST", "Supertrend", true, [10, 3]], ["SAR", "Parabolic SAR", true, [2, 2, 20]], ["VOL", "Volume", false, [20]], ["RSI", "RSI", false, [14]], ["MACD", "MACD", false, [12, 26, 9]],
-    ["STOCH", "Stochastic", false, [14, 3, 3]], ["DMI", "ADX and DI", false, [14, 14]], ["ATR", "ATR", false, [14]], ["CCI", "CCI", false, [20]],
-    ["WR", "Williams %R", false, [14]], ["ROC", "Rate of change", false, [12, 6]], ["OBV", "On-balance volume", false, [30]]];
-  function builtin(name, params) {                                 // params null: off
-    const it = LIST.find(l => l[0] === name); if (!it) return;
-    const id = "ind_" + name, on = paneOf(id);
-    if (!params) { if (on) { chart.removeIndicator({id}); fit(); } return; }
-    if (on) { chart.overrideIndicator({name, id, calcParams: params}); return; }
-    chart.createIndicator({name, id, calcParams: params, ...(name === "VOL" || name === "OBV" ? {} : {precision: 2}), paneId: it[2] ? MAIN : "pane_" + id}, it[2]);
-    if (!it[2]) chart.setPaneOptions({id: "pane_" + id, height: PANE_H, minHeight: 60});
-    fit();
+  function hit(e) {                                                 // the study whose line is under the mouse
+    const r = box.getBoundingClientRect(), x0 = e.clientX - r.left, y0 = e.clientY - r.top; let best = null, near = 7;
+    chart.getIndicators({name: "PS_STUDY"}).forEach(ind => {
+      const d = STUDY.get(ind.id); if (!d || d.hidden || !d.tools) return;
+      const i = chart.convertFromPixel([{x: x0}], {paneId: ind.paneId})[0].dataIndex; if (i == null) return;
+      d.plots.forEach((p, n) => {
+        const v = d.vals[n][i]; if (p.on === false || v == null) return;
+        const y = chart.convertToPixel([{dataIndex: i, value: v}], {paneId: ind.paneId, absolute: true})[0].y, dist = Math.abs(y - y0);
+        if (dist < near) { near = dist; best = ind.id; }
+      });
+    });
+    return best;
   }
   function fit() {                                                 // room for every panel under the price
     const n = new Set(chart.getIndicators().map(i => i.paneId).filter(p => p !== MAIN)).size, h = BASE_H + n * PANE_H, host = box.parentElement;
@@ -264,7 +287,7 @@ const KC = (() => {
   }
   function erase(all) { if (all) chart.removeOverlay({groupId: "draw"}); else if (picked) chart.removeOverlay({id: picked}); else return false; return true; }
 
-  return {open, load, update, paint, theme, setType, x, xi, y, width, height, range, view, room: setRoom, line, unline, study, unstudy, studies, builtin, LIST, TOOLS,
+  return {open, load, update, paint, theme, setType, x, xi, y, width, height, range, view, room: setRoom, line, unline, study, unstudy, studies, TOOLS, onTool: f => { tool = f; },
     draw, stop, drawLoad, drawings, erase, candle: t => at.get(t), levels: f => { levels = f; }, onDraw: f => { changed = f; }, magnet: v => { magnet = v; },
     drawing: () => !!busy, picked: () => picked, visible: v => chart.getOverlays({groupId: "draw"}).forEach(o => chart.overrideOverlay({id: o.id, visible: v})),
     picture: bg => chart.getConvertPictureUrl(true, "png", bg), get ready() { return !!chart; }, get chart() { return chart; }};

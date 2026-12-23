@@ -14,6 +14,7 @@ import 'widgets.dart';
 const shortcutList = <(String, String)>[
   ('Ctrl+K', 'Search for a stock from anywhere'),
   ('Ctrl+1 to Ctrl+9', 'Go to a section (Market Lab to Settings)'),
+  ('Ctrl+0', 'Go to AI models'),
   ('↑ / ↓', 'Move the selection in the Top 10 and the search results'),
   ('Enter', 'Open the chart window of the selected stock'),
   ('P', 'Paper trade the selected stock'),

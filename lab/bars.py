@@ -55,6 +55,22 @@ def path(sym, tf):
     return ROOT / tf / f"{sym}.pkl"
 
 
+STEP = {"5m": 5, "60m": 60}
+
+
+def clean(df, tf):
+    """Only real session candles: each starts on its slot, counted from 09:15, before 15:30. While the market trades,
+    Yahoo ends an intraday download with a loose extra row stamped with the second of the last trade (15:15:27), so
+    every refresh used to leave one more false candle in the history; brokers also send rows from after 15:30."""
+    step = STEP.get(tf)
+    if step is None or df is None or not len(df) or not isinstance(df.index, pd.DatetimeIndex):
+        return df
+    t = df.index if df.index.tz is None else df.index.tz_convert(M.IST)
+    m = t.hour * 60 + t.minute
+    ok = (m >= 555) & (m < 930) & (t.second == 0) & ((m - 555) % step == 0)
+    return df if ok.all() else df[ok]
+
+
 def save(sym, tf, df):
     """Merge with what is already on disk so the history keeps growing day after day."""
     p = path(sym, tf)
@@ -63,12 +79,12 @@ def save(sym, tf, df):
         old = pd.read_pickle(p)
         df = pd.concat([old, df])
         df = df[~df.index.duplicated(keep="last")].sort_index()
-    df.to_pickle(p)
+    clean(df, tf).to_pickle(p)
 
 
 def load(sym, tf):
     p = path(sym, tf)
-    return pd.read_pickle(p) if p.exists() else None
+    return clean(pd.read_pickle(p), tf) if p.exists() else None
 
 
 def fetch_all(syms, tfs=("5m", "60m", "1d"), fresh_hours=6, log=print):

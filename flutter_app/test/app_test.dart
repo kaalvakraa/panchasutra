@@ -233,6 +233,9 @@ class Fake {
           },
         '/api/rt/brokers' => fixture('rt_brokers'),
         '/api/rt/status' => fixture('rt_status'),
+        '/api/ps/ai/picks' => fixture('ps_ai'),
+        '/api/ps/forecast' => fixture('ps_forecast'),
+        '/api/ps/changes' => fixture('ps_changes'),
         '/api/ps/score' => score(r.url.queryParameters['kind'] ?? 'eod'),
         '/api/ps/scan' => scan(r.url.queryParameters['kind'] ?? 'eod'),
         '/api/ps/connectors' => conn(),
@@ -771,10 +774,30 @@ void main() {
     expect(list.position.pixels, 0);
   });
 
+  testWidgets('AI models: the record comes before the list, and a pick opens a filled paper ticket', (t) async {
+    await pumpApp(t);
+    await t.tap(find.text('AI models').first);
+    await t.pumpAndSettle();
+    expect(find.text('Practice only'), findsOneWidget);                     // the intraday model lost on unseen days
+    final p = (fixture('ps_ai')['picks'] as List).first as Map;
+    await t.tap(find.text('Paper trade').first);
+    await t.pumpAndSettle();
+    expect(find.text((p['stop'] as num).toStringAsFixed(2)), findsOneWidget);
+    expect(find.text('Smart trailing stop'), findsOneWidget);
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Next 5 days'));
+    await t.pumpAndSettle();
+    expect(find.text('Small tested edge'), findsOneWidget);
+    expect(find.textContaining('${(fixture('ps_forecast')['picks'] as List).first['symbol']}'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a small window keeps every screen inside its edges', (t) async {
     await pumpApp(t);
     t.view.physicalSize = const Size(900, 640);
-    for (final s in ['Top 10', 'Intraday', 'End of day', 'Paper trading', '28 filters', 'Connectors', 'Health', 'Settings']) {
+    for (final s in ['Top 10', 'Intraday', 'End of day', 'AI models', 'Paper trading', '28 filters', 'Connectors', 'Health', 'Settings']) {
       await t.ensureVisible(find.text(s).first);       // the sections scroll on a short window
       await t.pumpAndSettle();
       await t.tap(find.text(s).first);

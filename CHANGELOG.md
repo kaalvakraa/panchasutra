@@ -2,6 +2,23 @@
 
 ## 0.3.0 (December 2026)
 
+### Your own trading systems, AI models, and repairs
+- **Add custom trade:** write a trade setup in Pine Script (`strategy()`) from the trade list on any chart or from Swing Lab;
+  it is drawn, tested on every stock and kept.
+- **Indicators** with a TradingView-style settings box (inputs with open/high/low/close sources, style, visibility, defaults),
+  for about 30 built-in studies and your own scripts.
+- **Smart trailing stop** in every trading system and on paper trades.
+- **AI models** section: the intraday model's list (it was only inside the chart window before) and a new 5-day model, each
+  under its record on days it never saw.
+- **My indicators and strategies:** every version is logged; optional backup to your own private GitHub repository.
+- **Prices repaired:** false splits no longer rescale history (BOSCHLTD showed -94%); the day change is measured from
+  yesterday's close; loose part-candles that Yahoo adds during market hours, and rows after 15:30, no longer enter the
+  5-minute and hourly history; stocks harmed earlier are downloaded again once.
+- **Scrolling:** one glide per wheel turn on every screen, and the embedded pages scroll at the normal speed.
+- **Screens:** Market Lab follows the app's light or dark; the sector map's labels fit their bubbles; scan times say when the
+  scan ran; "Client is already closed" fixed (the app reconnects by itself).
+- The reasons behind a model's pick are worked out about 150 times faster, with the same numbers.
+
 ### Part 1: processor use (the client's complaint)
 - A CPU harness: `python -m ps.perfbench` runs the real engine on a simulated Angel One stream for 520 stocks on a
   shifted clock; `packaging/cpu_ci.ps1` measures the installed app on GitHub's Windows runner (by hand).

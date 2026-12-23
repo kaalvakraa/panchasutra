@@ -333,6 +333,10 @@ class _PaperTicketState extends State<PaperTicket> {
   late String side = '${widget.plan?['side'] ?? 'buy'}';
   late String product = widget.kind == 'intraday' ? 'intraday' : 'delivery';
   bool atMarket = false;
+
+  /// null: what Paper trading's settings say, until the switch is touched.
+  bool? trail;
+  bool trailDefault = true;
   final price = TextEditingController(), qty = TextEditingController(), stop = TextEditingController(), target = TextEditingController();
   Map<String, dynamic>? quote, preview;
   String? feedText, error;
@@ -380,6 +384,7 @@ class _PaperTicketState extends State<PaperTicket> {
       setState(() {
         quote = Map<String, dynamic>.from(d['quote'] as Map);
         feedText = (d['feed'] as Map?)?['text'] as String?;
+        trailDefault = d['trail'] != false;
         if (first && plan == null && d['plan'] != null) {
           plan = Map<String, dynamic>.from(d['plan'] as Map);
           if (suggested || widget.plan == null) {
@@ -439,6 +444,7 @@ class _PaperTicketState extends State<PaperTicket> {
         'price': atMarket ? null : _n(price),
         'stop': _n(stop),
         'target': _n(target),
+        'trail': ?trail,
         'source': suggested ? 'suggested' : 'manual',
         'origin': widget.origin,
       };
@@ -547,6 +553,15 @@ class _PaperTicketState extends State<PaperTicket> {
               ),
             ]),
             const SizedBox(height: Gap.md),
+            CheckboxListTile(
+              value: trail ?? trailDefault,
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: const Text('Smart trailing stop'),
+              subtitle: const Text('Moves the stop behind the price as the trade gains, never back'),
+              onChanged: (v) => setState(() => trail = v ?? false),
+            ),
             CheckboxListTile(
               value: atMarket,
               dense: true,

@@ -37,6 +37,8 @@ void main() {
     ('Top 10', 'top10'),
     ('Intraday', 'intraday'),
     ('End of day', 'eod'),
+    ('AI models', 'models'),
+    ('Paper trading', 'paper'),
     ('28 filters', 'filters'),
     ('Connectors', 'connectors'),
     ('Health', 'health'),

@@ -186,6 +186,8 @@ def save(body):
             defn["id"] = max([FIRST_ID - 1] + [x["id"] for x in items]) + 1
             items.append(defn)
         _write(items)
+    from . import changelog as LOG
+    LOG.note("screener", "saved", defn["id"], str(defn.get("title") or defn.get("name") or "My screener"), json.dumps(defn, indent=1, ensure_ascii=False))
     return defn
 
 
@@ -196,7 +198,10 @@ def delete(sid):
         if len(left) == len(items):
             return False
         _write(left)
-        return True
+    from . import changelog as LOG
+    gone = next(x for x in items if x["id"] == int(sid))
+    LOG.note("screener", "deleted", gone["id"], str(gone.get("title") or gone.get("name") or "My screener"))
+    return True
 
 
 def view(defn):

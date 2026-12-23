@@ -12,13 +12,14 @@ import pandas as pd
 from sm import market as M
 from . import bars as B
 from . import features as F
+from . import trail as T
 from .engine import cost_frac, trend_mask, windows
 from .report import CANDIDATE
 from .strategies import STRATEGIES
 
 RANGE = {"1m": "5d", "5m": "60d", "15m": "60d", "60m": "730d"}
 TFMIN = {"1m": 1, "5m": 5, "15m": 15, "60m": 60}
-EXITS = {"rr15": 1.5, "rr2": 2.0, "rr3": 3.0, "trail": None, "eod": None}
+EXITS = {"rr15": 1.5, "rr2": 2.0, "rr3": 3.0, "smart": None, "trail": None, "eod": None}
 _CACHE, _LOCK = {}, threading.Lock()
 JOURNAL = M.DATA / "paper_journal.json"
 PAPER_SYMS = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX"]
@@ -81,6 +82,9 @@ def _features(sym, tf):
 def _walk(g, ie, s, e, r, xe, mode):
     """Bar-by-bar exit of one long (on g's orientation): returns (exit bar, exit price, reason, target)."""
     H, L, C, O, A = g["h"], g["l"], g["c"], g["o"], g["atr"]
+    if mode == "smart":
+        j, px, why, _ = T.follow(O, H, L, C, A, ie, s, 1, xe)
+        return j, px, {"stop": "stop", "trail": "trail stop"}.get(why, "15:15 exit"), None
     rr = EXITS[mode]
     tgt = e + rr * r if rr else None
     stop, peak = s, e

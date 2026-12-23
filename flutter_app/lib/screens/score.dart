@@ -93,7 +93,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
     final scans = (data?['scans'] as List?) ?? const [];
     final info = scans.isEmpty
         ? null
-        : '${scans.map((s) => '${s['kind'] == 'eod' ? 'End of day' : 'Intraday'} · ${fmtWhen(s['as_of'])} · '
+        : '${scans.map((s) => '${s['kind'] == 'eod' ? 'End of day' : 'Intraday'} · ${fmtScan(s as Map)} · '
             '${s['n_symbols'] ?? 0}${s['universe'] is num ? '/${s['universe']}' : ''} stocks').join(' and ')} · '
             '${data?['ranked'] ?? 0} matched at least one filter';
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

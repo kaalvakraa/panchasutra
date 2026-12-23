@@ -220,14 +220,16 @@ def cycle(stocks_too, structure):
             cpu.gate()
             g, nse, dly = GOT.get(s + ".NS"), meta[s], STATE["daily"].get(s)
             ltp = (g or {}).get("ltp") or nse.get("ltp")
-            prev = nse.get("prev") or (g or {}).get("prev")
             cl, rt = _broker_closes(s, g["closes"] if g else None)
-            opn = nse.get("open") or (float(cl.iloc[0]) if cl is not None and len(cl) else None)
+            first = float(cl.iloc[0]) if cl is not None and len(cl) else None
+            # on a split's ex-date NSE's cached numbers can still be from before it: measure from a base that fits
+            prev = M.fair_base(ltp, nse.get("prev"), (g or {}).get("prev"), (dly or {}).get("pdc"))
+            opn = M.fair_base(ltp, nse.get("open"), first)
             if not (ltp and prev and opn):
                 continue
             fo = (ltp / opn - 1) * 100
             ind = STATE["industry"].get(s, "")
-            row = {"src": "broker" if rt else "yahoo", "sym": s, "name": nse["name"], "sector": sector_of(s, ind), "ltp": round(ltp, 2), "pct": round((ltp / prev - 1) * 100, 2),
+            row = {"src": "broker" if rt else "yahoo", "sym": s, "name": nse["name"], "sector": sector_of(s, ind), "ltp": round(ltp, 2), "prev": round(prev, 2), "open": round(opn, 2), "pct": round((ltp / prev - 1) * 100, 2),
                    "from_open": round(fo, 2), "disp": round(fo / ((dly or {}).get("range") or 2.0), 2), "path": path(cl, opn),
                    "value_cr": nse.get("value_cr"), "ffmc": nse.get("ffmc", 0)}
             b = bars5(cl, opn)
@@ -235,7 +237,7 @@ def cycle(stocks_too, structure):
                 row["bars"] = [[round(float(x), 2) for x in r] for r in b[["open", "high", "low", "close"]].values]
                 if s in VOL:
                     row["vol"] = [VOL[s].get(int(t.timestamp()), 0) for t in b.index]
-            if dly:
+            if dly and M.fair_base(ltp, dly["pdh"]) and M.fair_base(ltp, dly["pdl"]):
                 row["pdh"], row["pdl"] = round(dly["pdh"], 2), round(dly["pdl"], 2)
                 row["liq"] = [k for k, hit in (("PDH", (nse.get("high") or 0) > dly["pdh"]), ("PDL", 0 < (nse.get("low") or 1e12) < dly["pdl"])) if hit]
             old = STATE["stocks"].get(s, {})
@@ -306,10 +308,14 @@ def _live(rows, idx):
     for r in rows:
         k = hub.get(r["sym"])
         if k and k.get("ltp") and k.get("prev") and k.get("open"):
+            prev, opn = M.fair_base(k["ltp"], k["prev"], r.get("prev")), M.fair_base(k["ltp"], k["open"], r.get("open"))
+            if not prev or not opn:
+                out.append(r)
+                continue
             r = dict(r)
-            fo = (k["ltp"] / k["open"] - 1) * 100
+            fo = (k["ltp"] / opn - 1) * 100
             scale = (r["disp"] / r["from_open"]) if r.get("from_open") else (1 / 2.0)
-            r.update(ltp=round(k["ltp"], 2), pct=round((k["ltp"] / k["prev"] - 1) * 100, 2), from_open=round(fo, 2), disp=round(fo * scale, 2), live=True)
+            r.update(ltp=round(k["ltp"], 2), pct=round((k["ltp"] / prev - 1) * 100, 2), from_open=round(fo, 2), disp=round(fo * scale, 2), live=True)
         out.append(r)
     bull = sorted([r for r in out if r["from_open"] > 0], key=lambda r: -r["disp"])
     bear = sorted([r for r in out if r["from_open"] <= 0], key=lambda r: r["disp"])
@@ -392,12 +398,14 @@ def chart(sym, tf="5m"):
         except Exception:
             pass
     rd = smc.read(df, TF.smc_window(tf), daily) if len(df) >= 30 else None
-    ltp, prev = meta.get("regularMarketPrice"), meta.get("chartPreviousClose")
+    ltp = meta.get("regularMarketPrice")
+    from lab import bars as B
+    prev = M.prev_close(meta.get("regularMarketTime") or (df.index[-1] if len(df) else None), df if tf == "1d" else daily, B.load(sym, "1d"))
     if src.get("broker"):
         try:
             from lab import prices as AN
             k = AN.HUB.get(sym) or {}
-            ltp, prev = k.get("ltp") or (float(df["close"].iloc[-1]) if len(df) else None), k.get("prev")
+            ltp, prev = k.get("ltp") or (float(df["close"].iloc[-1]) if len(df) else None), k.get("prev") or prev
         except Exception:
             pass
     return {"sym": sym, "tf": tf, "ltp": ltp, "prev": prev, "candles": TF.candles(df), "read": rd, "source": src}

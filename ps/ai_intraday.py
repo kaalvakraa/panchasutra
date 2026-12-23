@@ -3,7 +3,7 @@
 What it is
     Two gradient-boosted tree models (the app's own numpy trees, ps/xai.py), one for longs and one for shorts. Each
     reads the latest closed 5-minute candle of a stock and estimates the chance that a trade entered at the next
-    candle's open, with a stop 1 ATR away and a target 1.5 ATR away, ends in profit after Indian intraday charges by
+    candle's open, with a stop 3 ATR away and a target 4.5 ATR away, ends in profit after Indian intraday charges by
     the 15:15 square-off.
 
 Where the design comes from
@@ -32,6 +32,7 @@ import time
 import numpy as np
 import pandas as pd
 
+from lab import trail as TRAIL
 from sm import market as M
 
 from . import costs as COST
@@ -40,7 +41,7 @@ from . import indicators as I
 from . import xai as X
 
 FILE = D.DIR / "ai_intraday.json"
-STOP_ATR, TARGET_ATR = 1.0, 1.5
+STOP_ATR, TARGET_ATR = 3.0, 4.5     # in 5-minute ATRs. One ATR is so near that charges alone cost 0.4 of the risk; at three it is about 0.13
 NOTIONAL = 100_000.0                 # rupees per trade, for charges in R
 ENTRY_FROM, ENTRY_TO, SQUARE_OFF = (9, 30), (14, 30), (15, 15)
 TEST_SHARE = 0.30
@@ -186,6 +187,20 @@ def trades_for_day(o, h, l, c, mins, atr, side):
     return R, xi, xp
 
 
+def smart_exit(o, h, l, c, atr, mins, i, side):
+    """The trade from candle i managed by the app's smart trailing stop (lab/trail.py) instead of the fixed target.
+    -> (net R, exit index, exit price) or None."""
+    e = i + 1
+    day_end = np.flatnonzero(np.diff(mins[e:]) < 0)
+    end = e + (int(day_end[0]) if len(day_end) else len(mins) - 1 - e)
+    sq = [j for j in range(e, end + 1) if mins[j] <= SQUARE_OFF[0] * 60 + SQUARE_OFF[1] - 5]
+    if not sq or not math.isfinite(atr[i]):
+        return None
+    stop = o[e] - side * atr[i] * STOP_ATR
+    j, px, _, _ = TRAIL.follow(o, h, l, c, atr, e, stop, side, sq[-1], COST.charges("intraday", NOTIONAL, NOTIONAL)["total"] / NOTIONAL)
+    return side * (px - o[e]) / abs(o[e] - stop) - _cost_r(o[e], stop), j, px
+
+
 def stock_rows(df):
     """(feature table, long R, short R, ATR, exit info) for one stock's 5-minute history."""
     df = _session(df)
@@ -216,7 +231,7 @@ def _symbols():
     return syms[:MAX_STOCKS]
 
 
-MODEL_VERSION = "ai-intraday-2"   # bumped when the inputs, labels or trees change
+MODEL_VERSION = "ai-intraday-3"   # bumped when the inputs, labels or trees change
 SEED = 20261220                   # fixed, so the same candles always train the same model
 
 
@@ -342,7 +357,7 @@ def train_in_background(log=print):
 
 def due(days=7):
     m = load()
-    if m is None:
+    if m is None or m.get("version") != MODEL_VERSION:
         return True
     try:
         return (M.now_ist() - pd.Timestamp(m["trained"])).days >= days
@@ -359,7 +374,15 @@ def _why(model, x, top=4):
         return []
     order = np.argsort(-np.abs(sv))[:top]
     lab = dict(FEATURES)
-    return [{"feature": lab[NAMES[j]], "value": None if not math.isfinite(x[j]) else round(float(x[j]), 2), "push": round(float(sv[j]), 3)}
+    def shown(j):
+        v = float(x[j])
+        if not math.isfinite(v):
+            return "unknown"
+        if NAMES[j] == "tod":                         # the share of the session gone by, said as a clock time
+            m = 555 + round(v * 375 / 5) * 5
+            return f"{m // 60}:{m % 60:02d}"
+        return f"{v:.2f}"
+    return [{"feature": lab[NAMES[j]], "shown": shown(j), "value": None if not math.isfinite(x[j]) else round(float(x[j]), 2), "push": round(float(sv[j]), 3)}
             for j in order]
 
 
@@ -373,12 +396,114 @@ def closed_only(df, now=None):
     return df[df.index + pd.Timedelta(minutes=5) <= t]
 
 
-def trades_for(sym, df=None, now=None):
-    """What the stock window's trade panel shows for "AI intraday": this stock's trades on the days the model never
+def verdict(m=None):
+    """In plain words, whether the picks made money on the days the model never saw: "practice" when they did not."""
+    m = m or load()
+    if not m:
+        return None
+    got = [(k, v) for k, v in (m.get("test") or {}).items() if v.get("picked") and v.get("avg_r") is not None]
+    if not got:
+        return {"level": "unknown", "text": "Not checked yet."}
+    n = sum(v["picked"] for _, v in got)
+    r = sum(v["picked"] * v["avg_r"] for _, v in got) / n
+    base = sum(v["picked"] * (v.get("all_avg_r") or 0) for _, v in got) / n
+    where = f"on {m.get('test_days')} days it never saw"
+    if r > 0.03 and (m.get("test_days") or 0) >= 20:
+        return {"level": "some", "avg_r": round(r, 2), "text": f"Its picks made {r:+.2f}R on average after charges {where}."}
+    return {"level": "practice", "avg_r": round(r, 2),
+            "text": (f"Its picks made {r:+.2f}R on average after charges {where}" + (f" (any candle: {base:+.2f}R)" if base else "")
+                     + (". Too few days to rely on." if r > 0 else ". It has not earned your money yet."))}
+
+
+_PICKS = {"key": None, "d": None, "busy": False}
+
+
+def picks(now=None, wait=False):
+    """The latest reading of every F&O stock, strongest first, and the model's record. Worked out in the background once
+    per 5-minute candle, and only when somebody looks."""
+    now = pd.Timestamp(now or M.now_ist())
+    m = load()
+    out = {"status": status(), "verdict": verdict(m), "paper_only": True, "stop_atr": STOP_ATR, "target_atr": TARGET_ATR}
+    if m is None:
+        return {**out, "picks": [], "note": "The intraday model is not trained yet. It trains by itself after 15:35, or now with Train."}
+    key = (m["trained"], int(now.timestamp() // 300))
+
+    def go():
+        from . import cpu
+        try:
+            with cpu.job("ai.picks", "periodic"):
+                d = _read_all(m, now)
+            _PICKS.update(key=key, d=d)
+        except Exception as e:
+            _PICKS.update(key=key, d={"picks": [], "note": f"The stocks could not be read: {str(e)[:120]}"})
+        finally:
+            _PICKS["busy"] = False
+    if _PICKS["key"] != key and not _PICKS["busy"]:
+        _PICKS["busy"] = True
+        if wait:
+            go()
+        else:
+            threading.Thread(target=go, daemon=True).start()
+    return {**out, "reading": _PICKS["busy"], **(_PICKS["d"] or {"picks": []})}
+
+
+def _read_all(m, now):
+    from . import cpu
+    rows, last = [], None
+    for s in _symbols():
+        cpu.gate()
+        try:
+            df = closed_only(D.intraday_5m(s), now)
+            df = _session(df)
+            r = features(df.iloc[-450:]) if df is not None and len(df) >= 60 else None
+            r = r[0] if isinstance(r, tuple) else r
+        except Exception:
+            r = None
+        if r is None or not len(r):
+            continue
+        rows.append((s, df.index[-1], np.nan_to_num(r[NAMES].to_numpy(float)[-1], nan=0.0), float(df["close"].iloc[-1]), _atr_now(df)))
+        last = max(last, df.index[-1]) if last is not None else df.index[-1]
+    rows = [x for x in rows if x[1] == last and x[4]]                      # a stock without the latest candle says nothing about now
+    if not rows:
+        return {"picks": [], "note": "No 5-minute candles yet."}
+    x = np.vstack([q[2] for q in rows])
+    p = {1: X.predict(m["models"]["long"], x), -1: X.predict(m["models"]["short"], x)}
+    need = {1: m["threshold"]["long"], -1: m["threshold"]["short"]}
+    t = last.tz_convert(M.IST) if last.tzinfo else last
+    mins = t.hour * 60 + t.minute
+    today = t.date() == pd.Timestamp(now).date()
+    can = today and ENTRY_FROM[0] * 60 + ENTRY_FROM[1] - 5 <= mins <= ENTRY_TO[0] * 60 + ENTRY_TO[1]
+    out = []
+    for i, (s, _, xi, c, a) in enumerate(rows):
+        side = 1 if p[1][i] - need[1] >= p[-1][i] - need[-1] else -1
+        ch = float(p[side][i])
+        out.append({"symbol": s, "side": "buy" if side > 0 else "sell", "price": round(c, 2), "stop": round(c - side * a * STOP_ATR, 2), "target": round(c + side * a * TARGET_ATR, 2),
+                    "chance": round(ch * 100, 1), "need": round(need[side] * 100, 1), "over": round((ch - need[side]) * 100, 1), "signal": bool(can and ch >= need[side]), "_i": i})
+    out.sort(key=lambda q: -q["over"])
+    for q in out[:20]:
+        q["why"] = _why(m["models"]["long" if q["side"] == "buy" else "short"], x[q["_i"]], 3)
+    for q in out:
+        q.pop("_i")
+    note = None if can else ("New intraday trades start from 09:30 to 14:30 on a trading day. This is the last candle's reading." if today
+                             else f"No candle from today yet. This is the reading at the close of {t:%d %b}.")
+    return {"picks": out[:20], "bar": t.isoformat(), "stocks": len(rows), "signals": sum(q["signal"] for q in out), "note": note}
+
+
+def _atr_now(df, n=14):
+    h, l, c = (df[k].to_numpy(float)[-120:] for k in ("high", "low", "close"))
+    a = I.wilder(pd.Series(np.maximum(h[1:] - l[1:], np.maximum(np.abs(h[1:] - c[:-1]), np.abs(l[1:] - c[:-1])))), n).iloc[-1]
+    return float(a) if a == a and a > 0 else None
+
+
+def trades_for(sym, df=None, now=None, exit_mode=None):
+    """exit_mode "smart": the same entries, managed by the smart trailing stop instead of the fixed target.
+    What the stock window's trade panel shows for "AI intraday": this stock's trades on the days the model never
     trained on, and a suggestion for the next 5-minute candle (or why there is none)."""
     m = load()
-    base = {"sym": sym, "strat": "AI intraday · 5-minute", "exit": "", "swing": False, "ai": True,
-            "exit_name": f"stop {STOP_ATR:g} ATR, target {TARGET_ATR:g} ATR, out by 15:15"}
+    smart = exit_mode == "smart"
+    base = {"sym": sym, "strat": "AI intraday · 5-minute", "exit": "smart" if smart else "", "swing": False, "ai": True,
+            "exit_name": (f"stop {STOP_ATR:g} ATR, then the smart trailing stop, out by 15:15" if smart
+                          else f"stop {STOP_ATR:g} ATR, target {TARGET_ATR:g} ATR, out by 15:15")}
     if m is None:
         from . import cpu
         if not STATE["training"] and not cpu.background_allowed():     # market hours: no minute of training unasked
@@ -402,6 +527,8 @@ def trades_for(sym, df=None, now=None):
     cost_pct = COST.charges("intraday", NOTIONAL, NOTIONAL)["total"] / NOTIONAL * 100
     c = r["df"]["close"].to_numpy()
     o = r["df"]["open"].to_numpy()
+    hi, lo = r["df"]["high"].to_numpy(), r["df"]["low"].to_numpy()
+    minutes = np.asarray(idx.hour * 60 + idx.minute)
     for i in range(len(F)):
         if idx[i] < test_from or i <= busy_until:
             continue
@@ -411,11 +538,17 @@ def trades_for(sym, df=None, now=None):
                 continue
             e = i + 1
             entry, a = o[e], r["atr"][i]
-            j = int(r[Xk][i])
+            j, px = int(r[Xk][i]), float(r[Pk][i])
+            if smart:
+                got = smart_exit(o, hi, lo, c, r["atr"], minutes, i, side)
+                if got is None:
+                    continue
+                R, j, px = got
             trades.append({"t_in": int(times[e]), "p_in": round(float(entry), 2), "side": side, "status": "CLOSED",
-                           "stop": round(float(entry - side * a * STOP_ATR), 2), "target": round(float(entry + side * a * TARGET_ATR), 2),
-                           "t_out": int(times[j]), "p_out": round(float(r[Pk][i]), 2), "R": round(float(R), 2),
-                           "pct": round(float(side * (r[Pk][i] / entry - 1) * 100) - cost_pct, 2), "chance": round(float(P[i]) * 100, 1)})
+                           "stop": round(float(entry - side * a * STOP_ATR), 2),
+                           "target": None if smart else round(float(entry + side * a * TARGET_ATR), 2),
+                           "t_out": int(times[j]), "p_out": round(px, 2), "R": round(float(R), 2),
+                           "pct": round(float(side * (px / entry - 1) * 100) - cost_pct, 2), "chance": round(float(P[i]) * 100, 1)})
             busy_until = j
             break
     n = len(trades)
@@ -440,7 +573,7 @@ def trades_for(sym, df=None, now=None):
     if a and p >= thr and in_window:
         entry = float(c[k])
         state.update(state="SIGNAL", side=side, p_in=round(entry, 2), stop=round(entry - side * a * STOP_ATR, 2),
-                     target=round(entry + side * a * TARGET_ATR, 2), chance=round(p * 100, 1))
+                     target=None if smart else round(entry + side * a * TARGET_ATR, 2), chance=round(p * 100, 1))
     elif not in_window:
         state["reason"] = ("new intraday trades start from 09:30 to 14:30 on a trading day; this is the last candle's reading"
                            if last_t.date() == today else "no candle from today yet: the reading is from the last session")

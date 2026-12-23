@@ -4,6 +4,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -13,6 +14,9 @@ class SmoothScrollController extends ScrollController {
   SmoothScrollController({super.initialScrollOffset, super.keepScrollOffset, super.debugLabel});
 
   static const glide = Duration(milliseconds: 170);
+
+  /// The glide's time constant in seconds: 95% of a wheel step is covered in three of these.
+  static const pace = 0.05;
 
   @override
   ScrollPosition createScrollPosition(ScrollPhysics physics, ScrollContext context, ScrollPosition? oldPosition) =>
@@ -65,7 +69,7 @@ class _SmoothPosition extends ScrollPositionWithSingleContext {
   });
 
   double? _target;
-  int _run = 0;
+  int _ends = 0;
 
   @override
   void pointerScroll(double delta) {
@@ -75,28 +79,43 @@ class _SmoothPosition extends ScrollPositionWithSingleContext {
     glideBy(delta);
   }
 
+  /// Move the glide's goal by [delta]. A glide already under way carries on to the new goal without a restart, so
+  /// quick notches feel like one movement.
   void glideBy(double delta, {int toEnd = 0}) {
     if (!hasContentDimensions) return;
-    final from = _target ?? pixels;
-    final to = (from + delta).clamp(minScrollExtent, maxScrollExtent).toDouble();
+    final to = ((_target ?? pixels) + delta).clamp(minScrollExtent, maxScrollExtent).toDouble();
     if ((to - pixels).abs() < 0.5) {
       _target = null;
       return;
     }
+    _ends = toEnd;
+    updateUserScrollDirection(to > pixels ? ScrollDirection.reverse : ScrollDirection.forward);
+    if (activity is! _GlideActivity) beginActivity(_GlideActivity(this, context.vsync));
     _target = to;
-    final run = ++_run;
-    updateUserScrollDirection(delta > 0 ? ScrollDirection.reverse : ScrollDirection.forward);
-    animateTo(to, duration: SmoothScrollController.glide, curve: Curves.easeOutCubic).whenComplete(() {
-      if (run != _run) return;
-      _target = null;
-      if (toEnd > 0 && maxScrollExtent - pixels > 0.5) glideBy(maxScrollExtent - pixels, toEnd: toEnd - 1);
-    });
+  }
+
+  /// One frame of the glide: cover a fixed share of what is left for the time that passed, whatever the screen's
+  /// refresh rate. Returns false when it has arrived.
+  bool _glide(double seconds) {
+    final t = _target;
+    if (t == null) return false;
+    final left = t - pixels;
+    final step = left * (1 - math.exp(-seconds / SmoothScrollController.pace));
+    final done = (left - step).abs() < 0.5;
+    if (setPixels(done ? t : pixels + step) != 0.0) return false;
+    if (!done) return true;
+    if (_ends > 0 && maxScrollExtent - pixels > 0.5) {          // the list turned out longer: follow on to the real end
+      _ends--;
+      _target = maxScrollExtent;
+      return true;
+    }
+    return false;
   }
 
   @override
   void beginActivity(ScrollActivity? newActivity) {
     // a drag or a fling ends any glide in progress, and the next wheel step starts from where the list is
-    if (newActivity is! DrivenScrollActivity) _target = null;
+    if (newActivity is! _GlideActivity) _target = null;
     super.beginActivity(newActivity);
   }
 
@@ -105,6 +124,42 @@ class _SmoothPosition extends ScrollPositionWithSingleContext {
     super.applyNewDimensions();
     final t = _target;
     if (t != null && (t > maxScrollExtent || t < minScrollExtent)) _target = t.clamp(minScrollExtent, maxScrollExtent).toDouble();
+  }
+}
+
+/// The wheel's glide. Unlike the framework's animated scroll it leaves the rows usable while the list moves: they
+/// keep their hover and take clicks.
+class _GlideActivity extends ScrollActivity {
+  _GlideActivity(_SmoothPosition super.position, TickerProvider vsync) : _position = position {
+    _ticker = vsync.createTicker(_tick)..start();
+  }
+
+  final _SmoothPosition _position;
+  late final Ticker _ticker;
+  Duration _last = Duration.zero;
+  double _velocity = 0;
+
+  void _tick(Duration t) {
+    // the first frame has no time behind it yet: count it as one frame at 60 per second, so the list answers at once
+    final dt = _last == Duration.zero ? 1 / 60 : ((t - _last).inMicroseconds / 1e6).clamp(0.0, 0.05);
+    _last = t == Duration.zero ? const Duration(microseconds: 1) : t;
+    final before = _position.pixels;
+    final more = _position._glide(dt);
+    _velocity = dt > 0 ? (_position.pixels - before) / dt : 0;
+    if (!more) delegate.goIdle();
+  }
+
+  @override
+  bool get shouldIgnorePointer => false;
+  @override
+  bool get isScrolling => true;
+  @override
+  double get velocity => _velocity;
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    super.dispose();
   }
 }
 

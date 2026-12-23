@@ -11,8 +11,6 @@
 <title>Panchasutra</title>
 <script>try { if (localStorage.getItem("ml-theme") === "dark") document.documentElement.classList.add("dark"); } catch (e) {}</script>
 <style>
-:root{--bg:#edf0f3;--card:#fff;--ink:#141a26;--mut:#6b7487;--line:#d9dee6;--bull:#0a8a4a;--bear:#c62828;--acc:#2856d8;--warn:#8a5a00;--chip:#f2f4f7}
-html.dark{--bg:#000;--card:#0e1117;--ink:#e8ebf1;--mut:#8b93a5;--line:#232a36;--bull:#3ccf7c;--bear:#ff6b6b;--acc:#7ea2ff;--warn:#e0b45a;--chip:#171c26}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,-apple-system,Segoe UI,sans-serif}
 header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 22px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
@@ -21,7 +19,6 @@ header .src{font-size:12.5px;color:var(--mut)}
 header .src b{color:var(--ink)}
 header a.back{margin-left:auto;font-size:12.5px;color:var(--acc);text-decoration:none}
 #disc{background:var(--x-fff7e0);color:var(--x-6b4e00);font-size:12px;padding:6px 22px;text-align:center;border-bottom:1px solid var(--x-f1d58a)}
-html.dark #disc{background:var(--x-120e02);color:var(--x-c9b26a);border-color:var(--x-2c2410)}
 nav{display:flex;gap:4px;padding:10px 22px 0;flex-wrap:wrap}
 nav button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px 8px 0 0;padding:8px 14px;font:600 13px inherit;cursor:pointer;font-family:inherit}
 nav button.on{border-bottom-color:var(--card);background:var(--card);color:var(--acc)}
@@ -32,11 +29,11 @@ main{background:var(--card);margin:0 22px 22px;border:1px solid var(--line);bord
 .small{font-size:12.5px}
 button.act,select,input[type=text],input[type=password],input[type=time]{font:inherit;border:1px solid var(--line);background:var(--chip);color:var(--ink);border-radius:7px;padding:6px 11px}
 button.act{cursor:pointer;font-weight:600}
-button.act.primary{background:var(--acc);border-color:var(--acc);color:var(--x-ffffff)}
+button.act.primary{background:var(--acc);border-color:var(--acc);color:var(--on)}
 button.act:disabled{opacity:.5;cursor:default}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .seg button{border:0;background:var(--chip);color:var(--ink);padding:6px 12px;cursor:pointer;font:600 12.5px inherit;font-family:inherit}
-.seg button.on{background:var(--acc);color:var(--x-ffffff)}
+.seg button.on{background:var(--acc);color:var(--on)}
 .card{border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
 .rank{display:grid;grid-template-columns:44px 1fr auto;gap:12px;align-items:start}
 .rank .n{font:700 22px/1 "JetBrains Mono",ui-monospace,monospace;color:var(--mut)}

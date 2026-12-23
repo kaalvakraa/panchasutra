@@ -22,7 +22,8 @@ What it understands
     color.new, color.rgb and the named colors;  str.tostring
     plot, plotshape, plotchar, hline, bgcolor, barcolor  (fill, alertcondition and the like are skipped)
 
-What it does not: request.security (other symbols or timeframes), strategy.*, drawings (line.new, label.new,
+strategy() scripts run too, as your own trade setups (ps/pinestrat.py).
+What it does not: request.security (other symbols or timeframes), drawings (line.new, label.new,
 box.new, table.*), arrays, matrices, maps, methods, types and imports. A script that uses one gets a plain
 message naming the line, never a silent wrong answer.
 
@@ -31,6 +32,8 @@ work one run may do, so a runaway loop stops with a message instead of freezing 
 import math
 import re
 import time as _time
+
+from . import pinestrat as PS
 
 MAX_BARS = 5000
 MAX_STEPS = 4_000_000          # expression evaluations per run
@@ -500,6 +503,7 @@ NAMED = {"red": "#F23645", "green": "#089981", "blue": "#2962FF", "orange": "#FF
          "aqua": "#00BCD4", "teal": "#089981", "white": "#FFFFFF", "black": "#363A45", "gray": "#787B86", "silver": "#B2B5BE",
          "lime": "#00E676", "maroon": "#880E4F", "navy": "#311B92", "olive": "#808000", "fuchsia": "#E040FB"}
 CONST = {f"color.{k}": Color.parse(v) for k, v in NAMED.items()}
+CONST.update(PS.CONST)
 CONST.update({"plot.style_line": "line", "plot.style_linebr": "line", "plot.style_stepline": "stepline", "plot.style_histogram": "histogram",
               "plot.style_columns": "histogram", "plot.style_area": "area", "plot.style_areabr": "area", "plot.style_circles": "circles",
               "plot.style_cross": "circles",
@@ -512,7 +516,7 @@ CONST.update({"plot.style_line": "line", "plot.style_linebr": "line", "plot.styl
               "hline.style_dotted": "dotted", "display.all": "all", "display.none": "none", "math.pi": math.pi, "math.e": math.e,
               "na": None, "barstate.isconfirmed": True, "format.price": "price", "format.volume": "volume", "format.percent": "percent",
               "position.top_right": "top_right", "extend.none": "none", "xloc.bar_index": "bar_index", "yloc.price": "price"})
-UNSUPPORTED = ("request.", "strategy", "line.", "label.", "box.", "table.", "array.", "matrix.", "map.", "polyline.", "chart.point", "ticker.",
+UNSUPPORTED = ("request.", "strategy.", "line.", "label.", "box.", "table.", "array.", "matrix.", "map.", "polyline.", "chart.point", "ticker.",
                "runtime.", "log.", "timeframe.change", "linefill.")
 
 
@@ -553,12 +557,15 @@ class Continue(Exception):
 # ---------------------------------------------------------------------------------------------------- ta state
 class Series:
     """The values one call site has seen, oldest first (Pine's 'series' for that call)."""
-    __slots__ = ("v",)
+    __slots__ = ("v", "gap")
 
     def __init__(self):
         self.v = []
+        self.gap = -1             # where the latest empty value is, so a window need not be searched for one
 
     def push(self, x):
+        if x is None or x != x:
+            self.gap = len(self.v)
         self.v.append(x)
 
     def back(self, k):
@@ -567,8 +574,7 @@ class Series:
     def window(self, n):
         if len(self.v) < n:
             return None
-        w = self.v[-n:]
-        return None if any(isna(x) for x in w) else w
+        return None if self.gap >= len(self.v) - n else self.v[-n:]
 
 
 def _sma(buf, n):
@@ -626,6 +632,7 @@ class Run:
         self.t0 = _time.time()
         self.meta = {"title": "My indicator", "overlay": False}
         self.inputs = {}
+        self.over = {}            # inputs you changed in the settings box: title -> value
         self.plots = {}
         self.order = []
         self.shapes = []
@@ -637,6 +644,8 @@ class Run:
         self.lhist = {}           # (function call context, name) -> list over bars
         self.hist_needed = set()
         self._pre = {}            # precomputed series (OBV, session VWAP)
+        self.lazy = False         # version 6 skips the right side of and / or when the left side decides
+        self.book = None          # the simulated position of a strategy() script (ps/pinestrat.py)
 
     # -- helpers
     def warn(self, msg):
@@ -661,7 +670,11 @@ class Run:
         body = [x for x in self.tree if x.k != "def"]
         for i in range(self.n):
             self.i = i
+            if self.book is not None:
+                self.book.bar(i)
             self.block(body)
+            if self.book is not None:
+                self.book.end_bar(i)
             for name, v in self.vars.items():
                 h = self.hist.get(name)
                 if h is None:
@@ -779,6 +792,9 @@ class Run:
             return self.arith(x.op, a, b, x.line)
         if k == "bool":
             a = truthy(self.ev(x.l))
+            if not self.lazy:              # version 5 works out both sides, so an average inside a condition sees every candle
+                b = truthy(self.ev(x.r))
+                return (a and b) if x.op == "and" else (a or b)
             if x.op == "and":
                 return a and truthy(self.ev(x.r))
             return a or truthy(self.ev(x.r))
@@ -879,6 +895,12 @@ class Run:
             return self.builtin_series(nm, self.i)
         if nm in CONST:
             return CONST[nm]
+        if nm == "syminfo.mintick":
+            return 0.05
+        if nm in PS.NAMES:
+            if self.book is None:
+                raise PineError(f"'{nm}' needs strategy(\"...\") at the top of the script", line)
+            return self.book.value(nm, self.i)
         if nm == "last_bar_index":
             return self.n - 1
         if nm in ("ta.vwap", "ta.obv"):
@@ -922,6 +944,8 @@ class Run:
                 return h[j] if h is not None else None
             if nm in self.SERIES:
                 return self.builtin_series(nm, j)
+            if nm == "strategy.position_size" and self.book is not None:
+                return self.book.sizes[j]
             raise PineError(f"unknown name '{nm}'", x.line)
         if tgt.k == "call":
             self.ev(tgt)                     # keep the call's own series going on this candle
@@ -934,6 +958,8 @@ class Run:
     def argv(self, x, names, need=0):
         pos, kw = x.args
         vals = [self.ev(a) for a in pos]
+        if not kw and len(vals) >= need:
+            return vals + [None] * (len(names) - len(vals))
         for i, nm in enumerate(names):
             if nm in kw:
                 if i < len(vals):
@@ -1078,7 +1104,83 @@ def _indicator(r, x):
 
 @handler("strategy")
 def _strategy(r, x):
-    raise PineError("strategy scripts are not supported; use indicator()", x.line)
+    title, shorttitle, overlay = r.argv(x, STRATEGY_ARGS)[:3]
+    if r.i == 0:
+        r.meta.update(title=str(title or "My setup"), short=str(shorttitle or title or ""), overlay=bool(overlay), strategy=True)
+        if any(k in x.args[1] for k in ("pyramiding", "margin_long", "margin_short")):
+            r.warn("One position at a time: pyramiding and margin settings are not used")
+    return None
+
+
+STRATEGY_ARGS = ["title", "shorttitle", "overlay", "format", "precision", "scale", "pyramiding", "calc_on_order_fills", "calc_on_every_tick",
+                 "max_bars_back", "backtest_fill_limits_assumption", "default_qty_type", "default_qty_value", "initial_capital", "currency",
+                 "slippage", "commission_type", "commission_value", "process_orders_on_close", "close_entries_rule", "margin_long",
+                 "margin_short", "explicit_plot_zorder", "max_lines_count", "max_labels_count", "max_boxes_count", "calc_bars_count",
+                 "risk_free_rate", "use_bar_magnifier", "fill_orders_on_standard_ohlc", "max_polylines_count", "dynamic_requests", "behind_chart"]
+
+
+def _book(r, x):
+    if r.book is None or not r.meta.get("strategy"):
+        raise PineError(f"{x.fn}() needs strategy(\"...\") at the top of the script instead of indicator()", x.line)
+    return r.book
+
+
+def _price(v):
+    v = num(v)
+    return v if v is not None and math.isfinite(v) and v > 0 else None
+
+
+@handler("strategy.entry", "strategy.order")
+def _s_entry(r, x):
+    b = _book(r, x)
+    a = dict(zip(ENTRY_ARGS, r.argv(x, ENTRY_ARGS, 2)))
+    if a["when"] is not None and not truthy(a["when"]):
+        return None
+    side = {"long": 1, "short": -1, True: 1, False: -1}.get(a["direction"])
+    if side is None:
+        raise PineError("the direction must be strategy.long or strategy.short", x.line)
+    b.entry(r.i, str(a["id"]), side, _price(a["limit"]), _price(a["stop"]))
+
+
+ENTRY_ARGS = ["id", "direction", "qty", "limit", "stop", "oca_name", "oca_type", "comment", "alert_message", "disable_alert", "when"]
+EXIT_ARGS = ["id", "from_entry", "qty", "qty_percent", "profit", "limit", "loss", "stop", "trail_price", "trail_points", "trail_offset",
+             "oca_name", "comment", "comment_profit", "comment_loss", "comment_trailing", "alert_message", "alert_profit", "alert_loss",
+             "alert_trailing", "disable_alert", "when"]
+
+
+@handler("strategy.exit")
+def _s_exit(r, x):
+    b = _book(r, x)
+    a = dict(zip(EXIT_ARGS, r.argv(x, EXIT_ARGS, 1)))
+    if a["when"] is not None and not truthy(a["when"]):
+        return None
+    if a["qty"] is not None or (num(a["qty_percent"]) or 100) < 100:
+        r.warn("Part exits are taken as one whole exit, at the first level the price reaches")
+    b.exit(r.i, str(a["id"]), str(a["from_entry"]) if a["from_entry"] else None, stop=_price(a["stop"]), limit=_price(a["limit"]), loss=_price(a["loss"]), profit=_price(a["profit"]),
+           trail_price=_price(a["trail_price"]), trail_points=_price(a["trail_points"]), trail_offset=num(a["trail_offset"]))
+
+
+@handler("strategy.close", "strategy.close_all")
+def _s_close(r, x):
+    names = (["id"] if x.fn == "strategy.close" else []) + ["comment", "qty", "qty_percent", "alert_message", "immediately", "disable_alert", "when"]
+    a = dict(zip(names, r.argv(x, names)))
+    b = _book(r, x)
+    if a["when"] is not None and not truthy(a["when"]):
+        return None
+    if b.t and (x.fn == "strategy.close_all" or a.get("id") in (None, b.t["id"])):
+        b.close("the setup's own exit")
+
+
+@handler("strategy.cancel", "strategy.cancel_all")
+def _s_cancel(r, x):
+    b = _book(r, x)
+    b.cancel(str(r.argv(x, ["id"], 1)[0]) if x.fn == "strategy.cancel" else None)
+
+
+@handler("strategy.risk.allow_entry_in", "strategy.risk.max_drawdown", "strategy.risk.max_position_size", "strategy.risk.max_intraday_loss",
+         "strategy.risk.max_intraday_filled_orders", "strategy.risk.max_cons_loss_days")
+def _s_risk(r, x):
+    r.warn("strategy.risk settings are not used")
 
 
 @handler("input", "input.int", "input.float", "input.bool", "input.string", "input.source", "input.color", "input.price", "input.timeframe",
@@ -1096,10 +1198,49 @@ def _input(r, x):
         shown = v.css() if isinstance(v, Color) else (round(v, 6) if isinstance(v, float) else v)
         if x.fn == "input.source" or (pos and pos[0].k == "name" and pos[0].name in Run.SERIES):
             shown = pos[0].name if pos and pos[0].k == "name" else shown
-        r.inputs[x.id] = {"title": str(title), "value": shown if isinstance(shown, (int, float, str, bool)) else str(shown)}
+        kind = x.fn[6:] or ("source" if pos and pos[0].k == "name" and pos[0].name in Run.SERIES else "bool" if isinstance(v, bool) else
+                            "color" if isinstance(v, Color) else "string" if isinstance(v, str) else "float")
+        title = str(title)
+        same = sum(1 for q in r.inputs.values() if q["key"].split("#")[0] == title)
+        row = {"title": title, "key": title + (f"#{same + 1}" if same else ""), "type": kind,
+               "value": shown if isinstance(shown, (int, float, str, bool)) else str(shown)}
+        for k in ("minval", "maxval", "step", "options", "tooltip", "group"):
+            if k in kw:
+                row[k] = r.ev(kw[k])
+        r.inputs[x.id] = row
+        if row["key"] in r.over:
+            row["now"] = _given(row, r.over[row["key"]])
+    row = r.inputs.get(x.id)
+    if row is not None and row.get("now") is not None:
+        v = row["now"]
+        if row["type"] == "source":
+            v = r.builtin_series(v, r.i)
+        elif row["type"] == "color":
+            v = Color.parse(v)
     if x.fn == "input.int" and isinstance(v, float):
         v = int(v)
     return v
+
+
+def _given(row, v):
+    """A value from the settings box, or None when it does not fit the input (the script's own value is used then)."""
+    t = row["type"]
+    if t == "bool":
+        return v if isinstance(v, bool) else None
+    if t in ("int", "float", "price"):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            return None
+        lo, hi = num(row.get("minval")), num(row.get("maxval"))
+        v = max(v, lo) if lo is not None else v
+        v = min(v, hi) if hi is not None else v
+        return int(v) if t == "int" else float(v)
+    if not isinstance(v, str) or len(v) > 200:
+        return None
+    if t == "source":
+        return v if v in ("open", "high", "low", "close", "hl2", "hlc3", "ohlc4", "hlcc4", "volume") else None
+    if t == "color":
+        return v if re.fullmatch(r"#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?", v) else None
+    return v if not row.get("options") or v in row["options"] else None
 
 
 @handler("plot")
@@ -1683,7 +1824,6 @@ def _ta_corr(r, x):
 # ---------------------------------------------------------------------------------------------------- entry points
 UNSUPPORTED_LINES = [
     (re.compile(r"\brequest\.\w+"), "request.* (other symbols or timeframes)"),
-    (re.compile(r"\bstrategy\b|\bstrategy\.\w+"), "strategy scripts"),
     (re.compile(r"\b(?:line|label|box|table|polyline|linefill|chart\.point)\.\w+"), "drawings (lines, labels, boxes, tables)"),
     (re.compile(r"\b(?:array|matrix|map)\.\w+|\barray<|\bmatrix<|\bmap<"), "arrays, matrices and maps"),
     (re.compile(r"^\s*(?:method|type|enum|import|export)\b"), "methods, types, enums and imports"),
@@ -1731,6 +1871,10 @@ def check(src):
         tree = parse(src)
     except PineError as e:
         return [e.text()]
+    if is_strategy(src):
+        if not _calls(tree, "strategy.entry", "strategy.order"):
+            return ["the setup never enters a trade: add strategy.entry(\"Long\", strategy.long)"]
+        return []
     if not any(_calls(tree, "plot", "plotshape", "plotchar", "plotarrow", "hline", "bgcolor", "barcolor")):
         return ["the script draws nothing: add plot(), plotshape(), hline() or bgcolor()"]
     return []
@@ -1772,7 +1916,12 @@ def bars_from(candles, sym=""):
     return out
 
 
-def run(src, candles, tf="", sym=""):
+def is_strategy(src):
+    """The script is a trade setup (strategy()), not only an indicator."""
+    return any(re.search(r"(?<![\w.])strategy\s*\(", _strip_comment(ln)) for ln in (src or "").split("\n"))
+
+
+def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None):
     """Run a script on the chart's candles. Returns what to draw:
     {"ok", "title", "overlay", "inputs", "plots": [{"id", "title", "type", "color", "colors", "linewidth", "data"}], "shapes": [...],
      "hlines": [...], "bgcolors", "barcolors", "times", "warnings"} or {"ok": False, "error": "line 4: ..."}."""
@@ -1783,6 +1932,10 @@ def run(src, candles, tf="", sym=""):
         tree = parse(src)
         bars = bars_from(candles, sym)
         r = Run(tree, bars, tf)
+        r.lazy = version(src) >= 6
+        r.over = inputs if isinstance(inputs, dict) else {}
+        if is_strategy(src):
+            r.book = PS.Book(bars, tf, smart, cost)
         _mark_history(tree, r.hist_needed)
         r.execute()
     except PineError as e:
@@ -1798,9 +1951,14 @@ def run(src, candles, tf="", sym=""):
         p["colors"] = cols if len(set(named)) > 1 else None
         p.pop("line", None)
         plots.append(p)
-    if not plots and not r.shapes and not r.hlines and r.bg is None and r.barc is None:
+    if r.book is None and not plots and not r.shapes and not r.hlines and r.bg is None and r.barc is None:
         return {"ok": False, "error": "the script ran but drew nothing: add plot(), plotshape(), hline() or bgcolor()"}
-    return {"ok": True, "title": r.meta["title"], "short": r.meta.get("short") or r.meta["title"], "overlay": r.meta["overlay"],
+    extra = {}
+    if r.book is not None:
+        extra["strategy"] = r.book.result()
+        if r.book.skipped_shorts:
+            r.warn("Short trades are left out on a daily chart: shares cannot be sold short overnight on NSE")
+    return {**extra, "ok": True, "title": r.meta["title"], "short": r.meta.get("short") or r.meta["title"], "overlay": r.meta["overlay"],
             "inputs": list(r.inputs.values()), "plots": plots, "shapes": r.shapes, "hlines": list(r.hlines.values()),
             "bgcolors": r.bg, "barcolors": r.barc, "times": bars["time"], "warnings": r.warnings, "bars": r.n, "version": version(src)}
 

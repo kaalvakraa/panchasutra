@@ -10,7 +10,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Swing Lab</title>
 <style>
-:root{--bg:#edf0f3;--card:#fff;--ink:#141a26;--muted:#6b7385;--line:#d9dee6;--up:#22a05a;--upbg:#e8f6ee;--down:#dc3f54;--downbg:#fdecef;--blue:#2563eb}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:13px Inter,system-ui,sans-serif}
 *{box-sizing:border-box}
 .up{color:var(--up)}.down{color:var(--down)}.muted{color:var(--muted)}.mono{font-family:"JetBrains Mono",monospace}
@@ -19,7 +18,7 @@ main{padding:10px 22px 26px}
 h1{font:700 30px "Barlow Condensed",sans-serif;letter-spacing:.5px;margin:0;line-height:1}h1 span{color:var(--up)}
 .sub{color:var(--muted);margin-top:4px;max-width:780px}
 .badges{display:flex;gap:6px;flex-wrap:wrap}
-.badge{background:var(--x-ffffff);border:1px solid var(--line);border-radius:20px;padding:4px 11px;font-size:11.5px;transition:transform .2s,border-color .2s}
+.badge{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:4px 11px;font-size:11.5px;transition:transform .2s,border-color .2s}
 .badge b{font-family:"JetBrains Mono",monospace}.badge:hover{transform:translateY(-2px);border-color:var(--up)}
 .verdict{margin-top:12px;background:var(--x-e8f6ee);border:1px solid var(--x-b7e0c6);border-left:5px solid var(--up);border-radius:8px;padding:10px 14px;line-height:1.5;animation:up .5s ease both}
 .grid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:12px;margin-top:12px;align-items:start}
@@ -38,7 +37,7 @@ table.cmp{width:100%;border-collapse:collapse;font-size:12px;margin-top:6px}
 .cmp tbody tr:first-child td{background:var(--x-f0f8f3)}
 .lg{display:inline-flex;align-items:center;gap:4px;font-size:11px;margin-right:12px;color:var(--muted)}.lg i{width:14px;height:3px;border-radius:2px;display:inline-block}.lg i.c{height:10px;width:12px;background:var(--x-f1f2f6);border:1px dashed var(--x-c3c9d4)}
 #swc{position:relative;height:250px;margin-top:6px}#swcv{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
-#swtip{position:absolute;pointer-events:none;background:var(--x-141a26);color:var(--x-ffffff);font:600 11px "JetBrains Mono",monospace;padding:4px 7px;border-radius:5px;display:none;white-space:nowrap;z-index:2}
+#swtip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font:600 11px "JetBrains Mono",monospace;padding:4px 7px;border-radius:5px;display:none;white-space:nowrap;z-index:2}
 .why{margin-top:6px;background:var(--x-f6f7fa);border-radius:7px;padding:7px 9px;font-size:11.5px;line-height:1.45;color:var(--x-3d4556)}
 .mk{display:flex;align-items:center;gap:8px;border-radius:8px;padding:8px 10px;font-size:12px;margin-top:6px}
 .mk.on{background:var(--x-e8f6ee);color:var(--x-17603a)}.mk.off{background:var(--x-fdecef);color:var(--x-9b1c2e)}
@@ -69,13 +68,14 @@ table.lb{width:100%;border-collapse:collapse;font-size:11.5px}
 .lb .bar{display:inline-block;height:8px;border-radius:2px;vertical-align:middle;margin-right:5px}
 .yb{display:inline-flex;gap:2px;vertical-align:middle}.yb i{width:8px;height:12px;border-radius:2px;display:block}
 .find{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:10px}
-.f{background:var(--x-ffffff);border:1px solid var(--line);border-radius:10px;padding:10px 12px;position:relative;overflow:hidden;animation:up .6s ease both;transition:transform .25s,box-shadow .25s}
+.f{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;position:relative;overflow:hidden;animation:up .6s ease both;transition:transform .25s,box-shadow .25s}
 .f:hover{transform:translateY(-3px);box-shadow:0 12px 24px -16px rgba(20,26,38,.45)}
 .f:before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--up)}
 .f b{display:block;font-size:12px;margin-bottom:3px;padding-right:22px}.f p{margin:0;color:var(--x-3d4556);font-size:11.5px;line-height:1.45}
 .f .n{position:absolute;right:10px;top:6px;font:700 22px "Barlow Condensed";color:var(--x-e3e8f0)}
 .note{color:var(--muted);font-size:11px;margin-top:10px;line-height:1.5}
 .flash{animation:fl 1s}@keyframes fl{0%{background:var(--x-fff3b0)}100%{background:transparent}}
+.btn2{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:5px 12px;font:600 12px Inter,sans-serif;cursor:pointer}.btn2:hover{background:var(--x-f0f5fd)}.btn2.main{background:var(--x-2563eb);border-color:var(--x-2563eb);color:var(--x-ffffff);padding:8px 14px}
 .tw{overflow-x:auto}
 @media (max-width:1200px){.prof{grid-template-columns:repeat(3,minmax(0,1fr))}.find{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:1000px){.grid,.g3{grid-template-columns:1fr}.prof{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -106,6 +106,9 @@ table.lb{width:100%;border-collapse:collapse;font-size:11.5px}
       <ol class="rules" id="swrules"></ol>
     </div>
   </div>
+
+  <div class="sec">MY TRADE SETUPS <small>your own systems in Pine Script, tested on every stock</small></div>
+  <div class="g3" id="mine"></div>
 
   <div class="sec">STOCKS IN RADAR <small id="radt"></small></div>
   <div class="g3">
@@ -138,11 +141,26 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
 const sg = v => v == null ? "–" : (v > 0 ? "+" : "") + v;
 const show = (sym, strat) => window.labShow && window.labShow(sym, strat || "candidate", "1d");
+// the user's own trade setups (Pine Script strategies): saved ones with their test over all stocks, and a new one
+async function mine() {
+  let d;
+  try { const r = await fetch("/api/ps/setups"); if (!r.ok) throw 0; d = await r.json(); } catch (e) { $("mine").innerHTML = '<div class="card"><div class="empty">Your setups could not be read. They are tried again in a moment.</div></div>'; clearTimeout(mine.again); mine.again = setTimeout(mine, 8000); return; }
+  const run = d.state && d.state.running, busy = id => run === id;
+  $("mine").innerHTML = d.setups.map(s => { const r = s.result, m = r && r.summary, sig = (r && r.signals || []).slice(0, 5);
+    return `<div class="card"><div class="hrow"><div class="h">${esc(s.name)}</div><button class="btn2" data-open="${s.id}">Open</button></div>
+      <div class="list">${m && m.n ? `<div class="row" data-s="${esc((sig[0] || {}).sym || "RELIANCE")}" data-c="${s.id}"><span class="s">${m.n} trades on ${r.stocks} stocks</span><span class="r ${m.avgR >= 0 ? "up" : "down"}">${sg(m.avgR)}R a trade</span><span class="m">${m.win}% won · since ${new Date(r.recent_from * 1000).toLocaleDateString("en-IN", {month: "short", year: "numeric"})}: ${r.recent.n ? sg(r.recent.avgR) + "R" : "no trades"}</span></div>` : `<div class="empty">${busy(s.id) ? `Testing: ${d.state.done || 0} of ${d.state.total || "all"} stocks` : r ? "No trades on any stock. Loosen its rules." : "Not tested on all stocks yet."}</div>`}
+      ${sig.map(x => `<div class="row" data-s="${esc(x.sym)}" data-c="${s.id}"><span class="s">${esc(x.sym)} <span class="pill b">TRIGGERED</span></span><span class="r">${x.p_in ? "₹" + x.p_in : ""}</span></div>`).join("")}</div></div>`; }).join("")
+    + `<div class="card"><div class="h">${d.setups.length ? "Another setup" : "Build your own"}</div><div class="muted" style="font-size:12px;margin:4px 0 10px">Write the entry, stop and target in Pine Script, or start from the example. It is drawn on the chart and tested on every stock, with the smart trailing stop if you want it.</div><button class="btn2 main" id="newsetup">＋ Add custom trade (Pine Script)</button></div>`;
+  $("newsetup").onclick = () => show("RELIANCE", "new");
+  document.querySelectorAll("#mine [data-open]").forEach(b => b.onclick = () => show("RELIANCE", "custom:" + b.dataset.open));
+  document.querySelectorAll("#mine .row[data-c]").forEach(r => r.onclick = () => show(r.dataset.s, "custom:" + r.dataset.c));
+  clearTimeout(mine.again); mine.again = setTimeout(mine, run ? 4000 : 30000);
+}
 let SWD = null, SWC = null, SWH = null, PREV = "";
 
 async function load() {
   try { SWD = await (await fetch("/api/lab/swing")).json(); } catch (e) { $("verdict").textContent = "The lab is not answering."; return; }
-  if (SWD.error) { $("verdict").textContent = SWD.error; return; }
+  if (SWD.error) { $("verdict").textContent = SWD.error; if (SWD.live) radar(); clearTimeout(load.again); load.again = setTimeout(load, 15000); return; }
   const c = SWD.candidate, m = c.metrics;
   $("badges").innerHTML = [["Stocks", SWD.stocks], ["Trades simulated", (SWD.trades / 1e5).toFixed(1) + " lakh"], ["Strategies tested", 23], ["Working", Object.keys(SWD.strategies).length], ["Cost / round trip", SWD.cost_pct + "%"]]
     .map(([k, v]) => `<span class="badge">${k} <b>${v}</b></span>`).join("");
@@ -175,7 +193,7 @@ function radar() {
   const trig = L.signals.map(x => `<div class="row live" data-s="${esc(x.sym)}"><span class="s">${esc(x.sym)} <span class="pill b">TRIGGERED</span>${filt}</span><span class="r">buy ~₹${x.p_in}</span>
       <span class="m">at the next open · SL ₹${x.stop} · T ₹${x.target} · RS ${sg(x.rs63)}</span></div>`)
     .concat(L.open.map(x => `<div class="row" data-s="${esc(x.sym)}"><span class="s">${esc(x.sym)} <span class="pill g">OPEN</span></span><span class="r ${x.p_out >= x.p_in ? "up" : "down"}">${sg(+((x.p_out / x.p_in - 1) * 100).toFixed(1))}%</span>
-      <span class="m">since ${tm(x.t_in)} · in ₹${x.p_in} · now ₹${x.p_out} · SL ₹${x.stop} · T ₹${x.target}</span></div>`))
+      <span class="m">since ${tm(x.t_in)} · in ₹${x.p_in} · now ₹${x.p_out} · SL ₹${x.stop} · T ₹${x.target ?? "none"}${x.trail && x.trail > x.stop ? ` · <b class="up" title="${esc(x.trail_note || "")}">trail SL ₹${x.trail}</b>` : ""}</span></div>`))
     .concat((L.recent || []).map(x => `<div class="row" data-s="${esc(x.sym)}"><span class="s">${esc(x.sym)} <span class="pill n">CLOSED</span></span><span class="r ${x.pct >= 0 ? "up" : "down"}">${sg(x.pct)}%</span>
       <span class="m">${tm(x.t_in)} → ${tm(x.t_out)} · ₹${x.p_in} → ₹${x.p_out} · ${sg(x.R)}R</span></div>`)).join("");
   $("ntrig").textContent = `${L.signals.length} triggered · ${L.open.length} open`;
@@ -267,7 +285,7 @@ $("swcv").onmousemove = e => {
 };
 $("swcv").onmouseleave = () => { SWH = null; $("swtip").style.display = "none"; redraw(); };
 requestAnimationFrame(draw);
-load();
+load(); mine();
 setInterval(async () => {
   try { const s = await (await fetch("/api/lab/swing")).json(); if (!SWD || !s.live) return;
     const key = JSON.stringify(s.live); if (key !== PREV) { const first = !PREV; PREV = key; SWD.live = s.live; radar();

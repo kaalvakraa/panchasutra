@@ -110,7 +110,7 @@ url_launcher_web 2.4.3: BSD-3-Clause
 url_launcher_windows 3.1.7: BSD-3-Clause
 vector_math 2.4.3: BSD-3-Clause
 web 1.1.2: BSD-3-Clause
-webview_windows 0.4.0: BSD-3-Clause
+webview_windows 0.4.0: BSD-3-Clause (a copy with the mouse wheel fixed: flutter_app/packages/webview_windows/PATCHED.md)
 window_manager 0.5.2: MIT
 
 Packages used only to build or test (not shipped)

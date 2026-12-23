@@ -270,6 +270,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const NotificationsCard(),
           const _Group('Email'),
           const EmailCard(),
+          const ChangesCard(),
           const _Group('Performance'),
           const PerformanceCard(),
           const _Group('Appearance'),
@@ -505,7 +506,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         Text('Once a broker with a live stream is connected, you choose here which stocks it streams first.', style: t.textTheme.bodySmall),
       ]);
     }
-    final limit = s['state'] == 'all' ? 'every stock' : (s['limit'] != null ? 'up to ${s['limit']} stocks on your account' : '');
+    final limit = s['state'] == 'all' ? 'every stock' : ((s['limit'] as num? ?? 0) > 0 ? 'up to ${s['limit']} stocks on your account' : '');
     return _section(context, 'Which stocks get the live stream', [
       Text(
           'Stream: ${s['state'] ?? 'not connected'}${limit.isNotEmpty ? ' · $limit' : ''} · ${s['streamed'] ?? 0} streamed, ${s['polled'] ?? 0} polled. '
@@ -758,12 +759,146 @@ class _MoneyCardState extends State<_MoneyCard> {
               Stat('Last intraday paper trade', '${s['intraday_cutoff'] ?? '15:15'}'),
               Stat('Charges', s['costs'] == false ? 'off' : 'on'),
               Stat('Slippage', '${s['slippage'] ?? 'auto'}' == 'off' ? 'off' : 'on'),
+              Stat('Smart trailing stop', '${s['trail'] ?? 'smart'}' == 'off' ? 'off' : 'on'),
             ]),
             const SizedBox(height: Gap.sm),
             Text('Suggested quantities risk this share of the capital if the stop loss is hit. Paper trades only: no order goes to a broker.',
                 style: t.textTheme.bodySmall),
             const SizedBox(height: Gap.sm),
             OutlinedButton(onPressed: _edit, child: const Text('Change')),
+          ],
+        ]),
+      ),
+    );
+  }
+}
+
+/// Everything the user made (indicators, trade setups, screeners), every version of it, and the optional backup to
+/// their own private GitHub repository. The token is kept with Windows Data Protection and never shown again.
+class ChangesCard extends StatefulWidget {
+  const ChangesCard({super.key});
+  @override
+  State<ChangesCard> createState() => _ChangesCardState();
+}
+
+class _ChangesCardState extends State<ChangesCard> {
+  final repo = TextEditingController(), pass = TextEditingController();
+  Map<String, dynamic> st = const {};
+  String msg = '';
+  bool busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => load());
+  }
+
+  @override
+  void dispose() {
+    repo.dispose();
+    pass.dispose();
+    super.dispose();
+  }
+
+  Future<void> load() async {
+    try {
+      final d = await AppScope.read(context).engine.get('/api/ps/changes');
+      if (!mounted) return;
+      setState(() => st = d);
+      if (repo.text.isEmpty) repo.text = '${d['repo'] ?? ''}';
+    } catch (_) {}
+  }
+
+  Future<void> post(String path, Map<String, dynamic> body, String done) async {
+    setState(() => busy = true);
+    try {
+      final d = await AppScope.read(context).engine.post(path, body);
+      pass.clear();
+      final err = (d['state'] as Map?)?['error'];
+      if (mounted) setState(() => msg = err == null ? done : '$err');
+      await load();
+    } on ApiError catch (e) {
+      if (mounted) setState(() => msg = e.message);
+    } catch (e) {
+      if (mounted) setState(() => msg = '$e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> show(Map c) async {
+    try {
+      final e = await AppScope.read(context).engine.get('/api/ps/changes/item', {'n': '${c['n']}'});
+      if (!mounted) return;
+      final text = '${e['content'] ?? ''}';
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('${e['name']}, version ${e['version']}'),
+          content: SizedBox(width: 640, height: 420, child: SingleChildScrollView(child: SelectableText(text, style: const TextStyle(fontFamily: 'Consolas', fontSize: 13)))),
+          actions: [
+            TextButton(onPressed: () => Clipboard.setData(ClipboardData(text: text)), child: const Text('Copy')),
+            FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          ],
+        ),
+      );
+    } on ApiError catch (e) {
+      if (mounted) setState(() => msg = e.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final on = st['on'] == true;
+    final list = [for (final c in (st['changes'] as List?) ?? const []) c as Map];
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('My indicators and strategies', style: t.textTheme.titleMedium),
+          const SizedBox(height: 4),
+          Text('Every version of each indicator, trade setup and screener you make is kept on this computer. The backup also saves each one to '
+              'a private GitHub repository of yours, one commit per change.', style: t.textTheme.bodySmall),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Back up to GitHub'),
+            subtitle: Text(on ? '${st['sent']} saved to ${st['repo']}${(st['waiting'] as num? ?? 0) > 0 ? ', ${st['waiting']} waiting' : ''}' : 'Off: nothing leaves this computer'),
+            value: on,
+            onChanged: busy || (!on && st['has_token'] != true) ? null : (v) => post('/api/ps/changes/backup', {'on': v}, v ? 'On.' : 'Off.'),
+          ),
+          TextField(controller: repo, decoration: const InputDecoration(isDense: true, labelText: 'Private repository', hintText: 'your-name/my-strategies')),
+          const SizedBox(height: 6),
+          TextField(
+              controller: pass,
+              obscureText: true,
+              decoration: InputDecoration(
+                  isDense: true,
+                  labelText: st['has_token'] == true ? 'GitHub token (saved; type to replace)' : 'GitHub token',
+                  helperText: 'A fine-grained token for that one repository, with Contents set to read and write')),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            FilledButton(
+              onPressed: busy ? null : () => post('/api/ps/changes/backup', {'on': true, 'repo': repo.text.trim(), if (pass.text.trim().isNotEmpty) 'github_token': pass.text.trim()}, 'Backup is on.'),
+              child: Text(on ? 'Save' : 'Turn on'),
+            ),
+            if (on) OutlinedButton(onPressed: busy ? null : () => post('/api/ps/changes/push', {}, 'Backed up.'), child: const Text('Back up now')),
+            if (st['has_token'] == true) TextButton(onPressed: busy ? null : () => post('/api/ps/changes/backup', {'forget': true}, 'Token removed.'), child: const Text('Remove token')),
+            TextButton(onPressed: () => openLink('https://github.com/settings/personal-access-tokens/new'), child: const Text('Make a token')),
+          ]),
+          if (msg.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text(msg, style: t.textTheme.bodySmall)),
+          if (list.isNotEmpty) ...[
+            const SizedBox(height: Gap.md),
+            Text('${st['total']} changes', style: t.textTheme.labelLarge),
+            for (final c in list.take(8))
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text('${c['name']}, version ${c['version']}'),
+                subtitle: Text('${c['kind']} ${c['action']}, ${fmtEpoch(c['time'])}'),
+                trailing: TextButton(onPressed: () => show(c), child: const Text('Open')),
+              ),
           ],
         ]),
       ),

@@ -251,6 +251,7 @@ def merge(sym, new):
             row = ADJ.record(sym, ex, factor, "nse 1d jump", ["1d"])
             done = [x for x in ("60m", "5m") if x not in row["timeframes"] and ADJ.rescale(sym, x, ex, factor)]
             ADJ.record(sym, ex, factor, "nse 1d jump", done)
+        ADJ.align(sym)
     return df
 
 

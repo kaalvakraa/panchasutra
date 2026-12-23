@@ -1,7 +1,7 @@
 # Panchasutra: complete application description
 
 Version: 0.3.0 (Setup 0.3.0.&lt;build&gt;, December 2026)
-Code: github.com/kaalvakraa/panchasutra, branch `panchasutra-v0.2`, pull request #2
+Code: github.com/kaalvakraa/panchasutra, branch `panchasutra-v0.3`, pull request #3
 
 ## 1. What it is
 
@@ -192,14 +192,15 @@ share, the results are identical stock for stock.
   range shifts, EMA-RSI combos, Ichimoku, GFS, AK-style reversals, breakouts and the rest. The NR filters (#6, #11,
   #12) have no direction: they show as a "range squeeze" tag and add to neither side. Both counts show, for example
   "7 filters · 4 families". Ties: more families, then rank value, then liquidity (20-day traded value), then symbol.
-- **What the 5-day model sees (SHAP):** trained on your own daily price history; estimates the chance of a higher
-  close 5 trading days later and shows which inputs push it up or down. Test AUC about 0.54, shown next to it with
-  "This model is only slightly better than chance; it does not decide the Top 10." Collapsed by default while the
-  test AUC is below 0.55 (configurable). A drift check retrains it and says what changed.
+- **5-day model** (`ps/forecast.py`): ranks every stock by its chance to be among the best over five trading days, from 37 daily
+  numbers, checked walk forward on 755 unseen days: its ten picks a day made 0.37% more per five days than the average stock
+  (0.33% after charges, t 2.1). Shown in the AI models section, and as the reasons (SHAP) in Top 10. It does not decide the
+  Top 10.
 - **AI intraday (5-minute) model:** inputs follow Microsoft Qlib's Alpha158 feature recipe (MIT licence); the model
   is the app's own gradient-boosted trees trained on NSE 5-minute candles, the earliest 70% of days for training and
-  the latest 30% for testing, with a fixed seed and a model version. Shows "Trained on N days · tested on M days it
-  never saw" and its data source.
+  the latest 30% for testing. It had no edge in our test, so its list is labelled Practice only.
+- **Smart trailing stop** (`lab/trail.py`): break-even at 1.5R, then 4, 3 and 2.5 ATR behind the best price; never moves back.
+- **Your own trade setups** (`ps/pinestrat.py`): Pine Script `strategy()` scripts, drawn on the chart and tested on every stock.
 - **Trade plans** (`ps/plan.py`): buy above or sell below, stop loss, T1, T2 and a quantity from the capital, risk per
   trade and largest position set in Settings (no quantity until capital is set).
 - **Signal ledger:** every signal and its result after charges is recorded. Filter-family weights are computed from
@@ -245,7 +246,7 @@ and what the freshness tags mean. Again from Settings > Appearance.
   matched. After 15:15 intraday signals are "info only" with the reason.
 - **Stock window:** eleven timeframes (1 minute to 1 month), smart-money layers (all off at first; what you switch on
   stays on for every stock), trade systems and the AI suggestion, a Pine menu with all your indicators (any number on at
-  once, the same on every stock, each one below the price in its own panel), 15 built-in indicators whose values match the
+  once, the same on every stock, each one below the price in its own panel), about 30 built-in indicators with a full settings box, whose values match the
   scans, drawing tools kept per stock (lines, channel, rectangle, Fibonacci, risk and reward, brush, text), the
   research note, a crosshair readout of open, high, low, close and volume, the source tag, notes saved automatically
   ("Saved"), Export PDF at the top and under your notes (each page names the price source and freshness, the time and "not investment advice"), and
@@ -313,16 +314,16 @@ On made-up data (`docs/reports/performance_520.md`, `docs/reports/feed_soak.md`)
 - Smooth screens with 520 stocks ticking every second from a real broker (measured in the engine only).
 - Paper fills, the 15:15 cutoff and the 15:20 close on a live day with a broker.
 - The NSE connector (its tool names and format are guessed).
-- The AI intraday model's accuracy on real data, until it trains and shows its record.
 - Your own screeners against Chartink's results.
 - Recording a real market day for replay.
 
 **Known limits:**
 
 - Chartink match below the 95% target for many filters (section 5).
-- Pine Script: no request.security, no strategies, no drawings; unsupported lines are listed together.
+- Pine Script: no request.security, no drawings; unsupported lines are listed together.
 - Chartink paste reader: no Parabolic SAR, no fundamentals, no sums between indicators.
-- The 5-day model is weak (AUC about 0.54).
+- The 5-day model's edge is small: 0.37% per five days over the average stock on 755 unseen days (t 2.1).
+- The intraday model had no edge on unseen days (AUC 0.49) and is labelled Practice only.
 - Over four years of stored daily prices, the end-of-day filters' suggested plans lost about 0.09R a trade on average
   after charges, about 0.03R before them (`docs/reports/market_check.md`). The intraday filters have too
   little history to say.

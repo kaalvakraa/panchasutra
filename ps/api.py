@@ -291,6 +291,16 @@ def score_view(kind, n, why=True):
     return d
 
 
+def _with_plan(d, at):
+    """A model's suggestions, each with the numbers a paper ticket starts from (quantity from the risk settings)."""
+    st = PAPER.settings()
+    d = {**d, "picks": [dict(p) for p in d["picks"]]}
+    for p in d["picks"]:
+        if p.get("stop"):
+            p["plan"] = {"side": p.get("side", "buy"), "entry": p[at], "stop": p["stop"], "target1": p.get("target"), "qty": PLAN.shares(p[at], p["stop"], st) or 1}
+    return d
+
+
 def get(path, q):
     if path.startswith("/api/ps/connectors"):
         return CONN.get(path, q)
@@ -366,7 +376,7 @@ def get(path, q):
         if kind not in ("intraday", "eod"):
             raise ValueError("kind must be intraday or eod")
         side = q.get("side", "buy")
-        return {"symbol": sym, "quote": PAPER._public_quote(qq), "feed": PAPER.feed_info(),
+        return {"symbol": sym, "quote": PAPER._public_quote(qq), "feed": PAPER.feed_info(), "trail": PAPER.settings().get("trail") != "off",
                 "plan": MC.sized(PLAN.for_symbol(sym, kind, "bear" if side == "sell" else "bull", PAPER.settings()), _market())}
     if path == "/api/ps/quotes":
         syms = [x for x in (q.get("symbols") or "").upper().split(",") if PAPER.SYMBOL.match(x)]
@@ -400,6 +410,12 @@ def get(path, q):
     if path == "/api/ps/ai":
         from . import ai_intraday as AI
         return AI.status()
+    if path == "/api/ps/ai/picks":                   # the intraday model's reading of every F&O stock
+        from . import ai_intraday as AI
+        return _with_plan(AI.picks(), "price")
+    if path == "/api/ps/forecast":                   # the 5-day model: today's places and its record
+        from . import forecast as FO
+        return _with_plan(FO.picks(min(100, max(1, int(q.get("n") or 20)))), "close")
     if path == "/api/ps/screeners/catalog":
         from . import userfilters as UF
         return UF.catalog()
@@ -419,6 +435,18 @@ def get(path, q):
     if path == "/api/ps/pine":
         from . import pinestore as PS_
         return PS_.listing()
+    if path == "/api/ps/setups":                     # your own trade setups and their record over all stocks
+        from . import setups as SU
+        return SU.listing()
+    if path == "/api/ps/changes":                    # the log of what you made, and its GitHub backup
+        from . import changelog as CL
+        return CL.view()
+    if path == "/api/ps/changes/item":               # one version of one script, to read or bring back
+        from . import changelog as CL
+        e = next((x for x in CL.entries() if str(x["n"]) == str(q.get("n"))), None)
+        if e is None:
+            raise ValueError("That version is not in the log.")
+        return e
     if path == "/api/ps/why":
         kind, sym = q.get("kind", "eod"), q.get("symbol", "").upper()
         if kind not in ("eod", "intraday", "combined") or not sym:
@@ -499,7 +527,7 @@ def post(path, body):
             raise ValueError("Send confirm: reset to clear every paper trade.")
         PAPER.reset()
         return {"ok": True}
-    if path in ("/api/ps/run", "/api/ps/ai/train", "/api/ps/pdf", "/api/ps/pine/run"):
+    if path in ("/api/ps/run", "/api/ps/ai/train", "/api/ps/forecast/train", "/api/ps/pdf", "/api/ps/pine/run", "/api/ps/setups/test"):
         from . import cpu
         cpu.user_action()                             # you asked for this: the watchdog does not step down meanwhile
     if path == "/api/ps/run":
@@ -627,6 +655,9 @@ def post(path, body):
             return cpu.burn(body.get("cores", 1.5), body.get("s", 120))
         except PermissionError as e:
             raise ValueError(str(e))
+    if path == "/api/ps/forecast/train":
+        from . import forecast as FO
+        return {"ok": True, "started": FO.train_in_background()}
     if path == "/api/ps/ai/train":
         from . import ai_intraday as AI
         return {"ok": True, "started": AI.train_in_background()}
@@ -644,6 +675,18 @@ def post(path, body):
     if path.startswith("/api/ps/pine/"):
         from . import pinestore as PS_
         return PS_.post(path, body)
+    if path == "/api/ps/setups/test":                # run one setup on every stock's daily candles
+        from . import setups as SU
+        if SU.script(body.get("id") or 0) is None:
+            raise ValueError("That setup is no longer saved.")
+        return {"ok": True, "started": SU.test_in_background([int(body["id"])]), "state": dict(SU.STATE)}
+    if path == "/api/ps/changes/backup":             # the GitHub backup: switch on, off, or forget it
+        from . import changelog as CL
+        return {"ok": True, **CL.set_up(body)}
+    if path == "/api/ps/changes/push":
+        from . import changelog as CL
+        CL.push()
+        return {"ok": CL.STATE["error"] is None, **CL.view()}
     if path == "/api/ps/train-explainer":
         if XAI.STATE["training"]:
             return {"ok": True, "busy": True}

@@ -24,7 +24,7 @@ Panchasutra checks NSE stocks against the 28 "panchasutra" screeners from Charti
   stored prices, so each filter shows its real record (see "Signal ledger" below).
 - **Stock window:** click any stock the screeners found (or one of the Top 10) to open its chart, as in Market Lab:
   every timeframe from 1 minute to 1 month, the smart-money layers, the trade systems, an **AI intraday**
-  suggestion, your own **Pine Script** indicators, your trade plan and notes with **Export PDF**, and the research
+  suggestion, your own **Pine Script** indicators and trade setups, your trade plan and notes with **Export PDF**, and the research
   note (see "The stock window" below).
 - **Your own screeners:** build one with rows, or paste a Chartink scan clause, try it on today's prices, and save
   it to run with the 28 (see "Your own screeners" below).
@@ -54,7 +54,7 @@ years of daily and six months of hourly history, which takes a while; the screen
 pip install -r requirements.txt
 python engine.py                         # the scanner on its own (no window), at http://127.0.0.1:8810
 python app.py                            # or the full Market Lab server; open http://localhost:8810/panchasutra.html
-python -m pytest -q tests                # all tests (about 390, under a minute; none touch the network)
+python -m pytest -q tests                # all tests (about 780, a few minutes; none touch the network)
 ```
 
 ### Tests
@@ -246,24 +246,65 @@ interpreter (`ps/pine.py`, written for this app; no TradingView code or service 
 crossover crossunder rising falling barssince valuewhen cum macd bb stoch cci mfi vwap supertrend dmi pivothigh
 pivotlow linreg correlation`, `math.*`, `nz`, `na`, `color.new` and `color.rgb`. RSI, EMA, MACD, ADX/DI and VWAP give
 the same numbers as the scans (tested). Not yet supported, each named with its line when used: `request.security`,
-`strategy.*`, drawings (`line`, `label`, `box`, `table`), arrays, matrices, maps, types and imports. A script that
+drawings (`line`, `label`, `box`, `table`), arrays, matrices, maps, types and imports. A script that
 loops too long is stopped with a message. Scripts are kept in `data/ps/pine.json`.
 
-### AI intraday suggestion
-Two gradient-boosted tree models (the app's own, as for SHAP), one for longs and one for shorts, read the latest
-closed 5-minute candle and estimate the chance that a trade entered at the next candle's open, with a stop 1 ATR
-away and a target 1.5 ATR away, ends in profit after intraday charges by the 15:15 square-off.
+### Your own trade setups
+A Pine Script that starts with `strategy()` is a trade setup. **＋ Add custom trade (Pine Script)** is in the trade list
+above every chart and on Swing Lab. Orders follow Pine: `strategy.entry`, `order`, `exit` (stop, limit, loss, profit and the
+trail settings), `close`, `close_all`, `cancel`, filled at the next candle's open or at their stop or limit price, one
+position at a time. The app adds Indian rules: charges on every trade, no delivery shorts, and for intraday charts nothing
+new after 15:00 and everything closed by 15:15. A saved setup draws its trades on the chart, can use the smart trailing stop,
+and is tested on every stock in the background after each close, with the latest 30% of the period shown apart
+(`ps/pinestrat.py`, `ps/setups.py`). Setups never place an order.
+
+### Indicators
+**Indicators** above the chart has about 30 studies. Each one has a settings box like TradingView's: **Inputs** (lengths, and
+the source: open, high, low, close, hl2, hlc3, ohlc4, hlcc4), **Style** (each line's colour, opacity, thickness, dash and
+drawing type, level values, fills, precision, labels on the price scale) and **Visibility** (which timeframes). Open it with
+the gear beside the name or a double click on the line. Settings can be saved as the default for new ones. Your own scripts
+get the same box, made from their `input.*` calls.
+
+### Smart trailing stop
+One rule everywhere (`lab/trail.py`): Swing Lab, the intraday lab, the AI intraday trades, your own setups and every paper trade
+(on by default; Settings, the ticket and an open trade can switch it off). At a gain of 1.5 times
+the risk the stop moves to break-even after costs, then follows the best price 4, 3 and 2.5 ATR behind as the gain grows. It never moves back, and each
+candle is checked against the stop set before it. In tests on 166 stocks it gave a better average than a fixed target up to
+mid 2025 and no better after it: it protects gains, it does not create them.
+
+### AI models
+**AI models** in the side bar shows two lists, each under its record on days the model never saw.
+
+**Intraday.** Two gradient-boosted tree models (the app's own), one for longs and one for shorts, read the latest closed
+5-minute candle of the F&O stocks and estimate the chance that a trade entered at the next candle's open, with a stop 3 ATR
+away and a target 4.5 ATR away, ends in profit after intraday charges by the 15:15 square-off.
 - **Inputs:** the Alpha158 recipe of Microsoft's open-source **Qlib** (MIT licence): candle shape, returns over
   1 to 12 candles, the close's place in its range, volatility, volume against its average, price against its
   averages; plus what matters intraday in India: time of day, the opening range (09:15 to 09:30), yesterday's
   high and low, the morning gap and the session VWAP.
 - **Labels:** each candle's trade played out (stop, target or 15:15, whichever first; the stop counts first when one
   candle reaches both), after charges from `ps/costs.json`. Nothing new after 14:30; shorts are intraday (MIS) only.
-- **Checked honestly:** trained on the first 70% of the trading days in your stored 5-minute candles and tested on
-  the last 30%, which it never saw. The window shows only trades from those test days, and its record across all
-  stocks (picks, win rate, average R after charges, AUC). No pretrained model is used: none is published for NSE
-  5-minute candles with an open record to check. It retrains once a week after the close (first time: when you
-  first pick it). Paper trading only.
+- **Its record:** trained on the first 70% of the trading days in your stored 5-minute candles and tested on the last 30%.
+  In our own test (60 days, 150 stocks, December 2026) it had **no edge**: AUC 0.49, about -0.14R a trade after charges. The
+  app then labels it **Practice only**. It retrains once a week after the close, and the label changes only if its picks
+  make money after charges on at least 20 unseen days.
+
+**Next 5 days** (`ps/forecast.py`). Ranks every stock by its chance to be among the best over five trading days.
+- **Inputs:** 37 numbers a stock from up to five years of daily candles: returns and their rank among all stocks, 12-month
+  momentum, distance from averages and the 52-week high and low, volatility, volume, RSI and the state of the whole market.
+- **Its record, walk forward:** for each of the last five blocks of about seven months it trains only on earlier days, then
+  picks ten stocks a day. In our test (755 days, November 2023 to December 2026) the picks made 0.55% per five days against
+  0.18% for the average stock, 0.33% after delivery charges, with 49% of them gaining and every block ahead of the average.
+  That is a **small** edge with a certainty (t) of 2.1. The list holds today's index members, so its plain return is a little
+  flattering; the comparison with the average stock is fair. It retrains weekly and does not change the Top 10.
+
+No pretrained model is used, and both are for paper trades only.
+
+### Your changes, and a backup on GitHub
+Every version of each indicator, trade setup and screener you save or delete is kept in `data/ps/my_changes.jsonl`. **Settings >
+My indicators and strategies** lists them, opens any version, and can back them up to **your own private GitHub repository**:
+one commit for each change, with the script and a readable `CHANGELOG.md`. It is off until you give a repository and a
+fine-grained token for it; the token is kept with Windows Data Protection, and a public repository is refused.
 
 ### Your own screeners
 **28 filters > Add screener** builds one the Chartink way:
@@ -305,9 +346,9 @@ or commercial products. Servers that need a sign-in are not supported yet. The c
 `ps/connectors.py` and `ps/nse.py`.
 
 ### Explanations (SHAP)
-The 28 filters are fixed rules, so the app trains a small model to explain against: gradient-boosted trees, on
-this computer, from your downloaded price history. For the end-of-day score it estimates the chance a stock
-closes higher 5 trading days later (daily bars); for the intraday score, one hour later (hourly bars). Its
+The 28 filters are fixed rules, so the app explains each pick with a model: gradient-boosted trees, trained on
+this computer from your downloaded price history. For the end-of-day score it is the 5-day model above (until that
+is trained, a smaller one); for the intraday score, the chance of a higher close one hour later (hourly bars). Its
 inputs are the indicators the filters check (RSI, ADX and DMI, MACD, the EMAs, the Ichimoku cloud, volume, the
 bar's range and recent change). Each top 10 stock then gets exact SHAP values: which indicators pushed its
 chance above or below the average stock's, and by how many percentage points. The model is retrained every week

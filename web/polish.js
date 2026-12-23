@@ -12,14 +12,21 @@
 
   // Colours come only from theme variables (v0.3). CV("--name") reads one for a canvas or a chart; a --x-RRGGBB
   // variable (a page's fixed accent colour, declared in polish.css) falls back to its own value if it is not found.
+  // Canvases ask for the same few colours thousands of times a second, so each is read once per theme.
+  var seen = {};
   window.CV = function (n) {
+    if (seen[n] !== undefined) return seen[n];
     var v = getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-    return v || (n.indexOf("--x-") === 0 ? "#" + n.slice(4) : "");
+    v = v || (n.indexOf("--x-") === 0 ? "#" + n.slice(4) : "");
+    if (document.readyState !== "loading") seen[n] = v;
+    return v;
   };
+  // The colour itself, whatever the theme (the PDF is always a white page).
+  window.CF = function (n) { return "#" + n.slice(4); };
   // The app's theme (lib/appearance.dart sends its tokens): every page's own variable names are set from them, on the
   // page and on each Market Lab part's host (their :host rules would otherwise win). null goes back to the page's own.
-  var NAMES = {bg: ["--bg"], card: ["--card", "--chip"], card2: ["--card2"], text: ["--ink"], text2: ["--ink2"], muted: ["--muted", "--mut"],
-               line: ["--line", "--ln"], bull: ["--up", "--bull", "--up2"], bear: ["--down", "--bear", "--down2"], accent: ["--blue", "--acc"],
+  var NAMES = {bg: ["--bg"], card: ["--card"], card2: ["--card2", "--chip"], onSolid: ["--on"], border: ["--border"], text: ["--ink"], text2: ["--ink2"], muted: ["--muted", "--mut"],
+               line: ["--line", "--ln"], bull: ["--up", "--bull", "--up2"], bear: ["--down", "--bear", "--down2"], accent: ["--blue", "--acc", "--x-2563eb"],
                warn: ["--gold", "--warn"]};
   var rgb = function (h) { h = h.replace("#", ""); return [0, 2, 4].map(function (i) { return parseInt(h.substr(i, 2), 16); }); };
   var mix = function (h, bg, a) { var c = rgb(h), b = rgb(bg); return "rgb(" + c.map(function (x, i) { return Math.round(x * a + b[i] * (1 - a)); }).join(",") + ")"; };
@@ -28,26 +35,37 @@
     Object.keys(NAMES).forEach(function (k) { if (t[k]) NAMES[k].forEach(function (n) { out[n] = t[k]; }); });
     if (t.bull && t.card) { out["--upbg"] = mix(t.bull, t.card, .14); out["--upmid"] = mix(t.bull, t.card, .45); out["--upR"] = rgb(t.bull).join(","); }
     if (t.bear && t.card) { out["--downbg"] = mix(t.bear, t.card, .14); out["--downmid"] = mix(t.bear, t.card, .45); out["--downR"] = rgb(t.bear).join(","); }
+    if (t.accent && t.card) { out["--bluebg"] = mix(t.accent, t.card, .14); out["--bluemid"] = mix(t.accent, t.card, .45); out["--blueR"] = rgb(t.accent).join(","); }
+    if (t.warn && t.card) { out["--goldbg"] = mix(t.warn, t.card, .14); out["--goldmid"] = mix(t.warn, t.card, .45); }
     return out;
   };
   var applied = [];
   window.__psTheme = function (t, keep) {
-    var els = [document.documentElement].concat(Array.prototype.filter.call(document.querySelectorAll("*"), function (e) { return e.shadowRoot; }));
-    applied.forEach(function (n) { els.forEach(function (e) { e.style.removeProperty(n); }); });
+    var root = document.documentElement;               // the parts' shadow roots inherit these from the page
+    applied.forEach(function (n) { root.style.removeProperty(n); });
     applied = [];
     if (t) {
       var v = vars(t);
-      Object.keys(v).forEach(function (n) { els.forEach(function (e) { e.style.setProperty(n, v[n]); }); applied.push(n); });
-      document.documentElement.classList.toggle("dark", !!t.dark);
-      document.documentElement.setAttribute("data-ps-theme", t.name || "app");
+      Object.keys(v).forEach(function (n) { root.style.setProperty(n, v[n]); applied.push(n); });
+      root.classList.toggle("dark", !!t.dark);
+      root.setAttribute("data-ps-theme", t.name || "app");
     } else {
-      document.documentElement.removeAttribute("data-ps-theme");
+      root.removeAttribute("data-ps-theme");
     }
+    seen = {};
     window.__psThemeNow = t || null;
     if (!keep) { try { t ? localStorage.setItem("ps-theme", JSON.stringify(t)) : localStorage.removeItem("ps-theme"); } catch (e) {} }
     try { window.dispatchEvent(new CustomEvent("ps-theme", {detail: t})); } catch (e) {}
   };
-  try { var saved = JSON.parse(localStorage.getItem("ps-theme") || "null"); if (saved) document.addEventListener("DOMContentLoaded", function () { window.__psTheme(saved, true); }); } catch (e) {}
+  try { var saved = JSON.parse(localStorage.getItem("ps-theme") || "null"); if (saved) window.__psTheme(saved, true); } catch (e) {}
+  // The pages' own light/dark button (hidden inside the app, where Settings > Appearance decides for every page).
+  window.__psToggleDark = function () {
+    var dark = !document.documentElement.classList.contains("dark");
+    document.documentElement.classList.toggle("dark", dark);
+    try { localStorage.setItem("ml-theme", dark ? "dark" : "light"); } catch (e) {}
+    window.__psTheme(null);
+    return dark;
+  };
   var hiddenByApp = false;
   var isHidden = function () { return hiddenByApp || document.hidden; };
   window.__psIsHidden = isHidden;

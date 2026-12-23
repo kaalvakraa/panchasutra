@@ -104,11 +104,11 @@ def test_trades_for_a_day_stop_first_and_square_off():
     mins = np.array([555 + 5 * k for k in range(75)])
     o = np.full(75, 100.0)
     h, l, c = o + 0.2, o - 0.2, o.copy()
-    atr = np.full(75, 1.0)
+    atr = np.full(75, 1 / AI.STOP_ATR)                         # a stop 1 rupee away
     h[10], l[10] = 101.6, 98.9                                 # one candle reaches both: the stop counts first
     R, xi, xp = AI.trades_for_day(o, h, l, c, mins, atr, 1)
     i = 5                                                      # entered at candle 6's open, 100
-    assert xi[i] == 10 and xp[i] == 99.0 and R[i] < -1
+    assert xi[i] == 10 and xp[i] == pytest.approx(99.0) and R[i] < -1
     assert np.isnan(R[:2]).all()                               # nothing before 09:30
     assert np.isnan(R[mins > 14 * 60 + 30]).all()              # nothing new after 14:30
     quiet = AI.trades_for_day(o, o + .2, o - .2, o, mins, atr, -1)

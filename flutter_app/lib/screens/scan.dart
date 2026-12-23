@@ -131,7 +131,7 @@ class _ScanScreenState extends State<ScanScreen> {
     final history = (data?['history'] as List?) ?? const [];
     final took = s?['took'] is num ? ' · took ${(s!['took'] as num).toStringAsFixed(1)} s' : '';
     final candle = (s?['candle'] ?? '') != '' ? ' · newest candle ${fmtWhen(s!['candle'])}' : '';
-    final info = s == null ? about : '$about · as of ${fmtWhen(s['as_of'])}$took$candle${(s['source'] ?? '') != '' ? ' · ${s['source']}' : ''}';
+    final info = s == null ? about : '$about · as of ${fmtScan(s)}$took$candle${(s['source'] ?? '') != '' ? ' · ${s['source']}' : ''}';
     final q = query.trim().toUpperCase();
     // One flat list of rows (filter headings and stocks), built only as they scroll into view.
     final rows = <_Row>[];
@@ -183,7 +183,7 @@ class _ScanScreenState extends State<ScanScreen> {
                     borderRadius: BorderRadius.circular(Radii.sm),
                     items: [
                       for (final h in history)
-                        DropdownMenuItem(value: h['id'] as int, child: Text('${fmtWhen(h['as_of'])} · ${h['n_hits']} hits', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: h['id'] as int, child: Text('${fmtScan(h as Map)} · ${h['n_hits']} hits', maxLines: 1, overflow: TextOverflow.ellipsis)),
                     ],
                     onChanged: (v) {
                       scanId = v;

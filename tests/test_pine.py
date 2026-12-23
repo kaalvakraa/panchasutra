@@ -90,7 +90,7 @@ bgcolor(close > open ? color.new(color.green, 85) : na)
     r = P.run(src, cs, "5m")
     assert r["ok"], r.get("error")
     c, h = df["close"].to_numpy(), df["high"].to_numpy()
-    assert r["overlay"] is True and r["inputs"] == [{"title": "Length", "value": 5}]
+    assert r["overlay"] is True and [(q["title"], q["value"]) for q in r["inputs"]] == [("Length", 5)]
     np.testing.assert_allclose(series(r, 0)[10:], series(r, 1)[10:], atol=1e-6)        # a user function = ta.sma
     np.testing.assert_allclose(series(r, 2), np.maximum.accumulate(h), atol=1e-6)       # var keeps its value
     assert set(series(r, 3)[5:]) <= {1.0, -1.0}
@@ -106,7 +106,7 @@ bgcolor(close > open ? color.new(color.green, 85) : na)
     ("plot(close", "line 1"),
     ('indicator("x")\nx := 1\nplot(x)', "line 2: 'x' has not been declared"),
     ('indicator("x")\nplot(request.security("TCS", "D", close))', "line 2 (request.* (other symbols or timeframes))"),
-    ('strategy("s")\nplot(close)', "line 1 (strategy scripts)"),
+    ('indicator("s")\nstrategy.entry("L", strategy.long)', "needs strategy("),
     ('indicator("x")\nplot(nosuch)', "line 2: unknown name 'nosuch'"),
     ('indicator("x")\nwhile true\n    a = 1\nplot(close)', "loop ran more than"),
     ('indicator("x")\nline.new(bar_index, low, bar_index, high)\nplot(close)', "not supported"),
@@ -161,3 +161,15 @@ def test_every_unsupported_line_is_listed_at_once(candles):
     for want in ("line 3 (request.*", "line 4 (drawings", "line 5 (arrays"):
         assert want in r["error"]
     assert P.check(src) == [r["error"]]
+
+
+def test_inputs_can_be_changed_from_the_settings_box(candles):
+    src = 'indicator("x")\nn = input.int(5, "Length", minval=2, maxval=50)\ns = input.source(close, "Source")\nk = input.string("SMA", "Kind", options=["SMA", "EMA"])\nplot(k == "SMA" ? ta.sma(s, n) : ta.ema(s, n), "v")'
+    r = P.run(src, candles[0])
+    assert [(q["key"], q["type"], q["value"]) for q in r["inputs"]] == [("Length", "int", 5), ("Source", "source", "close"), ("Kind", "string", "SMA")]
+    got = P.run(src, candles[0], inputs={"Length": 9, "Source": "high", "Kind": "EMA"})["plots"][0]["data"]
+    want = P.run('indicator("x")\nplot(ta.ema(high, 9), "v")', candles[0])["plots"][0]["data"]
+    assert got == want
+    plain = r["plots"][0]["data"]
+    assert P.run(src, candles[0], inputs={"Length": "9", "Source": "nosuch", "Kind": "HMA", "Other": 1})["plots"][0]["data"] == plain      # what does not fit is not used
+    assert P.run(src, candles[0], inputs={"Length": 1})["plots"][0]["data"] == P.run(src, candles[0], inputs={"Length": 2})["plots"][0]["data"]

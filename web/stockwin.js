@@ -13,7 +13,8 @@ const money = v => v == null ? "–" : "₹" + Number(v).toLocaleString("en-IN",
 // ---------------------------------------------------------------------------------------------- the window itself
 closeChart = function () {
   clearInterval(MQ);
-  if (HOST) HOST.postMessage({type: "close"});
+  if (window.parent !== window) window.parent.postMessage("ps-close", location.origin);        // opened over a Market Lab page
+  else if (HOST) HOST.postMessage({type: "close"});
   else if (history.length > 1) history.back();
   else window.close();
 };
@@ -22,6 +23,7 @@ $("modal").onclick = null;
 let PINE_OPEN = false;
 addEventListener("keydown", e => {             // Escape closes the editor first, and never the window while you type
   if (e.key !== "Escape") return;
+  if (SET) { e.stopImmediatePropagation(); return setClose(false); }
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || "");
   if (KC.drawing()) { e.stopImmediatePropagation(); KC.stop(); toolbar(); return; }
   if (MENU_OPEN || IND_OPEN || NOTE_OPEN) { e.stopImmediatePropagation(); pineMenu(false); indMenu(false); noteBox(false); return; }
@@ -52,7 +54,7 @@ loadChart = async function () {
 
 // ---------------------------------------------------------------------------------------------- what every chart shows
 // The layers and indicators that are on, kept by the engine: the same for every stock, and there again next time.
-let PREFS = {layers: [], pine: [], ind: {}, type: "candle_solid"};
+let PREFS = {layers: [], pine: [], studies: [], defaults: {}, pine_set: {}, type: "candle_solid"};
 const prefSave = part => { Object.assign(PREFS, part); jpost("/api/ps/chart/prefs", part).catch(() => {}); };
 async function prefLoad() {
   try { PREFS = await jget("/api/ps/chart/prefs"); } catch (e) {}
@@ -61,7 +63,7 @@ async function prefLoad() {
   }
   (PREFS.layers || []).forEach(k => { LAY[k] = true; });
   (PREFS.pine || []).forEach(id => PINE.on.add(id));
-  PREFS.ind = PREFS.ind || {};
+  PREFS.studies = PREFS.studies || [];
   KC.setType(PREFS.type || "candle_solid");
 }
 $("mlay").addEventListener("click", e => {
@@ -91,7 +93,7 @@ async function pineList() {
   let got = null;
   try { got = (await jget("/api/ps/pine")).scripts; } catch (e) {}
   if (got) {                                                        // when the engine did not answer, forget nothing
-    PINE.list = got;
+    PINE.list = got; PINE.ready = true;
     [...PINE.on].forEach(id => { if (!PINE.list.some(s => s.id === id)) PINE.on.delete(id); });
   }
   bar(); pineMenu();
@@ -116,13 +118,13 @@ function pineMenu(open) {
   if (b) b.setAttribute("aria-expanded", MENU_OPEN);
   if (!MENU_OPEN) { el.style.display = "none"; return; }
   const keep = el.scrollTop;
-  el.innerHTML = `<div class="ph"><b>My indicators</b><span class="muted">shown on every chart</span></div>`
+  el.innerHTML = `<div class="ph"><b>My Pine scripts</b><span class="muted">shown on every chart</span></div>`
     + (PINE.list.map(s => {
       const r = PINE.res[s.id], bad = PINE.on.has(s.id) && r && !r.ok;
-      return `<div class="pi"><label title="${bad ? esc(r.error) : esc(s.name)}"><input type="checkbox" data-on="${s.id}" ${PINE.on.has(s.id) ? "checked" : ""}><span>${esc(s.name)}</span>${bad ? '<b class="bad">did not run</b>' : ""}</label>`
+      return `<div class="pi"><label title="${bad ? esc(r.error) : esc(s.name)}"><input type="checkbox" data-on="${s.id}" ${PINE.on.has(s.id) ? "checked" : ""}><span>${esc(s.name)}${s.kind === "strategy" ? ' <span class="muted">setup</span>' : ""}</span>${bad ? '<b class="bad">did not run</b>' : ""}</label>`
         + `<button type="button" data-edit="${s.id}" title="Edit ${esc(s.name)}">Edit</button></div>`;
     }).join("") || '<div class="muted" style="padding:4px 6px 8px;font-size:12px">None yet. Add one and it is kept here for every stock.</div>')
-    + `<div class="pf"><button type="button" data-pineedit="1">＋ Add new</button>${PINE.on.size ? '<button type="button" data-alloff="1">Switch all off</button>' : ""}</div>`;
+    + `<div class="pf"><button type="button" data-pineedit="1">＋ Indicator</button><button type="button" data-pineedit="strategy">＋ Trade setup</button>${PINE.on.size ? '<button type="button" data-alloff="1">Switch all off</button>' : ""}</div>`;
   place(el, b);
   el.scrollTop = keep;
 }
@@ -137,7 +139,7 @@ $("pmenu").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.alloff) { PINE.on.clear(); pineSaveOn(); bar(); pineMenu(); pineRefresh(); return; }
   pineMenu(false);
-  if (b.dataset.pineedit) pineOpen(null);
+  if (b.dataset.pineedit) pineOpen(null, b.dataset.pineedit === "strategy");
   else if (b.dataset.edit) pineOpen(PINE.list.find(s => s.id === +b.dataset.edit) || null);
 });
 addEventListener("mousedown", e => {
@@ -146,41 +148,6 @@ addEventListener("mousedown", e => {
   if (NOTE_OPEN && !e.target.closest("#tnote, button[data-tool=psText]")) noteBox(false);
 });
 addEventListener("resize", () => { pineMenu(); indMenu(); });
-
-// ---------------------------------------------------------------------------------------------- built-in indicators, kind of candles
-const INDS = () => PREFS.ind || (PREFS.ind = {});
-function indButton() {
-  const on = Object.keys(INDS()), names = KC.LIST.filter(l => on.includes(l[0])).map(l => l[1]).join(", ");
-  const types = [["candle_solid", "Candles"], ["candle_stroke", "Hollow candles"], ["ohlc", "Bars"], ["area", "Line"]];
-  $("mind").innerHTML = `<button data-indmenu="1" class="${on.length ? "on" : ""}" aria-haspopup="menu" aria-expanded="${IND_OPEN}" title="${on.length ? "On: " + esc(names) : "Moving averages, RSI, MACD and more"}">Indicators${on.length ? ` (${on.length})` : ""} ▾</button>`
-    + ` <span class="tctl" style="margin-left:0"><select id="ctype" title="Kind of candles">${types.map(([k, l]) => `<option value="${k}" ${k === (PREFS.type || "candle_solid") ? "selected" : ""}>${l}</option>`).join("")}</select></span>`;
-}
-function indMenu(open) {
-  if (open !== undefined) IND_OPEN = open;
-  const el = $("imenu"), b = document.querySelector("#mind button[data-indmenu]");
-  if (b) b.setAttribute("aria-expanded", IND_OPEN);
-  if (!IND_OPEN) { el.style.display = "none"; return; }
-  const keep = el.scrollTop, on = INDS();
-  el.innerHTML = '<div class="ph"><b>Indicators</b><span class="muted">shown on every chart</span></div>'
-    + KC.LIST.map(([k, name, , def]) => `<div class="pi"><label><input type="checkbox" data-ind="${k}" ${on[k] ? "checked" : ""}><span>${esc(name)}</span></label>`
-      + `<input type="text" data-set="${k}" value="${(on[k] || def).join(", ")}" title="Settings of ${esc(name)}, usually ${def.join(", ")}" aria-label="Settings of ${esc(name)}"></div>`).join("")
-    + (Object.keys(on).length ? '<div class="pf"><span></span><button type="button" data-indoff="1">Switch all off</button></div>' : "");
-  place(el, b); el.scrollTop = keep;
-}
-const indSet = text => { const v = String(text).split(/[,\s]+/).filter(Boolean).map(Number); return v.length && v.length <= 8 && v.every(x => isFinite(x) && x > 0 && x <= 1000) ? v : null; };
-function indApply() { if (KC.ready) KC.LIST.forEach(([k]) => KC.builtin(k, INDS()[k] || null)); }
-function indSave() { prefSave({ind: INDS()}); indButton(); indApply(); }
-$("mind").addEventListener("click", e => { if (e.target.closest("button[data-indmenu]")) indMenu(!IND_OPEN); });
-$("mind").addEventListener("change", e => { if (e.target.id === "ctype") { prefSave({type: e.target.value}); KC.setType(e.target.value); } });
-$("imenu").addEventListener("change", e => {
-  const box = e.target, k = box.dataset.ind || box.dataset.set; if (!k) return;
-  const text = document.querySelector(`#imenu input[data-set="${k}"]`), it = KC.LIST.find(l => l[0] === k), v = indSet(text.value);
-  if (box.dataset.set && !v) { text.value = (INDS()[k] || it[3]).join(", "); return; }        // not numbers: as it was
-  if (box.dataset.ind && !box.checked) delete INDS()[k];
-  else if (box.dataset.ind || INDS()[k]) INDS()[k] = v || it[3];
-  indSave(); indMenu();
-});
-$("imenu").addEventListener("click", e => { if (e.target.closest("[data-indoff]")) { PREFS.ind = {}; indSave(); indMenu(); } });
 
 // ---------------------------------------------------------------------------------------------- drawing tools, kept per stock
 let DRAWN_FOR = null, DSAVE = 0, MAGNET = false, HIDDEN = false, TOOL = null;
@@ -232,7 +199,7 @@ async function pineRefresh() {
   PINE.lastN = candles.length;
   const out = {};
   await Promise.all(ids.map(async id => {
-    try { out[id] = await jpost("/api/ps/pine/run", {id, candles, tf: MTF, sym: MSYM}); } catch (e) { out[id] = {ok: false, error: "the engine did not answer"}; }
+    try { out[id] = await jpost("/api/ps/pine/run", {id, candles, tf: MTF, sym: MSYM, inputs: ((PREFS.pine_set || {})[id] || {}).inputs}); } catch (e) { out[id] = {ok: false, error: "the engine did not answer"}; }
   }));
   if (seq !== PINE.seq) return;
   PINE.res = out;
@@ -254,7 +221,7 @@ function pineDraw() {
     if (!r) continue;
     if (!r.ok) { errs.push(`${s ? s.name : "Indicator"}: ${r.error}`); continue; }
     const plots = r.plots.filter(p => !p.hidden).map(look);
-    KC.study("pine_" + id, {title: s ? s.name : r.title, overlay: r.overlay, times: r.times, plots, hlines: r.hlines});       // under the price: a panel of its own
+    KC.study("pine_" + id, pineLook(id, {title: s ? s.name : r.title, overlay: r.overlay, times: r.times, plots, hlines: r.hlines.map(h => ({...h}))}));       // under the price: a panel of its own
     keep.add("pine_" + id); PINE.drawn += plots.length;
   }
   KC.studies("pine_").forEach(i => { if (!keep.has(i)) KC.unstudy(i); });
@@ -319,7 +286,7 @@ overDraw = function () {
   }
   if (LAY.trades && TR && TR.ai && TR.sym === MSYM && TR.state && TR.state.state === "SIGNAL" && !TR.state.delayed) {
     const st = TR.state, now = performance.now();
-    [[st.p_in, CV("--x-2563eb"), `AI ${st.side > 0 ? "BUY" : "SELL"} ~${st.p_in} · ${st.chance}%`], [st.stop, CV("--x-dc2626"), `STOP ${st.stop}`], [st.target, CV("--x-16a34a"), `TARGET ${st.target}`]].forEach(([p, col, lab]) => {
+    [[st.p_in, CV("--x-2563eb"), `AI ${st.side > 0 ? "BUY" : "SELL"} ~${st.p_in} · ${st.chance}%`], [st.stop, CV("--x-dc2626"), `STOP ${st.stop}`], [st.target, CV("--x-16a34a"), `TARGET ${st.target}`]].filter(q => q[0] != null).forEach(([p, col, lab]) => {
       const y = KC.y(p); if (y == null) return;
       x.setLineDash([6, 4]); x.strokeStyle = col; x.lineWidth = 1.2; x.beginPath(); x.moveTo(pw * .55, y); x.lineTo(pw, y); x.stroke(); x.setLineDash([]);
       x.font = "700 10px JetBrains Mono, monospace"; const w = x.measureText(lab).width + 10;
@@ -332,15 +299,16 @@ overDraw = function () {
 };
 
 // ---------------------------------------------------------------------------------------------- the Pine editor
-function pineOpen(s) {
+function pineOpen(s, setup) {
   PINE_OPEN = true;
   $("pined").style.display = "flex";
   $("pname").value = s ? s.name : "";
-  $("pcode").value = s ? s.code : (window.PINE_EXAMPLE || "");
+  $("pcode").value = s ? s.code : (setup ? window.SETUP_EXAMPLE : window.PINE_EXAMPLE) || "";
+  $("pcode").dataset.setup = (s ? s.kind === "strategy" : setup) ? "1" : "";
   $("pcode").dataset.id = s ? s.id : "";
   $("pdel").style.display = s ? "" : "none";
   $("pmsg").textContent = ""; $("pmsg").className = "pmsg";
-  $("plist").innerHTML = PINE.list.map(x => `<button data-id="${x.id}" class="${s && s.id === x.id ? "on" : ""}">ƒ ${esc(x.name)}</button>`).join("") || '<span class="muted">No indicators saved yet.</span>';
+  $("plist").innerHTML = PINE.list.map(x => `<button data-id="${x.id}" class="${s && s.id === x.id ? "on" : ""}">${x.kind === "strategy" ? "◆" : "ƒ"} ${esc(x.name)}</button>`).join("") || '<span class="muted">Nothing saved yet.</span>';
   setTimeout(() => $("pcode").focus(), 30);
 }
 function pineClose() { PINE_OPEN = false; $("pined").style.display = "none"; }
@@ -348,7 +316,8 @@ $("pclose").onclick = pineClose;
 $("pined").onclick = e => { if (e.target.id === "pined") pineClose(); };
 $("plist").onclick = e => { const b = e.target.closest("button[data-id]"); if (b) pineOpen(PINE.list.find(x => x.id === +b.dataset.id)); };
 $("pnew").onclick = () => pineOpen(null);
-$("pex").onclick = () => { $("pcode").value = window.PINE_EXAMPLE || ""; };
+$("pnews").onclick = () => pineOpen(null, true);
+$("pex").onclick = () => { $("pcode").value = ($("pcode").dataset.setup ? window.SETUP_EXAMPLE : window.PINE_EXAMPLE) || ""; };
 $("pcode").addEventListener("keydown", e => {
   if (e.key !== "Tab") return;
   e.preventDefault();
@@ -360,6 +329,11 @@ $("prun").onclick = async () => {
   pmsg("Running on this chart…", true);
   const r = await jpost("/api/ps/pine/run", {code: $("pcode").value, candles: candlesForRun(), tf: MTF, sym: MSYM});
   if (!r.ok) return pmsg(r.error, false);
+  if (r.strategy) {
+    const s = r.strategy.summary, n = s.n;
+    return pmsg(`It runs: ${n} finished trade${n === 1 ? "" : "s"} on ${r.bars} candles` + (n ? `, ${s.win}% won, ${s.avgR > 0 ? "+" : ""}${s.avgR}R on average before charges` : "")
+      + (r.warnings.length ? ". " + r.warnings.join(". ") : "") + ". Save it to put it in the trade list.", true);
+  }
   pmsg(`It runs: ${r.plots.length} line${r.plots.length === 1 ? "" : "s"}, ${r.shapes.length} marker${r.shapes.length === 1 ? "" : "s"} on ${r.bars} candles`
     + (r.overlay ? ", drawn on the price chart" : ", drawn under the chart") + (r.warnings.length ? ". " + r.warnings.join(". ") : "") + ". Save it to keep it in the Pine menu.", true);
 };
@@ -367,6 +341,13 @@ $("psave").onclick = async () => {
   const id = $("pcode").dataset.id;
   const r = await jpost("/api/ps/pine/save", {id: id ? +id : null, name: $("pname").value, code: $("pcode").value});
   if (!r.ok) return pmsg(r.error, false);
+  if (r.kind === "strategy") {                     // a trade setup: into the trade list, chosen and shown
+    await pineList();
+    pineOpen(PINE.list.find(x => x.id === r.id));
+    pmsg("Saved. It is in the trade list on every stock's chart, and shown on this one.", true);
+    TSTRAT = "custom:" + r.id; TEXIT = ""; if (!LAY.trades) { LAY.trades = true; bar(); }
+    return tload();
+  }
   PINE.on.add(r.id); pineSaveOn();
   await pineList();
   pineOpen(PINE.list.find(x => x.id === r.id));
@@ -375,9 +356,10 @@ $("psave").onclick = async () => {
 };
 $("pdel").onclick = async () => {
   const id = +$("pcode").dataset.id; if (!id) return;
-  if (!confirm(`Delete the indicator "${$("pname").value}"?`)) return;
+  if (!confirm(`Delete "${$("pname").value}"?`)) return;
   await jpost("/api/ps/pine/delete", {id});
   PINE.on.delete(id); pineSaveOn(); delete PINE.res[id];
+  if (TSTRAT === "custom:" + id) { TSTRAT = "candidate"; tload(); }
   await pineList(); pineOpen(null); pineDraw();
 };
 
@@ -386,37 +368,94 @@ const AI_KEY = "ai_intraday";
 const _tsel = tsel;
 tsel = function (idx) {
   _tsel(idx);
-  if (idx) return;
-  const sel = $("tstrat"), o = document.createElement("option");
-  o.value = AI_KEY; o.textContent = "◆ AI intraday · 5-minute";
-  sel.insertBefore(o, sel.options[1] || null);
+  const sel = $("tstrat"), mine = PINE.list.filter(s => s.kind === "strategy");
+  if (!idx) {
+    const o = document.createElement("option");
+    o.value = AI_KEY; o.textContent = "◆ AI intraday · 5-minute";
+    sel.insertBefore(o, sel.options[1] || null);
+  }
+  sel.insertAdjacentHTML("beforeend", `<optgroup label="My trade setups">${mine.map(s => `<option value="custom:${s.id}">Mine · ${esc(s.name)}</option>`).join("")}<option value="new">＋ Add custom trade (Pine Script)…</option></optgroup>`);
   sel.value = TSTRAT;
-  $("texit").style.display = TSTRAT === AI_KEY ? "none" : "";
+  const only = TSTRAT === AI_KEY ? [["", "Target and stop"], ["smart", "Smart trailing stop"]] : isMine(TSTRAT) ? [["", "My exits + smart trailing stop"], ["script", "My script's exits only"]] : null;
+  if (only) { $("texit").innerHTML = only.map(([k, l]) => `<option value="${k}">${l}</option>`).join(""); if (!only.some(([k]) => k === TEXIT)) TEXIT = ""; $("texit").value = TEXIT; }
 };
+const isMine = s => /^custom:\d+$/.test(s || "");
 $("tstrat").onchange = e => {
+  if (e.target.value === "new") { e.target.value = TSTRAT; return pineOpen(null, true); }
+  if ((isMine(TSTRAT) || TSTRAT === AI_KEY) !== (isMine(e.target.value) || e.target.value === AI_KEY) || e.target.value !== TSTRAT) TEXIT = "";
   TSTRAT = e.target.value;
   if (TSTRAT === AI_KEY && MTF !== "5m") { MTF = "5m"; loadChart(); } else tload();
 };
 const _tload = tload;
 tload = async function () {
-  if (TSTRAT !== AI_KEY || isIdx(MSYM)) { if (TSTRAT === AI_KEY) TSTRAT = "candidate"; $("texit").style.display = ""; return _tload(); }
+  const own = isMine(TSTRAT);
+  if (own && PINE.ready && !PINE.list.some(s => "custom:" + s.id === TSTRAT)) { TSTRAT = "candidate"; return _tload(); }
+  if (!own && (TSTRAT !== AI_KEY || isIdx(MSYM))) { if (TSTRAT === AI_KEY) TSTRAT = "candidate"; return _tload(); }
   tbtn(LAY.trades);
   if (!LAY.trades) { TSEQ++; TR = null; tpanel(); tmarks(); return; }
   const seq = ++TSEQ, sym = MSYM;
   try {
     if (!SLIST) { const s = await jget("/api/lab/swing"); SLIST = s.list || []; SEXITS = s.exits || {}; }
   } catch (e) { SLIST = SLIST || []; }
-  tsel(false);
+  try { if (isIdx(sym) && !TLIST) TLIST = (await jget("/api/lab/summary")).list || []; } catch (e) { TLIST = TLIST || []; }
+  tsel(isIdx(sym));
   let r;
-  try { r = await jget(`/api/lab/trades?sym=${encodeURIComponent(sym)}&strat=${AI_KEY}&tf=5m`); } catch (e) { r = {sym, ai: true, trades: [], note: "The engine did not answer."}; }
+  try { r = await jget(`/api/lab/trades?sym=${encodeURIComponent(sym)}&strat=${encodeURIComponent(TSTRAT)}&tf=${own ? MTF : "5m"}&exit=${TEXIT}`); } catch (e) { r = {sym, ai: !own, custom: own ? 1 : 0, trades: [], note: "The engine did not answer."}; }
   if (seq !== TSEQ || sym !== MSYM) return;
-  if (!TR || TR.sym !== r.sym || TR.strat !== r.strat) TT0 = performance.now();
+  if (!TR || TR.sym !== r.sym || TR.strat !== r.strat || TR.exit !== r.exit) TT0 = performance.now();
   TR = r; tpanel(); tmarks();
-  if (KC.ready) KC.room(r.state && r.state.state === "SIGNAL" ? 18 : 6);
+  if (KC.ready) KC.room(r.state && /SIGNAL|OPEN/.test(r.state.state) ? 18 : 6);
   if (r.training) setTimeout(() => { if (TSTRAT === AI_KEY && MSYM === sym) tload(); }, 15000);
 };
 const _tpanel = tpanel;
+// one of my own setups: its state now, its record on this stock and on every stock
+let SETRUN = 0;
+async function setupTest(id) {
+  const r = await jpost("/api/ps/setups/test", {id}).catch(() => null);
+  if (!r || !r.ok) return toast((r && r.error) || "The engine did not answer.");
+  if (!r.started) toast("Another setup is being tested: this one can start when it is done.");
+  setupWatch();
+}
+async function setupWatch() {
+  clearTimeout(SETRUN);
+  let d; try { d = await jget("/api/ps/setups"); } catch (e) { return; }
+  const st = d.state || {}, el = $("setall");
+  if (st.running) {
+    if (el) { el.disabled = true; el.textContent = `Testing on every stock… ${st.done} of ${st.total || "?"}`; }
+    SETRUN = setTimeout(setupWatch, 2000);
+  } else { if (st.error) toast("The test stopped: " + st.error); if (isMine(TSTRAT)) tload(); }
+}
+function setupPanel() {
+  const el = $("tpanel"), id = +TSTRAT.slice(7), day = TR.tf === "1d", s = TR.summary || {}, st = TR.state || {}, a = TR.all;
+  const sign = (v, u) => v == null ? "–" : `<span class="${v >= 0 ? "up" : "down"}">${v > 0 ? "+" : ""}${v}${u}</span>`;
+  const head = `<div class="tt"><span>MY TRADE SETUP</span><span>${TR.cost_pct ? "after " + TR.cost_pct + "% costs" : ""}</span></div>
+    <div class="tn">◆ ${esc(TR.strat || "")} <span style="float:right">${(TR.inputs || []).length ? '<button type="button" class="btn" id="setin" title="Settings of this setup">⚙ Inputs</button> ' : ""}<button type="button" class="btn" id="setedit">Edit</button></span><div class="muted" style="font-size:12px;clear:both">${esc(TR.exit_name || "")}</div></div>`;
+  const wire = () => { $("setedit").onclick = () => pineOpen(PINE.list.find(x => x.id === id) || null, true); if ($("setin")) $("setin").onclick = () => setOpen("setup_" + id); if ($("setall")) $("setall").onclick = () => setupTest(id); };
+  if (TR.note || TR.error) { el.innerHTML = head + `<div class="warn">${esc(TR.note || TR.error)}</div>`; return wire(); }
+  const side = st.side > 0 ? "BUY" : "SELL SHORT";
+  const now = st.state === "SIGNAL" ? `<div class="st sig"><b>${side} ${st.waits ? "when the price reaches ₹" + st.p_in : "at the next open"}</b><div>~₹${st.p_in} · Stop ${money(st.stop)} · ${tgtText(st)}</div>${st.stop ? rrbar(st.p_in, st.stop, st.target) : ""}</div>`
+    : st.state === "OPEN" ? `<div class="st open"><b>${st.leave ? "OPEN: the setup says leave at the next open" : "OPEN TRADE"}</b><div>${st.side > 0 ? "Long" : "Short"} from ₹${st.p_in} · Stop now ${money(st.trail ?? st.stop)} · ${tgtText(st)}</div>${st.trail_note ? `<div class="muted">${esc(st.trail_note)}</div>` : ""}</div>`
+    : '<div class="st none"><b>No entry on the latest candle</b></div>';
+  const rec = (t, l) => `<div>${l}<b>${t.n ? `${t.win}%` : "–"}</b>${t.n || 0} trades · ${sign(t.avgR, "R")}</div>`;
+  const tm = t => new Date(t * 1000).toLocaleString("en-IN", day ? {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "2-digit"} : {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"});
+  const list = (TR.trades || []).map((t, i) => [t, i]).reverse();
+  const names = (l, n) => l.slice(0, 12).map(x => esc(x.sym)).join(", ") + (n > 12 ? ` and ${n - 12} more` : "");
+  el.innerHTML = head + now + `<div class="ts"><div>Trades<b>${s.n || 0}</b></div><div>Win rate<b>${s.win != null ? s.win + "%" : "–"}</b></div><div>Avg / trade<b>${sign(s.avgR, "R")}</b></div></div>
+    <div class="tl">${list.map(([t, i]) => `<div class="tr ${t.status !== "CLOSED" ? "live" : ""}" data-i="${i}"><span>${tm(t.t_in)} <b class="${t.side > 0 ? "up" : "down"}">${t.side > 0 ? "LONG" : "SHORT"}</b></span><span>${t.status === "CLOSED" ? `${t.p_in} → ${t.p_out} <b>${sign(t.R, "R")}</b>` : `<b style="color:var(--x-2563eb)">${t.status}</b> ${t.p_in} · SL ${t.trail ?? t.stop ?? "–"}`}</span></div>`).join("") || '<div class="muted" style="font-size:12px;margin:4px 0">No trades on this stock and timeframe.</div>'}</div>
+    <div class="tt" style="margin-top:8px"><span>ON EVERY STOCK · DAILY</span><span>${a ? a.stocks + " stocks" : ""}</span></div>
+    ${a ? `<div class="ts">${rec(a.summary, "All")}${rec(a.older, "Older 70%")}${rec(a.recent, "Latest 30%")}</div>${a.n_signals ? `<div style="font-size:12px">New entries at the last close: <b>${names(a.signals, a.n_signals)}</b></div>` : '<div class="muted" style="font-size:12px">No new entries at the last close.</div>'}` : '<div class="muted" style="font-size:12px;margin-top:3px">Not tested yet. It takes a few minutes in the background.</div>'}
+    <button class="ton" id="setall" type="button">${a ? "Test again on every stock" : "Test on every stock"}</button>
+    ${(TR.warnings || []).map(w => `<div class="warn">${esc(w)}</div>`).join("")}
+    <div class="warn">Your rules on past candles. A setup changed until it fits the past often fails afterwards: compare the latest 30% with the rest. Paper trading only.</div>`;
+  wire();
+  el.querySelectorAll(".tr").forEach(rw => {
+    const t = TR.trades[+rw.dataset.i];
+    rw.onmouseenter = () => { TH = t; }; rw.onmouseleave = () => { TH = null; };
+    rw.onclick = () => { if (!MD) return; const k = MD.candles.findIndex(c => c.time >= t.t_in); if (k >= 0) KC.view(k - 60, k + 60); };
+  });
+}
 tpanel = function () {
+  if (LAY.trades && TR && isMine(TSTRAT) && TR.sym === MSYM) return setupPanel();
   if (!(LAY.trades && TR && TR.ai)) return _tpanel();
   const el = $("tpanel");
   const head = `<div class="tt"><span>AI INTRADAY · 5-MINUTE</span><span>${TR.cost_pct ? "after " + TR.cost_pct + "% charges" : ""}</span></div>`;
@@ -437,7 +476,7 @@ tpanel = function () {
   const stHtml = st.state === "SIGNAL" && st.delayed
     ? `<div class="st none"><b>Delayed: leaning ${st.side > 0 ? "long" : "short"} · chance ${st.chance}%</b><div>${esc(st.reason || "")}</div>${feed}</div>`
     : st.state === "SIGNAL"
-    ? `<div class="st sig"><b>${st.side > 0 ? "BUY" : "SELL SHORT"} at the next candle's open · chance ${st.chance}%</b><div>~${money(st.p_in)} · Stop ${money(st.stop)} · Target ${money(st.target)}</div>${rrbar(st.p_in, st.stop, st.target)}<div class="muted" style="margin-top:3px">Square off by 15:15. ${st.side < 0 ? "Shorts are intraday (MIS) only." : ""}</div></div>`
+    ? `<div class="st sig"><b>${st.side > 0 ? "BUY" : "SELL SHORT"} at the next candle's open · chance ${st.chance}%</b><div>~${money(st.p_in)} · Stop ${money(st.stop)} · ${tgtText(st)}</div>${rrbar(st.p_in, st.stop, st.target)}<div class="muted" style="margin-top:3px">Square off by 15:15. ${st.side < 0 ? "Shorts are intraday (MIS) only." : ""}</div></div>`
     : `<div class="st none"><b>No AI trade on this candle</b><div>${esc(st.reason || "")}</div><div class="muted">Long ${st.chance_long ?? "–"}% (needs ${st.need_long ?? "–"}%) · Short ${st.chance_short ?? "–"}% (needs ${st.need_short ?? "–"}%)</div></div>`;
   const tm = t => new Date(t * 1000).toLocaleString("en-IN", {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"});
   const list = (TR.trades || []).map((t, i) => [t, i]).reverse();
@@ -504,7 +543,7 @@ $("pfill").onclick = () => {
   const st = TR && TR.sym === MSYM ? TR.state : null;
   let v = null;
   if (st && st.state === "FORMING") v = {side: "long", buy: st.trigger, stop: st.stop, target: st.target};
-  else if (st && !st.delayed && (st.state === "SIGNAL" || st.state === "OPEN")) v = {side: st.side < 0 ? "short" : "long", buy: st.p_in, stop: st.stop, target: st.target};
+  else if (st && !st.delayed && (st.state === "SIGNAL" || st.state === "OPEN")) v = {side: st.side < 0 ? "short" : "long", buy: st.p_in, stop: st.trail ?? st.stop, target: st.target ?? ""};
   if (!v) { $("psaved").textContent = "The trade system shown has no levels right now: switch on Trades or pick another system above."; $("psaved").className = "down"; return; }
   $("pside").value = v.side; $("pbuy").value = v.buy; $("pstop").value = v.stop; $("ptgt").value = v.target;
   planLines(); planRR(); planSave();
@@ -512,7 +551,7 @@ $("pfill").onclick = () => {
 
 // ---------------------------------------------------------------------------------------------- Export PDF
 async function chartPicture() {
-  const img = new Image(); img.src = KC.picture(C.chartBg || CV("--x-ffffff")); await img.decode();       // candles, every panel, lines and drawings
+  const img = new Image(); img.src = KC.picture(C.chartBg || CV("--card")); await img.decode();       // candles, every panel, lines and drawings
   const ov = $("mo"), out = document.createElement("canvas");
   out.width = img.naturalWidth; out.height = img.naturalHeight;
   const g = out.getContext("2d");
@@ -540,8 +579,8 @@ function wrapLines(g, text, width) {
 }
 async function reportPages() {
   const W = 1240, H = 1754, M = 70, pages = [];
-  const ink = CV("--x-141a26"), mute = CV("--x-5b6375");
-  const page = () => { const c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d"); g.fillStyle = CV("--x-ffffff"); g.fillRect(0, 0, W, H); pages.push(c); return g; };
+  const ink = CF("--x-141a26"), mute = CF("--x-5b6375");
+  const page = () => { const c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d"); g.fillStyle = CF("--x-ffffff"); g.fillRect(0, 0, W, H); pages.push(c); return g; };
   let g = page(), y = M;
   const when = new Date().toLocaleString("en-IN", {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit"});
   const tfName = ({"1m": "1 minute", "3m": "3 minutes", "5m": "5 minutes", "15m": "15 minutes", "30m": "30 minutes", "60m": "1 hour", "2h": "2 hours", "4h": "4 hours", "1d": "daily", "1wk": "weekly", "1mo": "monthly"})[MTF] || MTF;
@@ -557,15 +596,15 @@ async function reportPages() {
   const pic = await chartPicture(), pw = W - 2 * M;
   // many panels make a tall picture: it is made narrower so your plan still fits under it
   const ph = Math.min(Math.round(pic.height * pw / pic.width), 1050), iw = Math.min(pw, Math.round(pic.width * ph / pic.height)), ix = M + (pw - iw) / 2;
-  g.drawImage(pic, ix, y, iw, ph); g.strokeStyle = CV("--x-d9dee6"); g.strokeRect(ix, y, iw, ph);
+  g.drawImage(pic, ix, y, iw, ph); g.strokeStyle = CF("--x-d9dee6"); g.strokeRect(ix, y, iw, ph);
   y += ph + 40;
   const p = planVals();
   g.fillStyle = ink; g.font = "700 26px Inter, Segoe UI, sans-serif"; g.fillText("My trade plan", M, y); y += 44;
-  const cells = [[p.side === "short" ? "Sell" : "Buy", p.buy, CV("--x-2563eb")], ["Target", p.target, CV("--x-16a34a")], ["Stop loss", p.stop, CV("--x-dc2626")]];
+  const cells = [[p.side === "short" ? "Sell" : "Buy", p.buy, CF("--x-2563eb")], ["Target", p.target, CF("--x-16a34a")], ["Stop loss", p.stop, CF("--x-dc2626")]];
   const cw = (pw - 40) / 3;
   cells.forEach(([lab, v, col], i) => {
     const x0 = M + i * (cw + 20);
-    g.fillStyle = CV("--x-f4f6f9"); g.fillRect(x0, y, cw, 92);
+    g.fillStyle = CF("--x-f4f6f9"); g.fillRect(x0, y, cw, 92);
     g.fillStyle = col; g.fillRect(x0, y, 6, 92);
     g.fillStyle = mute; g.font = "500 20px Inter, Segoe UI, sans-serif"; g.fillText(lab, x0 + 22, y + 32);
     g.fillStyle = ink; g.font = "700 32px JetBrains Mono, Consolas, monospace"; g.fillText(v ? money(v) : "–", x0 + 22, y + 74);
@@ -615,14 +654,15 @@ $("ppdf").onclick = $("ppdftop").onclick = exportPdf;
 
 // ---------------------------------------------------------------------------------------------- start
 (async () => {
-  try { window.PINE_EXAMPLE = (await jget("/api/ps/pine")).example || ""; } catch (e) {}
+  try { const p = await jget("/api/ps/pine"); window.PINE_EXAMPLE = p.example || ""; window.SETUP_EXAMPLE = p.setup_example || ""; PINE.list = p.scripts || []; PINE.ready = true; } catch (e) {}
   await prefLoad();
   indButton(); toolbar();
   await pineList();
   const sym = (SQ.get("sym") || "").toUpperCase().replace(/[^A-Z0-9&_\-^.]/g, "");
   const tf = SQ.get("tf");
   if (SQ.get("trades") === "1") LAY.trades = true;
-  if (SQ.get("strat") === AI_KEY) { TSTRAT = AI_KEY; LAY.trades = true; }
+  if (SQ.get("strat") === AI_KEY || isMine(SQ.get("strat"))) { TSTRAT = SQ.get("strat"); LAY.trades = true; }
+  if (SQ.get("strat") === "new") setTimeout(() => pineOpen(null, true), 0);
   if (!sym) { $("mname").textContent = "No stock chosen"; return; }
   MSYM = sym;
   MTF = tf || (TSTRAT === AI_KEY ? "5m" : isIdx(sym) ? "5m" : "1d");

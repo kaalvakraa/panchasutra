@@ -268,7 +268,7 @@ class _SourceChip extends StatelessWidget {
           'down': 'down',
           'recovering': 'coming back',
           'off': 'not in use',
-          'unknown': 'not checked yet',
+          'unknown': 'checked in market hours',
         }[state] ??
         state;
     final color = state == 'ok'

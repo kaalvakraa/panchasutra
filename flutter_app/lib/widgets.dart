@@ -99,10 +99,29 @@ String fmtWhen(Object? iso) {
   // wall-clock time as written
   final d = DateTime.tryParse(iso.replaceFirst(' ', 'T').replaceFirst(RegExp(r'(Z|[+-]\d\d:?\d\d)$'), ''));
   if (d == null) return iso;
+  final day = iso.trim().length <= 10;                 // a date only: a day's candle or an end-of-day scan
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
   final m = d.minute.toString().padLeft(2, '0');
+  if (day) return '${d.day} ${months[d.month - 1]}';
   return '${d.day} ${months[d.month - 1]}, $h:$m ${d.hour < 12 ? 'AM' : 'PM'}';
+}
+
+/// The engine's clock seconds, in Indian market time: "23 Dec, 4:24 PM".
+String fmtEpoch(Object? s) =>
+    s is num ? fmtWhen(DateTime.fromMillisecondsSinceEpoch((s * 1000).round(), isUtc: true).add(const Duration(hours: 5, minutes: 30)).toIso8601String()) : '';
+
+/// When a scan's prices are from and, for an end-of-day scan (which is about a whole day), when it ran:
+/// "23 Dec, 3:25 PM" or "23 Dec close, scanned 4:24 PM".
+String fmtScan(Map scan) {
+  final asOf = '${scan['as_of'] ?? ''}';
+  if (asOf.length > 10) return fmtWhen(asOf);
+  final f = scan['finished'];
+  if (f is! num) return '${fmtWhen(asOf)} close';
+  // the engine's clock seconds, shown in Indian market time
+  final ran = fmtEpoch(f);
+  final sameDay = ran.startsWith('${fmtWhen(asOf)},');
+  return '${fmtWhen(asOf)} close, scanned ${sameDay ? ran.substring(ran.indexOf(', ') + 2) : ran}';
 }
 
 Future<void> openLink(String url) async {

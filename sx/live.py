@@ -18,6 +18,7 @@ import pandas as pd
 
 from . import market as M
 from . import universe as U
+from sm.market import fair_base
 
 SPARK = "https://query2.finance.yahoo.com/v7/finance/spark?symbols={}&range=1d&interval=1m"
 DAYS = M.DATA / "days"
@@ -86,13 +87,13 @@ def price(sym):
         from lab import prices as AN
         k = AN.HUB.get(sym) if AN.STATUS.get("state") == "live" else None
         if k and k.get("ltp"):
-            prev = k.get("prev") or st.get("prev")
+            prev = fair_base(k["ltp"], k.get("prev"), st.get("prev"), (S["spark"].get(sym + ".NS") or {}).get("prev"))
             return {**st, "ltp": k["ltp"], "pct": round((k["ltp"] / prev - 1) * 100, 2) if prev else st.get("pct"), "live": True}
     except Exception:
         pass
     y = S["spark"].get(sym + ".NS")
     if y and y["ltp"] and time.time() - (y.get("time") or 0) < 120:
-        prev = st.get("prev") or y["prev"]
+        prev = fair_base(y["ltp"], st.get("prev"), y["prev"])
         return {**st, "ltp": y["ltp"], "pct": round((y["ltp"] / prev - 1) * 100, 2) if prev else st.get("pct"), "live": True}
     return st
 

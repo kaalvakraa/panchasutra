@@ -22,6 +22,7 @@ import pandas as pd
 from sm import feed as F
 from sm import replay as RP
 from sx import live as L
+from sm import market as SM
 from sx import market as M
 from sx import news as N
 from sx import smc
@@ -396,11 +397,38 @@ def chart(sym, tf):
     y = sym if sym.startswith("^") else sym + ".NS"
     df, m = TF.yahoo(y, tf, M.get_json)
     rd = smc.read(df, TF.smc_window(tf)) if len(df) >= 30 else None
-    return {"sym": sym, "tf": tf, "ltp": m.get("regularMarketPrice"), "prev": m.get("chartPreviousClose"), "time": m.get("regularMarketTime"),
-            "candles": TF.candles(df), "read": rd}
+    return {"sym": sym, "tf": tf, "ltp": m.get("regularMarketPrice"), "prev": SM.prev_close(m.get("regularMarketTime"), df if tf == "1d" else None, LV.B.load(sym, "1d")),
+            "time": m.get("regularMarketTime"), "candles": TF.candles(df), "read": rd}
 
 
-def ai_on_chart_feed(sym):
+def custom_trades(sym, tf, sid, exit_mode=""):
+    """One of your own Pine Script trade setups on one stock: all stored daily candles, or the chart's own candles for
+    the other timeframes (5-minute charts add the stored days)."""
+    import pandas as pd
+    from ps import data as PD
+    from ps import setups as SU
+    from ps.feed import chartdata as CD
+    df, src = None, {"tag": "last_close", "label": "Last close"}
+    try:
+        df, src = CD.candles(sym, tf)
+        old = LV.B.load(sym, "1d") if tf == "1d" else PD.intraday_5m(sym) if tf == "5m" and sym not in LV.B.INDICES else None
+        if old is not None and len(old) and df is not None and len(df):
+            old = old.copy()
+            old.index = (old.index.tz_localize(M.IST) if old.index.tz is None else old.index).tz_convert(df.index.tz or "UTC")
+            cols = ["open", "high", "low", "close", "volume"]
+            df = pd.concat([old[old.index < df.index[0]][cols], df[cols]])
+    except Exception as e:
+        print(f"setup on {sym}: {type(e).__name__}", flush=True)
+    if (df is None or not len(df)) and tf == "1d":
+        df = LV.B.load(sym, "1d")
+    if df is not None and len(df):
+        df = df.dropna(subset=["open", "high", "low", "close"])
+    out = SU.on_chart(sid, sym, tf, SU._rows(df) if df is not None and len(df) else None, exit_mode)
+    out["feed"] = src
+    return out
+
+
+def ai_on_chart_feed(sym, exit_mode=None):
     """The AI intraday suggestion on the same feed as the chart: stored 5-minute candles for past days, today's from
     the chart's feed. On a delayed feed (Yahoo) the suggestion is labelled delayed and its entry level is hidden."""
     import pandas as pd
@@ -421,7 +449,7 @@ def ai_on_chart_feed(sym):
             df = past
     except Exception:
         df, src = None, {"tag": "last_close", "label": "Last close"}
-    out = AI.trades_for(sym, df=df)
+    out = AI.trades_for(sym, df=df, **({"exit_mode": exit_mode} if exit_mode else {}))
     out["feed"] = src
     st = out.get("state")
     if isinstance(st, dict) and src.get("tag") in ("delayed", "last_close", "stale"):
@@ -871,7 +899,9 @@ class Handler(SimpleHTTPRequestHandler):
                 if not sym or sym in LV.B.INDICES:
                     return self.send_json({"sym": sym, "ai": True, "strat": "AI intraday", "trades": [],
                                            "note": "The AI intraday model reads stocks; indices have the Nifty intraday system."})
-                return self.send_json(ai_on_chart_feed(sym))
+                return self.send_json(ai_on_chart_feed(sym, q.get("exit") or None))
+            if u.path == "/api/lab/trades" and str(q.get("strat") or "").startswith("custom:"):     # your own Pine setup
+                return self.send_json(custom_trades(q.get("sym", "").upper(), q.get("tf", "1d"), q["strat"][7:], q.get("exit") or ""))
             if u.path == "/api/lab/trades":
                 sym = q.get("sym", "NIFTY").upper()
                 if sym not in LV.B.INDICES:          # stocks: swing system only

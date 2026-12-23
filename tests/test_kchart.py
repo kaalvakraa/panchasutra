@@ -35,38 +35,79 @@ def node(js, *args):
     return json.loads(r.stdout)
 
 
-@pytest.mark.skipif(NODE is None, reason="needs Node to run the chart's own code")
-def test_the_charts_own_indicators_are_the_scans(tmp_path):
-    d = bars()
-    f = tmp_path / "b.json"
-    f.write_text(json.dumps([{"timestamp": int(t.timestamp() * 1000), **{k: float(r[k]) for k in ("open", "high", "low", "close", "volume")}} for t, r in d.iterrows()]))
-    got = node("const K=require(process.argv[1]),b=JSON.parse(require('fs').readFileSync(process.argv[2]));console.log(JSON.stringify("
-               "{macd:K.macd(b,[12,26,9]),atr:K.atr(b,[14]),st:K.supertrend(b,[10,3]),stoch:K.stoch(b,[14,3,3])}))", WEB / "kindicators.js", f)
-    t = I.build(d, False)
+CASES = [("SMA", {"len": 20}, "ma", "sma_close_20"), ("SMA", {"len": 10, "src": "high"}, "ma", "sma_high_10"), ("EMA", {"len": 21}, "ma", "ema_close_21"), ("WMA", {"len": 15}, "ma", "wma_close_15"),
+         ("RSI", {"len": 14}, "rsi", "rsi_14"), ("ATR", {"len": 14}, "atr", "atr_14"), ("DMI", {"len": 14, "smooth": 14}, "adx", "adx_14"), ("DMI", {}, "plus", "pdi_14"),
+         ("DMI", {}, "minus", "mdi_14"), ("CCI", {"len": 20}, "cci", "cci_20"), ("MFI", {"len": 14}, "mfi", "mfi_14"), ("WR", {"len": 14}, "wr", "willr_14"), ("ROC", {"len": 12}, "roc", "roc_12"),
+         ("STOCH", {}, "k", "stochk_14_3"), ("STOCH", {}, "d", "stochd_14_3_3"), ("BOLL", {}, "up", "bbu_20_2"), ("BOLL", {}, "lo", "bbl_20_2"), ("DC", {"len": 20}, "up", "maxhigh_20"),
+         ("DC", {"len": 20}, "lo", "minlow_20"), ("VOL", {"len": 20}, "ma", "volsma_20"), ("MACD", {}, "macd", "macd_12_26"), ("MACD", {}, "signal", "macds_12_26_9"),
+         ("MACD", {}, "hist", "macdh_12_26_9"), ("OBV", {}, "obv", "obv"), ("ST", {}, None, "supertrend_10_3")]
 
-    def same(ours, theirs, from_=0, tol=1e-6):
-        a, b = np.asarray(ours, float)[from_:], np.array([np.nan if v is None else v for v in theirs], float)[from_:]
-        assert np.array_equal(np.isnan(a), np.isnan(b))
-        assert np.nanmax(np.abs(a - b)) <= tol
-    col = lambda name: np.asarray(I.param_column(name, t), float)
-    get = lambda rows, k: [r.get(k) for r in rows]
-    same(t["macd"], get(got["macd"], "macd"), 150, 0.01)                # the first bars differ only in how the average starts
-    same(t["macds"], get(got["macd"], "signal"), 150, 0.01)
-    assert got["macd"][-1]["hist"] == pytest.approx(got["macd"][-1]["macd"] - got["macd"][-1]["signal"])      # not doubled
-    same(col("atr_14"), get(got["atr"], "atr"), 150, 0.01)
-    same(col("supertrend_10_3"), [r.get("up", r.get("down")) for r in got["st"]], 150, 0.05)
-    same(col("stochk_14_3"), get(got["stoch"], "k"), 30)
-    same(col("stochd_14_3_3"), get(got["stoch"], "d"), 30)
+
+@pytest.fixture(scope="module")
+def candles(tmp_path_factory):
+    d = bars()
+    f = tmp_path_factory.mktemp("k") / "b.json"
+    f.write_text(json.dumps([{"timestamp": int(t.timestamp() * 1000), **{k: float(r[k]) for k in ("open", "high", "low", "close", "volume")}} for t, r in d.iterrows()]))
+    return d, f
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node to run the chart's own code")
+def test_the_charts_own_indicators_are_the_scans(candles):
+    d, f = candles
+    got = node("const K=require(process.argv[1]),b=JSON.parse(require('fs').readFileSync(process.argv[2])),c=JSON.parse(process.argv[3]);"
+               "console.log(JSON.stringify(c.map(([k,i])=>K.run(k,b,i))))", WEB / "kindicators.js", f, json.dumps([[k, i] for k, i, _, _ in CASES]))
+    t = I.build(d, False)
+    checked = 0
+    for (kind, _, plot, column), r in zip(CASES, got):
+        try:
+            want = np.asarray(t["obv"] if column == "obv" and "obv" in t else I.param_column(column, t), float)
+        except (ValueError, TypeError) as e:
+            pytest.fail(f"{column}: {e}")
+        ours = r[plot] if plot else [u if u is not None else dn for u, dn in zip(r["up"], r["down"])]
+        ours = np.array([np.nan if v is None else v for v in ours], float)
+        both = ~np.isnan(ours) & ~np.isnan(want)
+        assert both[150:].all(), (kind, plot)
+        assert np.max(np.abs(ours - want)[150:] / np.maximum(1, np.abs(want[150:]))) < 1e-4, (kind, plot)
+        checked += 1
+    assert checked == len(CASES)
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node to run the chart's own code")
+def test_every_indicator_runs_with_every_choice_and_never_looks_ahead(candles):
+    _, f = candles
+    out = node("""const K=require(process.argv[1]),b=JSON.parse(require('fs').readFileSync(process.argv[2])),bad=[];let runs=0;
+      for(const [k,c] of Object.entries(K.CAT)){
+        const tries=[{}];c.inputs.forEach(q=>(q.type==='source'?K.SOURCES:q.type==='select'?q.options:[q.min,q.def,q.type==='int'?7:q.def]).forEach(v=>tries.push({[q.k]:v})));
+        for(const i of tries){runs++;
+          const all=K.run(k,b,i),part=K.run(k,b.slice(0,300),i);
+          for(const p of c.plots){const x=all[p.k],y=part[p.k];if(x===undefined)continue;
+            if(x.some(v=>v!==null&&!Number.isFinite(v)))bad.push([k,i,p.k,'not a number']);
+            if(k!=='ICHI'&&!(i.off<0))for(let j=0;j<Math.min(300,y.length);j++)if((x[j]??null)!==(y[j]??null)&&Math.abs(x[j]-y[j])>1e-6){bad.push([k,i,p.k,j]);break;}}
+        }
+        for(const g of [...(c.fills||[])])for(const e of [g.a,g.b])if(!c.plots.some(p=>p.k===e)&&!(c.levels||[]).some(p=>p.k===e))bad.push([k,'fill',e]);
+      }console.log(JSON.stringify({bad:bad.slice(0,8),runs,n:Object.keys(K.CAT).length}))""", WEB / "kindicators.js", f)
+    assert out["bad"] == [] and out["n"] >= 30 and out["runs"] > 200
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node to run the chart's own code")
+def test_wrong_settings_fall_back_to_the_usual_ones():
+    got = node("const K=require(process.argv[1]);console.log(JSON.stringify([K.inputs('SMA',{len:'x',src:'nosuch',off:9999}),K.inputs('BOLL',{len:-3,mult:2.5,mtype:'EMA'})]))", WEB / "kindicators.js")
+    assert got[0] == {"len": 20, "src": "close", "off": 500} and got[1]["len"] == 1 and got[1]["mult"] == 2.5 and got[1]["mtype"] == "EMA"
 
 
 @pytest.mark.skipif(NODE is None, reason="needs Node to load the library")
 def test_every_indicator_and_tool_in_the_menus_exists():
-    names = set(node("globalThis.window=globalThis;const k=require(process.argv[1]);console.log(JSON.stringify(k.getSupportedIndicators().concat(k.getSupportedOverlays())))", LIB))
+    names = set(node("globalThis.window=globalThis;const k=require(process.argv[1]);console.log(JSON.stringify(k.getSupportedOverlays()))", LIB))
     page = (WEB / "kchart.js").read_text(encoding="utf-8")
-    names |= set(re.findall(r'K\.register(?:Indicator|Overlay)\(\{\s*name: "(\w+)"', page))
-    listed = set(re.findall(r'\["([A-Z]+)", "[^"]+", (?:true|false), \[', page))
-    tools = set(re.findall(r'"(\w+)"', re.search(r"const TOOLS = \[(.*?)\]", page)[1]))
-    assert len(listed) == 15 and listed <= names and tools <= names
+    names |= set(re.findall(r'K\.registerOverlay\(\{\s*name: "(\w+)"', page))
+    assert set(re.findall(r'"(\w+)"', re.search(r"const TOOLS = \[(.*?)\]", page)[1])) <= names
+    from ps import chartprefs as CP
+    kinds = node("const K=require(process.argv[1]);console.log(JSON.stringify([Object.keys(K.CAT),K.SOURCES]))", WEB / "kindicators.js")
+    assert CP._studies([{"id": f"s{i}", "kind": k} for i, k in enumerate(kinds[0])]) and all(re.fullmatch(r"[A-Z0-9]{2,12}", k) for k in kinds[0])
+    assert set(kinds[1]) == set(CP.SOURCES)
+    css = (WEB / "polish.css").read_text(encoding="utf-8")
+    for name in set(re.findall(r'"(--[\w-]+)"', (WEB / "kindicators.js").read_text(encoding="utf-8"))):
+        assert name + ":" in css, name
 
 
 def test_the_library_is_the_published_file_with_its_licence():
@@ -90,5 +131,5 @@ def test_the_tools_and_candle_kinds_the_page_offers_can_be_saved():
     from ps import chartprefs as CP
     page = (WEB / "kchart.js").read_text(encoding="utf-8")
     assert set(re.findall(r'"(\w+)"', re.search(r"const TOOLS = \[(.*?)\]", page)[1])) == set(CP.TOOLS)
-    kinds = re.search(r"const types = \[(.*?)\];", (WEB / "stockwin.js").read_text(encoding="utf-8"))[1]
+    kinds = re.search(r"const types = \[(.*?)\];", (WEB / "studies.js").read_text(encoding="utf-8"))[1]
     assert set(re.findall(r'\["(\w+)",', kinds)) == set(CP.TYPES)

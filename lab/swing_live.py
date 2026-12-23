@@ -10,6 +10,7 @@ from sm import market as M
 from . import bars as B
 from . import swing as S
 from . import swing_pf as P
+from . import trail as T
 
 CAND = {"strat": "VCP tightening break", "exit": "rr3_40", "k": 10,
         "label": "VCP tightening break · Nifty above 200-DMA · 3R / 40 days",
@@ -23,7 +24,7 @@ CAND = {"strat": "VCP tightening break", "exit": "rr3_40", "k": 10,
 OUT = M.DATA / "swing_summary.json"
 STATE = {"live": None, "t": 0}
 LIVE_FILE = M.DATA / "swing_live.json"      # the last scan, so a restart does not scan the whole universe again
-EXIT_NAMES = {"trail3": "3-ATR trailing stop", "ema20": "close under 20 EMA", "rr2_20": "2R or 20 days", "rr3_40": "3R or 40 days",
+EXIT_NAMES = {"smart": "Smart trailing stop", "trail3": "3-ATR trailing stop", "ema20": "close under 20 EMA", "rr2_20": "2R or 20 days", "rr3_40": "3R or 40 days",
               "time5": "5 days", "time10": "10 days", "mr5": "close above 5 SMA"}
 
 
@@ -92,12 +93,19 @@ def trades_for(sym, strat=None, exit_mode=None, nifty=None):
             continue
         j, px = S.follow(f, ie, stop[i], exit_mode)
         busy = j
-        maxd = {"rr2_20": 20, "rr3_40": 40, "time5": 5, "time10": 10, "mr5": 10, "trail3": 120, "ema20": 120}[exit_mode]
+        maxd = S.MAX_DAYS[exit_mode]
         live = j == n - 1 and j - ie + 1 < maxd and abs(px - f["c"][j]) < 1e-9
         tgt = {"rr2_20": e + 2 * r, "rr3_40": e + 3 * r}.get(exit_mode)
         g = (px - e) / e
         net = g - S.COST
-        out.append({"side": 1, "t_in": int(ts[ie]), "p_in": round(float(e), 2), "stop": round(float(stop[i]), 2),
+        trail = {}
+        if live:                                 # where the smart trailing stop stands on this open trade tomorrow
+            path = T.follow(f["o"], f["h"], f["l"], f["c"], f["atr"], ie, stop[i], 1, n - 1, S.COST)
+            best = float(max(e, f["h"][ie:].max()))
+            now = T.move(1, float(e), float(r), float(path[3][-1]), best, float(f["atr"][-1]), S.COST)
+            trail = {"trail": round(float(now), 2), "trail_note": T.note(1, float(e), float(r), float(now), best),
+                     "trail_out": path[2] in ("stop", "trail")}
+        out.append({**trail, "side": 1, "t_in": int(ts[ie]), "p_in": round(float(e), 2), "stop": round(float(stop[i]), 2),
                     "target": round(float(tgt), 2) if tgt else None, "t_out": int(ts[j]), "p_out": round(float(px), 2),
                     "R": round(float(net * e / r), 2), "pct": round(float(net * 100), 2), "days": int(j - ie + 1),
                     "status": "OPEN" if live else "CLOSED", "mkt_up": bool(f["mkt_up"][i]), "rs63": round(float(f["rs63"][i]), 1)})
@@ -189,7 +197,7 @@ def build_summary():
     def curve(x):
         x = x.dropna()
         return [[str(k), round(float(v / x.iloc[0] * 100), 2)] for k, v in x.items()]
-    out = {"built": pd.Timestamp.now().isoformat(timespec="minutes"), "cost_pct": round(S.COST * 100, 3), "stocks": int(t.sym.nunique()),
+    out = {"exits_tested": list(S.EXITS), "built": pd.Timestamp.now().isoformat(timespec="minutes"), "cost_pct": round(S.COST * 100, 3), "stocks": int(t.sym.nunique()),
            "trades": int(len(t)), "strategies": working, "removed": removed, "profile": profile, "best_stocks": best, "cls_mtime": (M.DATA / "classification.json").stat().st_mtime if (M.DATA / "classification.json").exists() else 0, "candidate": {**CAND, "metrics": P.metrics(e.copy()), "nifty": P.metrics(nb.copy()),
            "ew": P.metrics(ew.copy()), "curve": curve(e), "regime": regime, "skipped": {"n": int(len(skipped)), "avg": round(float(skipped.net.mean()), 2) if len(skipped) else None},
            "nofilter": P.metrics(e_nf.copy()),
@@ -225,11 +233,58 @@ def stock_profile(t):
     return out, best
 
 
+BUILD = {"running": False, "error": None, "tried": 0.0}
+BUILD_DAYS = 7                 # the research is made again when it is a week old
+
+
+def build_due(now=None):
+    """The swing research (backtest and leaderboard) is missing or a week old."""
+    if BUILD["running"] or (now or time.time()) - BUILD["tried"] < 3600:
+        return False
+    try:
+        d = json.loads(OUT.read_text())
+        old = time.time() - OUT.stat().st_mtime > BUILD_DAYS * 86400
+        return old or set(d.get("exits_tested") or []) != set(S.EXITS)
+    except (OSError, ValueError):
+        return True
+
+
+def build(log=print):
+    """Run the swing backtest on the stored daily candles and write the Swing Lab's numbers. About a minute or two of
+    one core, as background work; nothing to install or type."""
+    BUILD.update(running=True, error=None, tried=time.time())
+    try:
+        from ps import cpu
+        with cpu.job("lab.swing_research", "background"):
+            t = S.run_all(procs=1)
+            if len(t) < 1000:
+                raise RuntimeError("the daily candles are still being downloaded")
+            build_summary()
+        log(f"swing lab: research built from {len(t):,} simulated trades")
+        return True
+    except Exception as e:
+        BUILD["error"] = str(e)[:160]
+        log(f"swing lab: research not built ({e})")
+        return False
+    finally:
+        BUILD["running"] = False
+
+
+def _building():
+    if BUILD["running"]:
+        p = S.PROGRESS
+        return ("Testing 23 strategies on five years of your stored candles"
+                + (f": {p['done']} of {p['total']} stocks" if p["total"] else "") + ". This takes a few minutes the first time and fills in by itself.")
+    if BUILD["error"]:
+        return f"The research could not be made yet: {BUILD['error']}. The app tries again within the hour."
+    return "The research is made in the background, within a few minutes. This page fills in by itself."
+
+
 def summary():
     try:
         s = json.loads(OUT.read_text())
     except Exception:
-        s = {"error": "run: python -m lab.setup"}
+        s = {"error": _building(), "building": True}
     # the company classification (sector, size) is built in the background, a few stocks at a time: whenever it has
     # grown since the stock profile was made, redo the profile so "Other" / "Unknown" do not stay on the page
     cp = M.DATA / "classification.json"
@@ -268,6 +323,8 @@ def run(log=print):
                 last = key
                 with cpu.job("lab.swing_scan", "background"):
                     scan(log)
+            if build_due() and (cpu.background_allowed() or (not OUT.exists() and DEMAND.wanted())):
+                build(log)
         except Exception as e:
             log(f"swing scan error: {e}")
         DEMAND.wait(300)

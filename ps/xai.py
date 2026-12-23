@@ -22,7 +22,6 @@ import json
 import math
 import threading
 import time
-from itertools import combinations
 
 import numpy as np
 import pandas as pd
@@ -198,32 +197,61 @@ def _cond_exp(tree, x, S, node=0):
     return (cl * _cond_exp(tree, x, S, l) + cr * _cond_exp(tree, x, S, r)) / (cl + cr)
 
 
+def _leaves(tree):
+    """[(value, expected share, {feature: [(threshold, went left)], ...}, {feature: cover share})] for every leaf."""
+    out, todo = [], [(0, {}, {})]
+    while todo:
+        n, tests, share = todo.pop()
+        f = tree["f"][n]
+        if f < 0:
+            out.append((tree["v"][n], [(j, tests[j], share[j]) for j in tests]))
+            continue
+        l, r = tree["l"][n], tree["r"][n]
+        cl, cr = tree["c"][l], tree["c"][r]
+        for child, left, c in ((l, True, cl), (r, False, cr)):
+            todo.append((child, {**tests, f: tests.get(f, ()) + ((tree["t"][n], left),)}, {**share, f: share.get(f, 1.0) * c / (cl + cr)}))
+    return out
+
+
+_WEIGHTS = {k: [math.factorial(s) * math.factorial(k - s - 1) / math.factorial(k) for s in range(k)] for k in range(1, 9)}
+_LEAVES = {}
+
+
 def shap_values(model, x):
     """Exact SHAP values for one row: phi[j] for every feature, plus the expected margin.
-    sum(phi) + expected == margin(model, x)."""
+    sum(phi) + expected == margin(model, x). Worked out leaf by leaf: a leaf depends only on the few features on its
+    way down, and the features that are not on it get nothing from it."""
     x = np.asarray(x, float)
-    phi = np.zeros(len(x))
+    key = id(model["trees"])
+    kept = _LEAVES.get(key)
+    if kept is None or kept[0] is not model["trees"]:
+        if len(_LEAVES) > 8:
+            _LEAVES.clear()
+        kept = _LEAVES[key] = (model["trees"], [_leaves(t) for t in model["trees"]])
+    phi = [0.0] * len(x)
     expected = model["base"]
-    for tree in model["trees"]:
-        U = sorted({f for f in tree["f"] if f >= 0})
-        k = len(U)
-        expected += _cond_exp(tree, x, frozenset())
-        if not k:
-            continue
-        v = {}
-        for n in range(k + 1):
-            for S in combinations(U, n):
-                v[frozenset(S)] = _cond_exp(tree, x, frozenset(S))
-        w = [math.factorial(s) * math.factorial(k - s - 1) / math.factorial(k) for s in range(k)]
-        for i in U:
-            rest = [u for u in U if u != i]
-            tot = 0.0
-            for n in range(k):
-                for S in combinations(rest, n):
-                    S = frozenset(S)
-                    tot += w[n] * (v[S | {i}] - v[S])
-            phi[i] += tot
-    return phi, expected
+    row = x.tolist()
+    for leaves in kept[1]:
+        for value, path in leaves:
+            z = [q for _, _, q in path]
+            expected += value * math.prod(z)
+            k = len(path)
+            if not k or not value:
+                continue
+            o = [1.0 if all((row[j] <= t) == left for t, left in tests) else 0.0 for j, tests, _ in path]
+            w = _WEIGHTS[k]
+            for i in range(k):
+                # by[n]: the sum over the groups of n other features on this path of what reaches the leaf
+                by = [1.0]
+                for m in range(k):
+                    if m != i:
+                        nxt = [0.0] * (len(by) + 1)
+                        for n, q in enumerate(by):
+                            nxt[n] += q * z[m]
+                            nxt[n + 1] += q * o[m]
+                        by = nxt
+                phi[path[i][0]] += value * (o[i] - z[i]) * sum(q * w[n] for n, q in enumerate(by))
+    return np.array(phi), expected
 
 
 def auc(y, s):
@@ -445,6 +473,14 @@ def status():
 def explain(sym, kind, top=6):
     """SHAP explanation of the model's chance for `sym` now, or None when there is no model or no data."""
     kind = "eod" if kind == "combined" else kind
+    if kind == "eod":                              # the 5-day model that ranks all stocks, once it is trained
+        try:
+            from . import forecast as FO
+            better = FO.explain(sym, top)
+        except Exception:
+            better = None
+        if better:
+            return better
     m = load(kind)
     if not m:
         return None

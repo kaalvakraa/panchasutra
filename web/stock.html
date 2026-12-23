@@ -15,7 +15,6 @@
 <script src="/kindicators.js"></script>
 <script src="/kchart.js"></script>
 <style>
-:root{--bg:#edf0f3;--card:#fff;--ink:#141a26;--muted:#6b7385;--line:#d9dee6;--up:#2f9e5f;--upbg:#e7f5ec;--upmid:#9fd8b5;--down:#d6455d;--downbg:#fbe9ec;--downmid:#f0a9b5;--blue:#3b5bdb;--gold:#b7791f;--upR:47,158,95;--downR:214,69,93}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:12px/1.35 "JetBrains Mono",ui-monospace,monospace}
 .cond{font-family:"Barlow Condensed",sans-serif}
@@ -26,27 +25,27 @@ header .sub{color:var(--muted);font-size:12px}
 header .sp{flex:1}
 .live{font-size:12px;font-weight:700;display:flex;align-items:center;gap:6px}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--up);animation:pl 1.2s infinite}@keyframes pl{50%{opacity:.25}}
-header a{font-size:12px;border:1px solid var(--line);background:var(--x-ffffff);border-radius:6px;padding:4px 10px;color:var(--ink);text-decoration:none}
+header a{font-size:12px;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:4px 10px;color:var(--ink);text-decoration:none}
 main{padding:4px 22px 24px}
-header button.rp{font:600 11.5px Inter,system-ui,sans-serif;border:1px solid var(--line);background:var(--x-ffffff);border-radius:6px;padding:4px 10px;color:var(--ink);cursor:pointer}
-header button.rp.on{background:var(--x-141a26);color:var(--x-ffffff);border-color:var(--x-141a26)}
+header button.rp{font:600 11.5px Inter,system-ui,sans-serif;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:4px 10px;color:var(--ink);cursor:pointer}
+header button.rp.on{background:var(--ink);color:var(--bg);border-color:var(--x-141a26)}
 header button#themebtn{display:inline-flex;align-items:center;gap:6px}
-#rbar{display:none;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 22px 6px;padding:8px 12px;background:var(--x-ffffff);border:1px solid var(--line);border-radius:10px;font-size:12px}
+#rbar{display:none;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 22px 6px;padding:8px 12px;background:var(--card);border:1px solid var(--line);border-radius:10px;font-size:12px}
 #rbar.on{display:flex}
-#rbar select,#rbar button{font:600 12px Inter,system-ui,sans-serif;border:1px solid var(--line);background:var(--x-ffffff);border-radius:6px;padding:5px 9px;color:var(--ink);cursor:pointer}
-#rbar button.play{background:var(--x-2563eb);border-color:var(--x-2563eb);color:var(--x-ffffff);min-width:74px}
+#rbar select,#rbar button{font:600 12px Inter,system-ui,sans-serif;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:5px 9px;color:var(--ink);cursor:pointer}
+#rbar button.play{background:var(--x-2563eb);border-color:var(--x-2563eb);color:var(--on);min-width:74px}
 #rbar input[type=range]{flex:1;min-width:160px;accent-color:var(--x-2563eb)}
 #rbar .rt{font:700 13px "JetBrains Mono",monospace;min-width:52px}
 #rbar .rl{color:var(--muted);font-size:12px}
 .live.replay{color:var(--x-2563eb)}
 /* index cards */
 .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
-.icard{--gl:var(--upR);background:linear-gradient(160deg,var(--x-ffffff),rgba(var(--gl),.06));border:1px solid rgba(var(--gl),.45);border-radius:6px;box-shadow:0 0 14px -6px rgba(var(--gl),.55),inset 0 1px 0 var(--x-ffffff);transition:box-shadow .3s,transform .3s;position:relative;height:76px;overflow:hidden;cursor:pointer}
-.icard.neg{--gl:var(--downR)}.icard:hover{transform:translateY(-1px);box-shadow:0 0 0 1px rgba(var(--gl),.6),0 0 22px -4px rgba(var(--gl),.6),inset 0 1px 0 var(--x-ffffff)}
+.icard{--gl:var(--upR);background:linear-gradient(160deg,var(--card),rgba(var(--gl),.06));border:1px solid rgba(var(--gl),.45);border-radius:6px;box-shadow:0 0 14px -6px rgba(var(--gl),.55),inset 0 1px 0 color-mix(in srgb,var(--card) 80%,transparent);transition:box-shadow .3s,transform .3s;position:relative;height:76px;overflow:hidden;cursor:pointer}
+.icard.neg{--gl:var(--downR)}.icard:hover{transform:translateY(-1px);box-shadow:0 0 0 1px rgba(var(--gl),.6),0 0 22px -4px rgba(var(--gl),.6),inset 0 1px 0 color-mix(in srgb,var(--card) 80%,transparent)}
 .icard canvas{position:absolute;left:0;top:0;width:100%;height:46px}
-.icard .lab{position:absolute;left:6px;top:4px;background:rgba(255,255,255,.92);padding:2px 6px 3px;border-radius:3px;z-index:2}
+.icard .lab{position:absolute;left:6px;top:4px;background:color-mix(in srgb,var(--card) 92%,transparent);padding:2px 6px 3px;border-radius:3px;z-index:2}
 .icard .lab b{font:700 14px "Barlow Condensed";letter-spacing:.4px;display:block;line-height:1}
-.icard .foot{position:absolute;left:0;right:0;bottom:0;height:30px;border-top:1px solid var(--x-edf0f3);padding:3px 8px;font-size:12px;display:flex;justify-content:space-between;align-items:center;background:var(--x-ffffff)}
+.icard .foot{position:absolute;left:0;right:0;bottom:0;height:30px;border-top:1px solid var(--x-edf0f3);padding:3px 8px;font-size:12px;display:flex;justify-content:space-between;align-items:center;background:var(--card)}
 .icard .foot b{font-weight:600}
 .exp{border:1px solid var(--line);border-radius:3px;padding:1px 6px;font-size:12px}
 .tag{display:inline-block;font-size:9.5px;font-weight:700;border:1px solid currentColor;border-radius:3px;padding:0 5px;margin-top:2px;line-height:14px}
@@ -62,11 +61,11 @@ header button#themebtn{display:inline-flex;align-items:center;gap:6px}
 .slabel{position:absolute;font-size:9.5px;color:var(--muted);letter-spacing:.6px;white-space:nowrap}
 .slabel b{color:var(--ink);font:700 12.5px "Barlow Condensed";letter-spacing:.4px}
 #chips{position:absolute;display:flex;flex-direction:column;justify-content:flex-start;gap:2px;overflow:hidden}
-.chip{background:linear-gradient(180deg,rgba(255,255,255,.9),rgba(255,255,255,.6));border:1px solid rgba(217,222,230,.9);border-radius:4px;box-shadow:inset 0 1px 0 var(--x-ffffff),0 2px 6px -4px rgba(20,26,38,.25);backdrop-filter:blur(6px);width:100%;box-sizing:border-box;height:19px;flex:none;padding:1px 4px 2px;cursor:pointer;transition:opacity .3s,transform .2s,box-shadow .3s,filter .3s}
+.chip{background:linear-gradient(180deg,rgba(255,255,255,.9),rgba(255,255,255,.6));border:1px solid rgba(217,222,230,.9);border-radius:4px;box-shadow:inset 0 1px 0 color-mix(in srgb,var(--card) 80%,transparent),0 2px 6px -4px rgba(20,26,38,.25);backdrop-filter:blur(6px);width:100%;box-sizing:border-box;height:19px;flex:none;padding:1px 4px 2px;cursor:pointer;transition:opacity .3s,transform .2s,box-shadow .3s,filter .3s}
 .chip:hover{transform:translateX(2px)}
 .chip .h{display:flex;justify-content:space-between;gap:4px;font-size:9px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;white-space:nowrap}
 .chip .seg{display:flex;gap:1px;margin-top:1px;height:3px}.chip .seg i{flex:1;background:var(--up)}.chip .seg i.d{background:var(--down)}
-.chip.on{border-color:var(--x-3b5bdb);box-shadow:0 0 0 1px rgba(59,91,219,.6),0 0 14px rgba(59,91,219,.4),inset 0 1px 0 var(--x-ffffff);transform:translateX(3px)}
+.chip.on{border-color:var(--x-3b5bdb);box-shadow:0 0 0 1px rgba(59,91,219,.6),0 0 14px rgba(59,91,219,.4),inset 0 1px 0 color-mix(in srgb,var(--card) 80%,transparent);transform:translateX(3px)}
 .chip .seg i{box-shadow:0 0 4px rgba(var(--upR),.6)}.chip .seg i.d{box-shadow:0 0 4px rgba(var(--downR),.6)}
 #tiles{position:absolute;top:0;right:0;bottom:0}
 .half{position:absolute;left:0;right:0;display:flex;gap:3px}
@@ -77,37 +76,37 @@ header button#themebtn{display:inline-flex;align-items:center;gap:6px}
 .tile.big{animation:breathe 3.6s ease-in-out infinite}@keyframes breathe{50%{box-shadow:0 0 0 .5px rgba(var(--gl),.3),0 0 16px -2px rgba(var(--gl),.5),inset 0 1px 0 rgba(255,255,255,.95),inset 0 -8px 16px -12px rgba(var(--gl),.45)}}
 .tile.bear{--gl:var(--downR)}
 .tile canvas{position:absolute;inset:0;width:100%;height:100%}
-.tile .lab{position:absolute;left:3px;top:3px;background:rgba(255,255,255,.72);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);box-shadow:0 1px 0 rgba(255,255,255,.9) inset;border-radius:2px;padding:1px 4px 2px;z-index:2;max-width:70%}
+.tile .lab{position:absolute;left:3px;top:3px;background:color-mix(in srgb,var(--card) 72%,transparent);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);box-shadow:0 1px 0 rgba(255,255,255,.9) inset;border-radius:2px;padding:1px 4px 2px;z-index:2;max-width:70%}
 .tile .lab b{font:700 11.5px "Barlow Condensed";letter-spacing:.3px;display:block;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tile .lab span{font-size:12px}
-.tile .rk{position:absolute;right:3px;top:50%;transform:translateY(-50%);border:1px solid currentColor;border-radius:2px;font-size:9px;padding:0 3px;background:var(--x-ffffff);z-index:2}
-.tile .px{position:absolute;right:0;bottom:16%;background:var(--ink);color:var(--x-ffffff);font-size:9.5px;font-weight:700;padding:1px 4px;z-index:2}
+.tile .rk{position:absolute;right:3px;top:50%;transform:translateY(-50%);border:1px solid currentColor;border-radius:2px;font-size:9px;padding:0 3px;background:var(--card);z-index:2}
+.tile .px{position:absolute;right:0;bottom:16%;background:var(--ink);color:var(--bg);font-size:9.5px;font-weight:700;padding:1px 4px;z-index:2}
 .tile.big .lab{background:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;max-width:46%}.tile.big .lab b{font-size:17px}.tile.big .lab span{font-size:12.5px}
 .tile.big canvas{left:44%;width:56%;height:64%;bottom:auto}
-.tile.big .det{position:absolute;left:0;right:0;bottom:0;display:grid;grid-template-columns:1fr 1fr;column-gap:8px;font-size:8.5px;padding:2px 6px 3px;line-height:1.3;z-index:2;border-top:1px solid var(--line);background:rgba(255,255,255,.35)}
+.tile.big .det{position:absolute;left:0;right:0;bottom:0;display:grid;grid-template-columns:1fr 1fr;column-gap:8px;font-size:8.5px;padding:2px 6px 3px;line-height:1.3;z-index:2;border-top:1px solid var(--line);background:color-mix(in srgb,var(--card) 35%,transparent)}
 .tile.big .det span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#sm.dark .tile.big .det{background:rgba(0,0,0,.35)}
+#sm.dark .tile.big .det{background:color-mix(in srgb,var(--card) 78%,transparent)}
 .tile.big .stars{display:none}
 .tile .vs{display:flex;height:3px;border-radius:2px;overflow:hidden;margin:2px 0 1px;background:rgba(127,127,127,.15)}.tile .vs i{display:block;height:100%}.tile .vs .b{background:var(--up);box-shadow:0 0 6px rgba(var(--upR),.8)}.tile .vs .s{background:var(--down);box-shadow:0 0 6px rgba(var(--downR),.8)}
-.tile .vbx{position:absolute;left:45%;right:3px;top:2px;z-index:3;padding:2px 4px 2px;border-radius:4px;background:rgba(255,255,255,.7);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+.tile .vbx{position:absolute;left:45%;right:3px;top:2px;z-index:3;padding:2px 4px 2px;border-radius:4px;background:color-mix(in srgb,var(--card) 70%,transparent);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
 .tile .vt{display:flex;justify-content:space-between;gap:4px;font-size:8px;letter-spacing:.2px;white-space:nowrap}.tile .vt b{font-weight:700}
-#sm.dark .tile .vbx{background:rgba(0,0,0,.6);box-shadow:0 0 0 .5px rgba(255,255,255,.08)}
-.tile.big .logo{display:inline-flex;width:22px;height:22px;border-radius:5px;border:1px solid var(--line);align-items:center;justify-content:center;font-size:9px;font-weight:700;margin-right:5px;vertical-align:middle;background:var(--x-ffffff)}
+#sm.dark .tile .vbx{background:color-mix(in srgb,var(--card) 78%,transparent);box-shadow:0 0 0 .5px rgba(255,255,255,.08)}
+.tile.big .logo{display:inline-flex;width:22px;height:22px;border-radius:5px;border:1px solid var(--line);align-items:center;justify-content:center;font-size:9px;font-weight:700;margin-right:5px;vertical-align:middle;background:var(--card)}
 .stars{font-size:8px;letter-spacing:1px}
 .tile.dim,.chip.dim{opacity:.55;filter:saturate(.75)}
-.tile.hl{z-index:3;transform:scale(1.035);border-color:rgba(var(--gl),.95);animation:none;box-shadow:0 0 0 1px rgba(var(--gl),.9),0 0 22px 2px rgba(var(--gl),.5),0 10px 24px -12px rgba(var(--gl),.8),inset 0 1px 0 var(--x-ffffff)}
+.tile.hl{z-index:3;transform:scale(1.035);border-color:rgba(var(--gl),.95);animation:none;box-shadow:0 0 0 1px rgba(var(--gl),.9),0 0 22px 2px rgba(var(--gl),.5),0 10px 24px -12px rgba(var(--gl),.8),inset 0 1px 0 color-mix(in srgb,var(--card) 80%,transparent)}
 .brk{position:absolute;border:1.5px solid var(--ink);pointer-events:none}
-#tip{position:fixed;pointer-events:none;background:rgba(255,255,255,.78);backdrop-filter:blur(12px) saturate(1.6);-webkit-backdrop-filter:blur(12px) saturate(1.6);border:1px solid rgba(255,255,255,.9);border-radius:8px;box-shadow:0 10px 30px -10px rgba(20,26,38,.35),0 0 0 .5px rgba(20,26,38,.08);padding:7px 9px;font-size:12px;line-height:1.55;z-index:50;display:none;min-width:200px}
+#tip{position:fixed;pointer-events:none;background:color-mix(in srgb,var(--card) 78%,transparent);backdrop-filter:blur(12px) saturate(1.6);-webkit-backdrop-filter:blur(12px) saturate(1.6);border:1px solid rgba(255,255,255,.9);border-radius:8px;box-shadow:0 10px 30px -10px rgba(20,26,38,.35),0 0 0 .5px rgba(20,26,38,.08);padding:7px 9px;font-size:12px;line-height:1.55;z-index:50;display:none;min-width:200px}
 #tip b{font:700 13px "Barlow Condensed";letter-spacing:.3px}
 .note{color:var(--muted);font-size:12px;margin-top:8px}
 @keyframes fu{0%{box-shadow:inset 0 0 0 1.5px var(--up),0 0 18px rgba(var(--upR),.7)}}@keyframes fd{0%{box-shadow:inset 0 0 0 1.5px var(--down),0 0 18px rgba(var(--downR),.7)}}
 .flash-up{animation:fu 1.2s}.flash-down{animation:fd 1.2s}
 /* pop-up chart */
 #modal{position:fixed;inset:0;background:rgba(20,26,38,.45);display:none;z-index:60;align-items:center;justify-content:center;padding:18px}
-#modal .box{background:var(--x-ffffff);border-radius:10px;width:min(1240px,100%);max-height:94vh;overflow:auto;padding:14px 16px;border-left:4px solid var(--up)}
+#modal .box{background:var(--card);border-radius:10px;width:min(1240px,100%);max-height:94vh;overflow:auto;padding:14px 16px;border-left:4px solid var(--up)}
 .mh{display:flex;justify-content:space-between;align-items:flex-start}
 .mh h2{margin:0;font:700 24px "Barlow Condensed";letter-spacing:.5px}
-button{font:500 11.5px "JetBrains Mono";background:var(--x-ffffff);border:1px solid var(--line);border-radius:5px;padding:3px 9px;cursor:pointer;color:var(--ink)}
+button{font:500 11.5px "JetBrains Mono";background:var(--card);border:1px solid var(--line);border-radius:5px;padding:3px 9px;cursor:pointer;color:var(--ink)}
 button.on{background:var(--x-eef2ff);border-color:var(--blue);color:var(--blue)}
 .mg{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:12px;margin-top:8px}
 #mcw{position:relative;height:460px;border:1px solid var(--line)}#mc{position:absolute;inset:0}#mo{position:absolute;inset:0;pointer-events:none;z-index:3}
@@ -115,8 +114,8 @@ button.on{background:var(--x-eef2ff);border-color:var(--blue);color:var(--blue)}
 .lv div{font-size:12px;margin:1px 0}
 .evs{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}.evs span{font-size:12px;border:1px solid var(--line);border-left:3px solid var(--blue);padding:1px 6px}
 
-.tctl{display:inline-flex;gap:6px;margin-left:10px}.tctl select{font:600 11.5px Inter,sans-serif;border:1px solid var(--line);border-radius:6px;padding:3px 6px;background:var(--x-ffffff);color:var(--ink);cursor:pointer;max-width:230px;transition:border-color .15s}.tctl select:hover{border-color:var(--x-2563eb)}
-#tpanel{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:linear-gradient(180deg,var(--x-f7f9fd),var(--x-ffffff));margin-bottom:4px}
+.tctl{display:inline-flex;gap:6px;margin-left:10px}.tctl select{font:600 11.5px Inter,sans-serif;border:1px solid var(--line);border-radius:6px;padding:3px 6px;background:var(--card);color:var(--ink);cursor:pointer;max-width:230px;transition:border-color .15s}.tctl select:hover{border-color:var(--x-2563eb)}
+#tpanel{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:linear-gradient(180deg,var(--x-f7f9fd),var(--card));margin-bottom:4px}
 #tpanel .tt{font-size:12px;color:var(--muted);letter-spacing:.6px;font-weight:700;display:flex;justify-content:space-between;gap:6px}
 #tpanel .tn{font-weight:700;font-size:12.5px;margin-top:3px}#tpanel .tn .muted{font-weight:500;font-size:12px}
 #tpanel .ts{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin:6px 0}
@@ -136,10 +135,10 @@ button.on{background:var(--x-eef2ff);border-color:var(--blue);color:var(--blue)}
 #tpanel .rrl{display:flex;justify-content:space-between;font-size:12px;margin-top:2px;font-family:"JetBrains Mono",monospace}
 #tpanel .tl{max-height:190px;overflow:auto;margin-top:2px}
 
-#tpanel .ton{width:100%;margin-top:6px;font:700 11.5px Inter,sans-serif;color:var(--x-ffffff);background:linear-gradient(90deg,var(--x-2563eb),var(--x-22a05a));border:0;border-radius:7px;padding:7px 8px;cursor:pointer;transition:transform .15s,box-shadow .15s}
+#tpanel .ton{width:100%;margin-top:6px;font:700 11.5px Inter,sans-serif;color:var(--on);background:linear-gradient(90deg,var(--x-2563eb),var(--x-22a05a));border:0;border-radius:7px;padding:7px 8px;cursor:pointer;transition:transform .15s,box-shadow .15s}
 #tpanel .ton:hover{transform:translateY(-1px);box-shadow:0 6px 14px -8px rgba(37,99,235,.7)}
 #rpt{margin-top:12px}
-.rp{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--x-ffffff);animation:rpin .45s ease both}
+.rp{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--card);animation:rpin .45s ease both}
 @keyframes rpin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 .rp .h{font-size:12px;color:var(--muted);letter-spacing:.7px;font-weight:700}
 .rp-load{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
@@ -168,7 +167,7 @@ button.on{background:var(--x-eef2ff);border-color:var(--blue);color:var(--blue)}
 .rp-g{position:relative;height:7px;border-radius:4px;background:linear-gradient(90deg,var(--x-16a34a),var(--x-e5e7eb) 45%,var(--x-e5e7eb) 55%,var(--x-dc2626));margin-top:3px}
 .rp-g i{position:absolute;top:-4px;width:3px;height:15px;background:var(--x-141a26);border-radius:2px;transform:translateX(-50%);transition:left .8s}
 .rp-rg{display:grid;grid-template-columns:auto 1fr auto;gap:6px;align-items:center;font:600 10.5px "JetBrains Mono",monospace;margin-top:4px}
-.rp-rg>div{position:relative;height:6px;background:linear-gradient(90deg,var(--x-fde2e2),var(--x-dcfce7));border-radius:3px}.rp-rg i{position:absolute;top:-4px;width:12px;height:12px;border-radius:50%;background:var(--x-2563eb);border:2px solid var(--x-ffffff);box-shadow:0 0 0 1px var(--x-2563eb);transform:translateX(-50%)}
+.rp-rg>div{position:relative;height:6px;background:linear-gradient(90deg,var(--x-fde2e2),var(--x-dcfce7));border-radius:3px}.rp-rg i{position:absolute;top:-4px;width:12px;height:12px;border-radius:50%;background:var(--x-2563eb);border:2px solid var(--card);box-shadow:0 0 0 1px var(--x-2563eb);transform:translateX(-50%)}
 .rp-p{font-size:12px;line-height:1.5;margin:5px 0}
 .rp-t{width:100%;border-collapse:collapse;margin-top:7px;font-size:12px}.rp-t th{text-align:right;font-size:9.5px;color:var(--muted);padding:2px 4px;border-bottom:1px solid var(--x-eef1f5)}.rp-t th:first-child,.rp-t td:first-child{text-align:left}
 .rp-t td{padding:3px 4px;text-align:right;border-bottom:1px solid var(--x-f4f5f8);font-family:"JetBrains Mono",monospace}.rp-t td:first-child{font-family:Inter;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px}
@@ -184,20 +183,20 @@ button.on{background:var(--x-eef2ff);border-color:var(--blue);color:var(--blue)}
 
 
 /* ---------- dark mode: deep black, thin hairline panels, electric-blue ambient light, neon green / red ---------- */
-#sm.dark{--bg:var(--x-000000);--card:var(--x-0a0c11);--ink:var(--x-e9edf5);--muted:var(--x-7b8496);--line:rgba(255,255,255,.08);--up:var(--x-22d184);--down:var(--x-ff4d6d);--upR:34,209,132;--downR:255,77,109;
-  --upbg:rgba(34,209,132,.07);--downbg:rgba(255,77,109,.07);--upmid:rgba(34,209,132,.35);--downmid:rgba(255,77,109,.35);--blue:var(--x-4d7cff);--gold:var(--x-f5b94a);color-scheme:dark;
+#sm.dark{color-scheme:dark;
+  
   background-color:var(--x-000000);background-image:radial-gradient(1100px 520px at 72% -8%,rgba(37,99,255,.16),transparent 62%),radial-gradient(800px 520px at -5% 105%,rgba(37,99,255,.09),transparent 60%);background-repeat:no-repeat;color:var(--ink);min-height:100%}
-#sm.dark header{background:rgba(0,0,0,.55);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:6px}
+#sm.dark header{background:color-mix(in srgb,var(--card) 70%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:6px}
 #sm.dark header h1{font:800 19px Inter,system-ui,sans-serif;letter-spacing:-.2px}
 #sm.dark header h1::after{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--blue);margin-left:6px;vertical-align:3px;box-shadow:0 0 10px var(--blue)}
 #sm.dark header a,#sm.dark header button.rp,#sm.dark button,#sm.dark #rbar select,#sm.dark #rbar button,#sm.dark .tctl select{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.12);color:var(--ink);border-radius:999px;transition:border-color .2s,background .2s,box-shadow .2s}
 #sm.dark header a:hover,#sm.dark header button.rp:hover,#sm.dark button:hover{border-color:rgba(255,255,255,.3);background:rgba(255,255,255,.07)}
-#sm.dark header button.rp.on,#sm.dark button.on{background:var(--x-ffffff);color:var(--x-000000);border-color:var(--x-ffffff)}
-#sm.dark #rbar button.play{background:var(--x-2563ff);border-color:var(--x-2563ff);color:var(--x-ffffff);box-shadow:0 0 20px -4px rgba(37,99,255,.8)}
-#sm.dark #rbar,#sm.dark #tpanel,#sm.dark .rp{background:var(--x-0a0c11);border-color:var(--line)}
+#sm.dark header button.rp.on,#sm.dark button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#sm.dark #rbar button.play{background:var(--blue);border-color:var(--blue);color:var(--on);box-shadow:0 0 20px -4px rgba(37,99,255,.8)}
+#sm.dark #rbar,#sm.dark #tpanel,#sm.dark .rp{background:var(--card);border-color:var(--line)}
 #sm.dark .icard{background:linear-gradient(160deg,rgba(255,255,255,.035),rgba(var(--gl),.05));border-color:rgba(var(--gl),.3);box-shadow:0 0 30px -14px rgba(var(--gl),.7),inset 0 1px 0 rgba(255,255,255,.06)}
-#sm.dark .icard .lab{background:rgba(0,0,0,.55);backdrop-filter:blur(6px)}
-#sm.dark .icard .foot{background:rgba(10,12,17,.92);border-top-color:var(--line)}
+#sm.dark .icard .lab{background:color-mix(in srgb,var(--card) 70%,transparent);backdrop-filter:blur(6px)}
+#sm.dark .icard .foot{background:var(--card);border-top-color:var(--line)}
 #sm.dark .exp{border-color:var(--line)}
 #sm.dark #stage{border-radius:16px;background:linear-gradient(180deg,rgba(255,255,255,.025),rgba(255,255,255,.01));box-shadow:0 0 0 1px var(--line),0 40px 120px -60px rgba(37,99,255,.55)}
 #sm.dark #stage::before{content:"";position:absolute;inset:0;border-radius:16px;pointer-events:none;background-image:radial-gradient(rgba(120,160,255,.10) 1px,transparent 1.2px);background-size:12px 12px;-webkit-mask-image:linear-gradient(180deg,var(--x-000000),rgba(0,0,0,.35));mask-image:linear-gradient(180deg,var(--x-000000),rgba(0,0,0,.35))}
@@ -209,15 +208,15 @@ button.on{background:var(--x-eef2ff);border-color:var(--blue);color:var(--blue)}
 #sm.dark .tile::after{background:linear-gradient(115deg,transparent 35%,rgba(255,255,255,.14) 48%,transparent 62%)}
 #sm.dark .tile.big{animation-name:breathe-d}@keyframes breathe-d{50%{box-shadow:0 0 0 .5px rgba(var(--gl),.4),0 0 26px -4px rgba(var(--gl),.6),inset 0 1px 0 rgba(255,255,255,.08)}}
 #sm.dark .tile.hl{animation:none;border-color:rgba(var(--gl),.95);box-shadow:0 0 0 1px rgba(var(--gl),.9),0 0 30px 2px rgba(var(--gl),.45),inset 0 1px 0 rgba(255,255,255,.12)}
-#sm.dark .tile .lab{background:rgba(0,0,0,.5);box-shadow:none}
+#sm.dark .tile .lab{background:color-mix(in srgb,var(--card) 78%,transparent);box-shadow:none}
 #sm.dark .tile.big .lab{background:none}
-#sm.dark .tile .rk,#sm.dark .tile.big .logo{background:rgba(0,0,0,.6);border-color:rgba(255,255,255,.15)}
-#sm.dark .icard .px{color:var(--x-000000)!important;box-shadow:0 0 12px -2px rgba(255,255,255,.4)}
-#sm.dark .tile .px{background:var(--x-ffffff);color:var(--x-000000);box-shadow:0 0 12px -2px rgba(255,255,255,.4)}
+#sm.dark .tile .rk,#sm.dark .tile.big .logo{background:color-mix(in srgb,var(--card) 78%,transparent);border-color:rgba(255,255,255,.15)}
+#sm.dark .icard .px{color:var(--bg)!important;box-shadow:0 0 12px -2px rgba(255,255,255,.4)}
+#sm.dark .tile .px{background:var(--ink);color:var(--bg);box-shadow:0 0 12px -2px rgba(255,255,255,.4)}
 #sm.dark .tile.dim,#sm.dark .chip.dim{opacity:.45}
-#sm.dark #tip{background:rgba(12,15,22,.82);border-color:rgba(255,255,255,.1);color:var(--ink);box-shadow:0 24px 60px -20px var(--x-000000),0 0 30px -10px rgba(37,99,255,.35)}
+#sm.dark #tip{background:var(--card2);border-color:rgba(255,255,255,.1);color:var(--ink);box-shadow:0 24px 60px -20px var(--x-000000),0 0 30px -10px rgba(37,99,255,.35)}
 #sm.dark #modal{background:rgba(0,0,0,.72);backdrop-filter:blur(6px)}
-#sm.dark #modal .box{background:var(--x-07090d);border:1px solid var(--line);border-left:4px solid var(--up);box-shadow:0 40px 120px -40px rgba(37,99,255,.45)}
+#sm.dark #modal .box{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--up);box-shadow:0 40px 120px -40px rgba(37,99,255,.45)}
 #sm.dark #mcw,#sm.dark .evs span,#sm.dark .rp-card,#sm.dark .rp-sec,#sm.dark .rp-t th{border-color:var(--line)}
 #sm.dark #tpanel .tr:hover{background:rgba(77,124,255,.12)}
 #sm.dark #tpanel .warn,#sm.dark .rp-sw.t{background:rgba(245,185,74,.1);color:var(--gold)}
@@ -231,11 +230,11 @@ button.on{background:var(--x-eef2ff);border-color:var(--blue);color:var(--blue)}
 #sm.dark .rp-kv>div{color:var(--muted)}
 #sm.dark .rp-wiki{background:rgba(255,255,255,.04);color:var(--x-aab3c2)!important}#sm.dark .rp-wiki a{color:var(--x-8fb0ff)}
 #sm.dark .rp-t td,#sm.dark .rp-ec{border-color:rgba(255,255,255,.05)}
-#sm.dark .rp-g{background:linear-gradient(90deg,var(--x-16a34a),var(--x-2a303b) 45%,var(--x-2a303b) 55%,var(--x-dc2626))}#sm.dark .rp-g i{background:var(--x-ffffff)}
+#sm.dark .rp-g{background:linear-gradient(90deg,var(--x-16a34a),var(--x-2a303b) 45%,var(--x-2a303b) 55%,var(--x-dc2626))}#sm.dark .rp-g i{background:var(--ink)}
 #sm.dark .rp-rg>div{background:linear-gradient(90deg,rgba(255,77,109,.35),rgba(34,209,132,.35))}
 #sm.dark .rp-sw.s{background:rgba(34,209,132,.1)}#sm.dark .rp-sw.s .h{color:var(--x-4fe0a0)}#sm.dark .rp-sw.w{background:rgba(255,77,109,.1)}#sm.dark .rp-sw.w .h{color:var(--x-ff8fa3)}
 #sm.dark .rp-sw.o .h{color:var(--x-8fb0ff)}#sm.dark .rp-sw.t{color:inherit}#sm.dark .rp-sw.t .h{color:var(--gold)}
-#sm.dark .rp-spin{border-color:rgba(255,255,255,.14);border-top-color:var(--x-4d7cff)}
+#sm.dark .rp-spin{border-color:rgba(255,255,255,.14);border-top-color:var(--blue)}
 
 /* ---------- the stock window as a page of its own (opened from the screeners) ---------- */
 html,body{background:var(--bg)}
@@ -258,6 +257,25 @@ html,body{background:var(--bg)}
 .menu .pi input[type=text],#tnotev{width:104px;font:600 12px JetBrains Mono,monospace;border:1px solid var(--line);border-radius:6px;padding:4px 6px;background:var(--card);color:var(--ink)}#tnotev{width:100%;box-sizing:border-box}
 .menu .pi .bad{color:var(--down);font-size:12px;flex:none}
 .menu .pf{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--line);margin-top:6px;padding-top:8px}
+.menu .pi .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.menu .pi .nm.off{opacity:.55}
+.menu .pi.on button{padding:2px 7px;border-color:transparent;background:transparent}.menu .pi.on button:hover{border-color:var(--line)}
+.menu .gh,#setbox .gh{font-size:12px;font-weight:700;color:var(--muted);padding:9px 6px 3px}
+.menu .pi.on button,html #sm .menu button.add{border-radius:6px!important;border-color:transparent;background:transparent;box-shadow:none}.menu button.add{display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;border:0;background:transparent;color:var(--ink);font-size:13px;font-weight:500;padding:6px;border-radius:6px}.menu button.add:hover,.menu button.add:focus-visible{background:var(--bg)}
+#indfind{width:100%;box-sizing:border-box;margin-top:8px;font:13px Inter,system-ui,sans-serif;border:1px solid var(--line);border-radius:6px;padding:7px 9px;background:var(--card);color:var(--ink)}
+/* the settings box of an indicator: beside the chart, so every change is seen while you make it */
+#setbox{position:fixed;z-index:80;top:90px;right:24px;width:480px;max-width:calc(100vw - 24px);max-height:calc(100vh - 120px);display:none;flex-direction:column;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 18px 50px rgba(10,12,18,.35);font-size:13px}
+#setbox .sh{display:flex;justify-content:space-between;align-items:center;padding:12px 14px 6px;font-size:15px}
+#setbox .st{display:flex;gap:4px;padding:0 14px;border-bottom:1px solid var(--line)}
+#setbox .st button{border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:var(--muted);padding:7px 8px;font-weight:600}html #sm #setbox .st button.on,html #sm.dark #setbox .st button.on{background:transparent;color:var(--ink);border-color:transparent;border-bottom-color:var(--blue)}
+#setbox .sb{padding:10px 14px;overflow:auto;flex:1;min-height:120px}
+#setbox .sr{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:36px}
+#setbox .ck{display:flex;align-items:center;gap:8px;cursor:pointer}
+#setbox .sc{display:flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+#setbox select,#setbox input[type=number],#setbox input[type=text]{font:500 13px Inter,system-ui,sans-serif;border:1px solid var(--line);border-radius:6px;padding:5px 7px;background:var(--card);color:var(--ink)}
+#setbox .sr>select,#setbox .sr>input[type=number],#setbox .sr>input[type=text]{width:200px;box-sizing:border-box}#setbox .sc input[type=number]{width:66px}
+#setbox input[type=color]{width:30px;height:26px;padding:2px;border:1px solid var(--line);border-radius:6px;background:var(--card);cursor:pointer}#setbox .op input{width:58px;vertical-align:middle}
+#setbox .sf{display:flex;gap:6px;padding:10px 14px;border-top:1px solid var(--line)}
+#setbox button:focus-visible,#setbox input:focus-visible,#setbox select:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
 #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:95;display:none;max-width:min(720px,92vw);background:var(--ink);color:var(--card);border-radius:8px;padding:9px 14px;font-size:13px;box-shadow:0 6px 20px rgba(10,12,18,.3)}
 #pineerr{font-size:12px;color:var(--down);margin-top:6px}
 #plan{margin-top:12px}
@@ -267,7 +285,7 @@ html,body{background:var(--bg)}
 #plan select{width:96px}
 #plan textarea{width:100%;min-height:120px;margin-top:8px;font:13px/1.5 Inter,system-ui,sans-serif;border:1px solid var(--line);border-radius:8px;padding:9px 11px;background:var(--card);color:var(--ink);resize:vertical}
 #plan .bt{font:700 12px Inter,system-ui,sans-serif;padding:7px 12px;border-radius:7px;cursor:pointer}
-#plan .bt.pri{background:var(--x-2563eb);border-color:var(--x-2563eb);color:var(--x-ffffff)}
+#plan .bt.pri{background:var(--x-2563eb);border-color:var(--x-2563eb);color:var(--on)}
 #plan .foot{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px;font-size:12px}
 #prr{min-width:280px;flex:1}
 .aiwhy{margin:4px 0 6px;font-size:12px}.aiw{display:flex;justify-content:space-between;gap:6px;padding:1px 0}
@@ -317,14 +335,15 @@ html,body{background:var(--bg)}
 </div></div>
 <div id="pmenu" class="menu" role="menu" aria-label="Your Pine Script indicators"></div>
 <div id="imenu" class="menu" role="menu" aria-label="Indicators"></div>
+<div id="setbox" role="dialog" aria-label="Indicator settings"></div>
 <div id="tnote" class="menu"><div class="ph"><b>Text on the chart</b></div><input id="tnotev" maxlength="300" placeholder="Type it, press Enter, then click where it goes"></div>
 <div id="toast" role="status"></div>
 <div id="pined"><div class="pbox">
-  <div class="side"><b style="font-size:12px">Your indicators</b><div id="plist" style="display:flex;flex-direction:column;gap:4px"></div>
-    <button id="pnew" type="button">＋ New indicator</button>
-    <div class="help">Pine Script version 5, as on TradingView: indicator(), inputs, var, if / for / while, your own functions, plot, plotshape, plotchar, hline, bgcolor, barcolor, and the ta.* and math.* functions most indicators use.<br><br>Not yet: request.security, strategy.*, line / label / box / table drawings, arrays and imports.</div></div>
+  <div class="side"><b style="font-size:12px">Your scripts</b><div id="plist" style="display:flex;flex-direction:column;gap:4px"></div>
+    <button id="pnew" type="button">＋ New indicator</button><button id="pnews" type="button">＋ New trade setup</button>
+    <div class="help">Pine Script version 5, as on TradingView: indicator(), inputs, var, if / for / while, your own functions, plot, plotshape, plotchar, hline, bgcolor, barcolor, and the ta.* and math.* functions most indicators use.<br><br><b>Trade setups</b> start with strategy() and use strategy.entry, strategy.exit (stop, limit, profit, loss, trail_points), strategy.close and strategy.position_size. A saved setup is in the trade list above the chart, and can be tested on every stock. Paper only: it never places an order.<br><br>Not yet: request.security, line / label / box / table drawings, arrays and imports.</div></div>
   <div class="main">
-    <div class="bar"><input id="pname" placeholder="Name of the indicator" style="flex:1"><button id="pex" type="button" title="Put the example in the editor">Example</button><button id="pclose" type="button">Close</button></div>
+    <div class="bar"><input id="pname" placeholder="Name" style="flex:1"><button id="pex" type="button" title="Put the example in the editor">Example</button><button id="pclose" type="button">Close</button></div>
     <textarea id="pcode" spellcheck="false" placeholder="//@version=5&#10;indicator(&quot;My indicator&quot;, overlay=true)&#10;plot(ta.ema(close, 20))"></textarea>
     <div class="pmsg" id="pmsg"></div>
     <div class="bar"><button id="prun" type="button">Run on this chart</button><button id="psave" type="button" class="on">Save</button><button id="pdel" type="button">Delete</button></div>
@@ -335,19 +354,15 @@ html,body{background:var(--bg)}
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const pc = (x, d = 2) => x == null ? "–" : (x > 0 ? "+" : "") + Number(x).toFixed(d) + "%";
-const THEMES = {
-  light: {up: CV("--x-2f9e5f"), down: CV("--x-d6455d"), upL: CV("--x-9fd8b5"), downL: CV("--x-f0a9b5"), upM: CV("--x-5cbf86"), downM: CV("--x-e88a9a"), upR: "47,158,95", downR: "214,69,93", ink: CV("--x-141a26"), blue: CV("--x-3b5bdb"), grid: CV("--x-dfe3ea"),
-          muted: CV("--x-6b7385"), axis: CV("--x-c5ccd6"), guide: CV("--x-9aa2b1"), zero: CV("--x-2c3e8f"), zeroR: "59,91,219", labBg: CV("--x-ffffff"), chartBg: CV("--x-ffffff"), chartGrid: CV("--x-f0f2f5"), chartLine: CV("--x-d9dee6")},
-  dark: {up: CV("--x-22d184"), down: CV("--x-ff4d6d"), upL: "rgba(34,209,132,.38)", downL: "rgba(255,77,109,.38)", upM: CV("--x-17955e"), downM: CV("--x-b8384f"), upR: "34,209,132", downR: "255,77,109", ink: CV("--x-e9edf5"), blue: CV("--x-5b8cff"), grid: "rgba(77,124,255,.10)",
-         muted: CV("--x-7b8496"), axis: "rgba(255,255,255,.14)", guide: "rgba(255,255,255,.25)", zero: CV("--x-4d7cff"), zeroR: "77,124,255", labBg: "rgba(0,0,0,.8)", chartBg: CV("--x-07090d"), chartGrid: "rgba(255,255,255,.04)", chartLine: "rgba(255,255,255,.1)"}};
+// the drawing colours, read from the page's palette (polish.css, or the app's theme)
+const palette = dk => ({up: CV("--up"), down: CV("--down"), upL: `rgba(${CV("--upR")},.4)`, downL: `rgba(${CV("--downR")},.4)`, upM: CV("--upmid"), downM: CV("--downmid"),
+  upR: CV("--upR"), downR: CV("--downR"), ink: CV("--ink"), blue: CV("--blue"), grid: `rgba(${CV("--blueR")},${dk ? .12 : .1})`, muted: CV("--muted"), axis: CV("--border"),
+  guide: CV("--muted"), zero: CV("--blue"), zeroR: CV("--blueR"), labBg: CV("--card"), chartBg: CV("--card"), chartGrid: CV("--line"), chartLine: CV("--border")});
 const C = {};
 // dark mode follows the page's own switch (html.dark, remembered as ml-theme), standalone or inside the dashboard
 function applyTheme() {
   const dk = document.documentElement.classList.contains("dark");
-  Object.assign(C, THEMES[dk ? "dark" : "light"]);
-  const T = window.__psThemeNow;                 // the app's theme (Settings > Appearance): candles, text and grid follow it
-  if (T) Object.assign(C, {up: T.bull, down: T.bear, upR: T.bullR, downR: T.bearR, ink: T.text, muted: T.muted, blue: T.accent,
-                           chartBg: T.card, labBg: T.card, chartGrid: T.line, chartLine: T.border});
+  Object.assign(C, palette(dk));
   $("sm").classList.toggle("dark", dk);
   const b = $("themebtn"); if (b) b.textContent = dk ? "☀ Light" : "☾ Dark";
   if (KC.ready) KC.theme(C);
@@ -357,7 +372,7 @@ setTimeout(() => {
   new MutationObserver(applyTheme).observe(document.documentElement, {attributes: true, attributeFilter: ["class"]});
   window.addEventListener("ps-theme", applyTheme);
   const b = $("themebtn");
-  if (b) b.onclick = () => { const r = document.documentElement; r.classList.toggle("dark"); try { localStorage.setItem("ml-theme", r.classList.contains("dark") ? "dark" : "light"); } catch (e) {} };
+  if (b) b.onclick = () => window.__psToggleDark();
 }, 0);
 if (!document.documentElement.classList.contains("dark") && location.pathname.endsWith("smart.html")) { try { if (localStorage.getItem("ml-theme") === "dark") document.documentElement.classList.add("dark"); } catch (e) {} }
 applyTheme();
@@ -521,7 +536,7 @@ async function tload() {
     if (!idx && !SLIST) { const s = await (await fetch("/api/lab/swing")).json(); SLIST = s.list || []; SEXITS = s.exits || {}; }
     const list = (idx ? TLIST : SLIST) || [];
     if (TSTRAT !== "candidate" && !list.includes(TSTRAT)) TSTRAT = "candidate";
-    if (TEXIT && !(idx ? ["rr15", "rr2", "rr3", "trail", "eod"].includes(TEXIT) : SEXITS[TEXIT])) TEXIT = "";
+    if (TEXIT && !(idx ? ["rr15", "rr2", "rr3", "smart", "trail", "eod"].includes(TEXIT) : SEXITS[TEXIT])) TEXIT = "";
     tsel(idx);
     const q = new URLSearchParams({sym, tf, strat: TSTRAT === "candidate" ? "" : TSTRAT, exit: TEXIT});
     const r = await (await fetch("/api/lab/trades?" + q)).json();
@@ -537,7 +552,7 @@ function tsel(idx) {
   const list = (idx ? TLIST : SLIST) || [];
   $("tstrat").innerHTML = (idx ? `<option value="candidate">★ Nifty intraday · Index ORB</option>` : `<option value="candidate">★ Swing system · VCP</option>`) +
     list.map(s => `<option value="${esc(s)}">${idx ? "Intraday · " : "Swing · "}${esc(s)}</option>`).join("");
-  $("texit").innerHTML = '<option value="">Default exit</option>' + (idx ? [["rr15", "Target 1.5R"], ["rr2", "Target 2R"], ["rr3", "Target 3R"], ["trail", "Trailing stop"], ["eod", "Hold to 15:15"]] : Object.entries(SEXITS))
+  $("texit").innerHTML = '<option value="">Default exit</option>' + (idx ? [["rr15", "Target 1.5R"], ["rr2", "Target 2R"], ["rr3", "Target 3R"], ["smart", "Smart trailing stop"], ["trail", "2.5-ATR trailing stop"], ["eod", "Hold to 15:15"]] : Object.entries(SEXITS))
     .map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("");
   $("tstrat").value = TSTRAT; $("texit").value = TEXIT;
 }
@@ -560,7 +575,7 @@ function tdraw(x, pw) {
   if (grow < 1) { OV.until = Math.max(OV.until, TT0 + 560); over(); }
   const st = TR.state;
   if (st && st.state === "FORMING") {          // the setup is ready: show where it would trigger
-    [[st.trigger, CV("--x-2563eb"), `BUY ABOVE ${st.trigger} · ${st.dist_pct}% away`], [st.stop, CV("--x-dc2626"), `STOP ${st.stop}`], [st.target, CV("--x-16a34a"), `TARGET ${st.target} (3R)`]].forEach(([p, col, lab]) => {
+    [[st.trigger, CV("--x-2563eb"), `BUY ABOVE ${st.trigger} · ${st.dist_pct}% away`], [st.stop, CV("--x-dc2626"), `STOP ${st.stop}`], [st.target, CV("--x-16a34a"), `TARGET ${st.target}`]].filter(q => q[0] != null).forEach(([p, col, lab]) => {
       const y = KC.y(p); if (y == null) return;
       x.setLineDash([6, 4]); x.strokeStyle = col; x.lineWidth = 1.2; x.beginPath(); x.moveTo(pw * .55, y); x.lineTo(pw, y); x.stroke(); x.setLineDash([]);
       x.font = "700 10px JetBrains Mono, monospace"; const w = x.measureText(lab).width + 10;
@@ -573,6 +588,7 @@ function tdraw(x, pw) {
     let a = KC.x(t.t_in), b = open ? pw - 2 : KC.x(t.t_out);
     if (t.status === "SIGNAL") { const xl = KC.x(MD.candles.at(-1).time); a = xl != null ? Math.min(xl + 6, pw - 70) : pw - 70; }
     if (a == null || b == null) return;
+    if (b < 0 || a > pw) return;                   // off the screen: its label would pile up at the edge
     b = a + Math.max(open ? 60 : 16, b - a) * ease;
     const yE = KC.y(t.p_in), yS = KC.y(t.stop), yT = t.target != null ? KC.y(t.target) : null;
     if (yE == null || yS == null) return;
@@ -586,7 +602,7 @@ function tdraw(x, pw) {
       if (yX != null) { x.setLineDash([3, 3]); x.strokeStyle = t.R > 0 ? CV("--x-15803d") : CV("--x-b91c1c"); x.beginPath(); x.moveTo(a, yE); x.lineTo(b, yX); x.stroke(); x.setLineDash([]);
         x.fillStyle = x.strokeStyle; x.beginPath(); x.arc(b, yX, 3, 0, 7); x.fill(); }
     }
-    const lab = open ? `${t.status === "SIGNAL" ? "SIGNAL" : "LIVE"} ${t.side > 0 ? "LONG" : "SHORT"} · SL ${t.stop}${t.target ? " · T " + t.target : ""}` : `${t.side > 0 ? "LONG" : "SHORT"} ${t.R > 0 ? "+" : ""}${t.R}R${t.pct != null ? " · " + (t.pct > 0 ? "+" : "") + t.pct + "%" : ""}`;
+    const lab = open ? `${t.status === "SIGNAL" ? "SIGNAL" : "LIVE"} ${t.side > 0 ? "LONG" : "SHORT"} · SL ${t.trail ?? t.stop}${t.target ? " · T " + t.target : ""}` : `${t.side > 0 ? "LONG" : "SHORT"} ${t.R > 0 ? "+" : ""}${t.R}R${t.pct != null ? " · " + (t.pct > 0 ? "+" : "") + t.pct + "%" : ""}`;
     x.font = "700 10px JetBrains Mono, monospace";
     const w = x.measureText(lab).width + 10, top = Math.max(16, Math.min(yE, yS, yT ?? yE) - 4), lx = Math.max(2, Math.min(a, pw - w - 4));
     x.fillStyle = open ? CV("--x-2563eb") : t.R > 0 ? CV("--x-16a34a") : CV("--x-dc2626");
@@ -594,7 +610,7 @@ function tdraw(x, pw) {
     x.fillStyle = CV("--x-ffffff"); x.textBaseline = "middle"; x.fillText(lab, lx + 5, top - 7);
     if (open) {                // price tags on the live box: target, entry, stop
       x.font = "700 9.5px JetBrains Mono, monospace";
-      [[yT, "T " + t.target, CV("--x-15803d")], [yE, "E " + t.p_in, CV("--x-334155")], [yS, "SL " + t.stop, CV("--x-b91c1c")]].forEach(([y, s, col]) => {
+      [[yT, "T " + t.target, CV("--x-15803d")], [yE, "E " + t.p_in, CV("--x-334155")], [yS, "SL " + (t.trail ?? t.stop), CV("--x-b91c1c")]].forEach(([y, s, col]) => {
         if (y == null) return; const tw = x.measureText(s).width + 8, tx = Math.max(a + 2, b - tw - 2);
         x.fillStyle = "rgba(255,255,255,.9)"; x.fillRect(tx, y - 7, tw, 13); x.fillStyle = col; x.fillText(s, tx + 4, y); });
     }
@@ -608,14 +624,15 @@ function rrbar(entry, stop, target) {
   return `<div class="rr"><i style="width:${risk / tot * 100}%;background:var(--x-dc2626)"></i><i style="width:${rew / tot * 100}%;background:var(--x-16a34a)"></i></div>
     <div class="rrl"><span class="down">Risk ₹${risk.toFixed(2)} (${(risk / entry * 100).toFixed(1)}%)</span><b>1 : ${(rew / risk).toFixed(1)}</b><span class="up">Reward ₹${rew.toFixed(2)} (${(rew / entry * 100).toFixed(1)}%)</span></div>`;
 }
+const tgtText = st => st.target != null ? `Target ₹${st.target}` : "no fixed target: the stop follows the price";
 function tstate(st) {
   if (!st) return "";
   const ok = (b, t) => `<span class="${b ? "up" : "down"}">${b ? "✓" : "✗"} ${t}</span>`;
   const mk = st.mkt_up ? '<span class="up">Market filter ON</span>' : '<span class="down">Market filter OFF (Nifty under 200-DMA): wait</span>';
   if (st.state === "FORMING") return `<div class="st forming"><b>SETUP READY · waiting for the trigger</b><div>Buy above <b>₹${st.trigger}</b> (${st.dist_pct}% away) on volume ≥ 1.3× average</div>
-    <div>Stop ₹${st.stop} · Target ₹${st.target}</div>${rrbar(st.trigger, st.stop, st.target)}<div style="margin-top:3px">${mk}</div></div>`;
-  if (st.state === "SIGNAL") return `<div class="st sig"><b>TRIGGERED at the last close · buy at the next open</b><div>~₹${st.p_in} · Stop ₹${st.stop} · Target ₹${st.target}</div>${rrbar(st.p_in, st.stop, st.target)}<div style="margin-top:3px">${mk}</div></div>`;
-  if (st.state === "OPEN") return `<div class="st open"><b>OPEN TRADE</b><div>Entry ₹${st.p_in} · Stop ₹${st.stop} · Target ₹${st.target}</div>${rrbar(st.p_in, st.stop, st.target)}</div>`;
+    <div>Stop ₹${st.stop} · ${tgtText(st)}</div>${rrbar(st.trigger, st.stop, st.target)}<div style="margin-top:3px">${mk}</div></div>`;
+  if (st.state === "SIGNAL") return `<div class="st sig"><b>TRIGGERED at the last close · buy at the next open</b><div>~₹${st.p_in} · Stop ₹${st.stop} · ${tgtText(st)}</div>${rrbar(st.p_in, st.stop, st.target)}<div style="margin-top:3px">${mk}</div></div>`;
+  if (st.state === "OPEN") return `<div class="st open"><b>OPEN TRADE</b><div>Entry ₹${st.p_in} · Stop ₹${st.trail ?? st.stop} · ${tgtText(st)}</div>${st.trail_note ? `<div class="muted">${esc(st.trail_note)}</div>` : ""}${st.trail_out ? `<div><b>${esc(st.trail_out)}</b></div>` : ""}${rrbar(st.p_in, st.stop, st.target)}</div>`;
   return `<div class="st none"><b>No setup right now</b><div class="chk">${ok(st.trend, "Uptrend (200/50/20)")}${ok(st.near_high, `Near 52-week high (${st.from_high}%)`)}${ok(st.tight, "Tight 10-day base")}</div><div>${mk}</div></div>`;
 }
 function tpanel() {
@@ -632,11 +649,11 @@ function tpanel() {
   const s = TR.summary || {}, list = TR.trades.map((t, i) => [t, i]).reverse();
   const tm = t => new Date(t * 1000).toLocaleString("en-IN", TR.swing ? {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "2-digit"} : {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"});
   const hold = TR.days_held && TR.days_held.length ? Math.round(TR.days_held.reduce((a, b) => a + b, 0) / TR.days_held.length) : null;
-  el.innerHTML = head + `<div class="tn">${TR.candidate ? "★ " : ""}${esc(TR.strat)} <span class="muted">· ${TR.swing ? "exit " + esc(TR.exit_name) : ({rr15: "target 1.5R", rr2: "target 2R", rr3: "target 3R", trail: "trailing stop", eod: "hold to 15:15"})[TR.exit]}</span></div>
+  el.innerHTML = head + `<div class="tn">${TR.candidate ? "★ " : ""}${esc(TR.strat)} <span class="muted">· ${TR.swing ? "exit " + esc(TR.exit_name) : ({rr15: "target 1.5R", rr2: "target 2R", rr3: "target 3R", smart: "smart trailing stop", trail: "2.5-ATR trailing stop", eod: "hold to 15:15"})[TR.exit]}</span></div>
     ${TR.swing ? tstate(TR.state) : ""}
     <div class="ts"><div>Trades<b>${s.n || 0}</b></div><div>Win rate<b>${s.win != null ? s.win + "%" : "–"}</b></div><div>Net<b class="${(s.totR || 0) >= 0 ? "up" : "down"}">${(s.totR || 0) > 0 ? "+" : ""}${s.totR || 0}R</b></div>
       ${TR.swing ? `<div>Sum of trades<b class="${(s.pct || 0) >= 0 ? "up" : "down"}">${(s.pct || 0) > 0 ? "+" : ""}${s.pct || 0}%</b></div><div>Avg / trade<b class="${(s.avgR || 0) >= 0 ? "up" : "down"}">${s.avgR != null ? (s.avgR > 0 ? "+" : "") + s.avgR + "R" : "–"}</b></div><div>Avg hold<b>${hold != null ? hold + "d" : "–"}</b></div>` : ""}</div>
-    <div class="tl">${list.map(([t, i]) => `<div class="tr ${t.status !== "CLOSED" ? "live" : ""}" data-i="${i}"><span>${tm(t.t_in)} <b class="${t.side > 0 ? "up" : "down"}">${t.side > 0 ? "LONG" : "SHORT"}</b></span><span>${t.status === "CLOSED" ? `${t.p_in} → ${t.p_out} <b class="${t.R > 0 ? "up" : "down"}">${t.R > 0 ? "+" : ""}${t.R}R${t.pct != null ? ` ${t.pct > 0 ? "+" : ""}${t.pct}%` : ""}</b>` : `<b style="color:var(--x-2563eb)">${t.status}</b> ${t.p_in} · SL ${t.stop}`}</span></div>`).join("") || '<div class="muted" style="font-size:12px;margin:4px 0">No trades for this strategy in the history.</div>'}</div>
+    <div class="tl">${list.map(([t, i]) => `<div class="tr ${t.status !== "CLOSED" ? "live" : ""}" data-i="${i}"><span>${tm(t.t_in)} <b class="${t.side > 0 ? "up" : "down"}">${t.side > 0 ? "LONG" : "SHORT"}</b></span><span>${t.status === "CLOSED" ? `${t.p_in} → ${t.p_out} <b class="${t.R > 0 ? "up" : "down"}">${t.R > 0 ? "+" : ""}${t.R}R${t.pct != null ? ` ${t.pct > 0 ? "+" : ""}${t.pct}%` : ""}</b>` : `<b style="color:var(--x-2563eb)">${t.status}</b> ${t.p_in} · SL ${t.trail ?? t.stop}`}</span></div>`).join("") || '<div class="muted" style="font-size:12px;margin:4px 0">No trades for this strategy in the history.</div>'}</div>
     ${TR.swing ? `<div class="warn" style="background:var(--x-e8f6ee);color:var(--x-17603a)">Backtest of fixed rules on your own data, after delivery costs. Past results do not predict future returns. Not a recommendation: decide for yourself.</div>` : `<div class="warn">Nifty intraday: paper trading only. It was about break-even over 3 years after costs.</div>`}`;
   el.querySelectorAll(".tr").forEach(r => {
     const t = TR.trades[+r.dataset.i];
@@ -665,20 +682,20 @@ async function rload() {
 }
 function ring(score, grade) {
   const c = 2 * Math.PI * 34, col = score >= 75 ? CV("--x-16a34a") : score >= 62 ? CV("--x-65a30d") : score >= 48 ? CV("--x-d97706") : score >= 35 ? CV("--x-ea580c") : CV("--x-dc2626");
-  return `<svg viewBox="0 0 84 84" class="rp-ring"><circle cx="42" cy="42" r="34" fill="none" stroke=CV("--x-eef1f5") stroke-width="8"/>
+  return `<svg viewBox="0 0 84 84" class="rp-ring"><circle cx="42" cy="42" r="34" fill="none" stroke="${CV("--x-eef1f5")}" stroke-width="8"/>
     <circle cx="42" cy="42" r="34" fill="none" stroke="${col}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${c}" transform="rotate(-90 42 42)" style="--to:${c * (1 - (score || 0) / 100)}" class="rp-arc"/>
     <text x="42" y="44" text-anchor="middle" font-size="22" font-weight="800" fill="${col}" font-family="Inter">${score ?? "–"}</text>
-    <text x="42" y="58" text-anchor="middle" font-size="8.5" font-weight="700" fill=CV("--x-6b7385") font-family="Inter">OUT OF 100</text></svg>
+    <text x="42" y="58" text-anchor="middle" font-size="8.5" font-weight="700" fill="${CV("--x-6b7385")}" font-family="Inter">OUT OF 100</text></svg>
     <div class="rp-grade" style="color:${col}">${esc(grade || "")}</div>`;
 }
 function qchart(rs) {
   if (!rs.length) return '<div class="muted">No quarterly results filed with NSE.</div>';
   const W = 320, H = 120, n = rs.length, bw = W / n, mx = Math.max(...rs.map(x => x.income || 0), 1), pm = Math.max(...rs.map(x => Math.abs(x.profit || 0)), 1);
-  const bars = rs.map((x, i) => { const h = (x.income || 0) / mx * (H - 38); return `<rect x="${i * bw + bw * .16}" y="${H - 18 - h}" width="${bw * .68}" height="${h}" rx="2" fill=CV("--x-dbe5f7") class="rp-bar" style="animation-delay:${i * .05}s"><title>${x.label}: income ₹${rf(x.income)} cr</title></rect>`; }).join("");
+  const bars = rs.map((x, i) => { const h = (x.income || 0) / mx * (H - 38); return `<rect x="${i * bw + bw * .16}" y="${H - 18 - h}" width="${bw * .68}" height="${h}" rx="2" fill="${CV("--x-dbe5f7")}" class="rp-bar" style="animation-delay:${i * .05}s"><title>${x.label}: income ₹${rf(x.income)} cr</title></rect>`; }).join("");
   const pts = rs.map((x, i) => x.profit == null ? null : [i * bw + bw / 2, H - 18 - (x.profit > 0 ? x.profit / pm * (H - 46) : 0) - 4, x]).filter(Boolean);
-  const line = pts.length > 1 ? `<polyline points="${pts.map(p => p[0] + "," + p[1]).join(" ")}" fill="none" stroke=CV("--x-16a34a") stroke-width="2" class="rp-line"/>` : "";
+  const line = pts.length > 1 ? `<polyline points="${pts.map(p => p[0] + "," + p[1]).join(" ")}" fill="none" stroke="${CV("--x-16a34a")}" stroke-width="2" class="rp-line"/>` : "";
   const dots = pts.map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="3.2" fill="${r.profit >= 0 ? CV("--x-16a34a") : CV("--x-dc2626")}"><title>${r.label}: profit ₹${rf(r.profit)} cr</title></circle>`).join("");
-  const labs = rs.map((x, i) => `<text x="${i * bw + bw / 2}" y="${H - 5}" text-anchor="middle" font-size="9" fill=CV("--x-8a93a6")>${x.label}</text>`).join("");
+  const labs = rs.map((x, i) => `<text x="${i * bw + bw / 2}" y="${H - 5}" text-anchor="middle" font-size="9" fill="${CV("--x-8a93a6")}">${x.label}</text>`).join("");
   return `<svg viewBox="0 0 ${W} ${H}" class="rp-q">${bars}${line}${dots}${labs}</svg><div class="rp-leg"><i style="background:var(--x-dbe5f7)"></i>Income (bars) <i style="background:var(--x-16a34a);height:3px"></i>Profit (line) · ₹ crore, from NSE filings</div>`;
 }
 function rdraw() {
@@ -735,6 +752,7 @@ function rdraw() {
 }
 
 </script>
+<script src="/studies.js"></script>
 <script src="/stockwin.js"></script>
 </body>
 </html>

@@ -153,3 +153,39 @@ def session_minutes(idx):
 def minute_now():
     t = now_ist()
     return t.hour * 60 + t.minute - 555
+
+
+def prev_close(when, *daily):
+    """The close of the last session before the day of `when` (seconds, or a timestamp), from the first of these daily
+    tables that has one. Yahoo's own chartPreviousClose is the close before the whole range asked for: on a five-year
+    chart that is a price from five years ago."""
+    import pandas as pd
+    if when is None or when != when:
+        return None
+    t = pd.Timestamp(when, unit="s", tz="UTC") if isinstance(when, (int, float)) else pd.Timestamp(when)
+    day = (t.tz_localize(IST) if t.tzinfo is None else t.tz_convert(IST)).date()
+    for d in daily:
+        if d is None or not len(d):
+            continue
+        ix = d.index.tz_localize(IST) if d.index.tz is None else d.index.tz_convert(IST)
+        c = d["close"][ix.date < day].dropna()
+        if len(c) and (day - (ix[ix.date < day][-1]).date()).days <= 12:          # an old file is not yesterday
+            return float(c.iloc[-1])
+    return None
+
+
+def fair_base(ltp, *bases, limit=0.30):
+    """The first of these base prices (yesterday's close, or today's open, from several sources) that the last price
+    can honestly be measured from. On the day of a split or bonus one source still sends the price from before it, and
+    the stock would show -80% or -95%. A base more than 30% away counts only when a second source agrees with it.
+    None when no base can be trusted."""
+    ok = [float(b) for b in bases if b and b == b and b > 0]
+    if not ltp or not ok:
+        return None
+    for b in ok:
+        if abs(ltp / b - 1) <= limit:
+            return b
+    for i, a in enumerate(ok):
+        if any(abs(a / b - 1) <= 0.03 for b in ok[i + 1:]):
+            return a
+    return None

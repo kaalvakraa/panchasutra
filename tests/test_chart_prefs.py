@@ -20,22 +20,41 @@ def prefs(monkeypatch, tmp_path):
     return tmp_path / "chart_prefs.json"
 
 
+EMPTY = {"layers": [], "pine": [], "studies": [], "defaults": {}, "pine_set": {}, "type": "candle_solid"}
+RSI = {"id": "s1", "kind": "RSI", "inputs": {"len": 21, "src": "hl2"}, "style": {"rsi": {"on": True, "c": ["#aa00ff"], "op": 60, "w": 3, "line": "dotted"}, "hi": {"v": 75}},
+       "precision": 1, "spans": ["days", "weeks"], "hidden": False, "label": True, "values": False}
+
+
 def test_a_chart_starts_with_nothing_on_and_then_remembers(prefs):
-    assert API.get("/api/ps/chart/prefs", {}) == {"layers": [], "pine": [], "ind": {}, "type": "candle_solid", "saved": False}
+    assert API.get("/api/ps/chart/prefs", {}) == {**EMPTY, "saved": False}
     assert API.post("/api/ps/chart/prefs", {"layers": ["vwap", "ob"]})["layers"] == ["ob", "vwap"]
     r = API.post("/api/ps/chart/prefs", {"pine": [3, 1, 3]})                    # only what is named changes
     assert r["ok"] and r["layers"] == ["ob", "vwap"] and r["pine"] == [3, 1]
-    r = API.post("/api/ps/chart/prefs", {"ind": {"RSI": [14], "BOLL": [20, 2.5]}, "type": "ohlc"})
-    assert API.get("/api/ps/chart/prefs", {}) == {"layers": ["ob", "vwap"], "pine": [3, 1], "ind": {"RSI": [14], "BOLL": [20, 2.5]}, "type": "ohlc", "saved": True}
+    two = [RSI, {"id": "s2", "kind": "RSI", "inputs": {}, "style": {}}]              # the same indicator twice, each its own way
+    API.post("/api/ps/chart/prefs", {"studies": two, "type": "ohlc"})
+    API.post("/api/ps/chart/prefs", {"defaults": {"RSI": {"inputs": {"len": 9}, "style": {}}}, "pine_set": {"3": {"inputs": {"Fast EMA": 5}, "style": {}, "hidden": True}}})
+    assert API.get("/api/ps/chart/prefs", {}) == {"layers": ["ob", "vwap"], "pine": [3, 1], "studies": two, "defaults": {"RSI": {"inputs": {"len": 9}, "style": {}}},
+                                                  "pine_set": {"3": {"inputs": {"Fast EMA": 5}, "style": {}, "hidden": True}}, "type": "ohlc", "saved": True}
 
 
-@pytest.mark.parametrize("bad", [{"layers": ["nosuch"]}, {"layers": "ob"}, {"pine": ["1"]}, {"pine": [True]}, {"pine": 3}, {"ind": ["RSI"]}, {"ind": {"rsi": [14]}},
-                                 {"ind": {"RSI": []}}, {"ind": {"RSI": [0]}}, {"ind": {"RSI": ["14"]}}, {"ind": {"RSI": [float("nan")]}}, {"type": "pie"}])
+def test_indicators_of_an_earlier_version_are_kept(prefs):
+    prefs.write_text(json.dumps({"layers": [], "pine": [], "ind": {"MA": [20, 50], "BOLL": [20, 2.5], "RSI": [14]}, "type": "area"}), encoding="utf-8")
+    assert [(s["kind"], s["inputs"]) for s in CP.load()["studies"]] == [("SMA", {"len": 20}), ("SMA", {"len": 50}), ("BOLL", {"len": 20, "mult": 2.5}), ("RSI", {"len": 14})]
+
+
+def test_parts_of_a_style_that_make_no_sense_are_left_out(prefs):
+    s = CP.save({"studies": [{"id": "a", "kind": "SMA", "inputs": {"len": 5, "x": [1], "y": float("nan")},
+                              "style": {"ma": {"c": ["red;}", "#00FF00"], "op": 400, "w": 2, "line": "wavy"}, "z": 3}, "precision": 99, "spans": ["days", "never"]}]})["studies"][0]
+    assert s == {"id": "a", "kind": "SMA", "inputs": {"len": 5}, "style": {"ma": {"c": [None, "#00FF00"], "w": 2}}, "spans": ["days"]}
+
+
+@pytest.mark.parametrize("bad", [{"layers": ["nosuch"]}, {"layers": "ob"}, {"pine": ["1"]}, {"pine": [True]}, {"pine": 3}, {"studies": {"RSI": 1}}, {"studies": [{"id": "s1", "kind": "rsi"}]},
+                                 {"studies": [{"kind": "RSI"}]}, {"studies": [RSI, RSI]}, {"defaults": {"no way": {}}}, {"pine_set": {"x": {}}}, {"type": "pie"}])
 def test_wrong_choices_are_refused_and_change_nothing(prefs, bad):
     CP.save({"layers": ["fvg"], "pine": [2]})
     with pytest.raises(ValueError):
         API.post("/api/ps/chart/prefs", bad)
-    assert CP.load() == {"layers": ["fvg"], "pine": [2], "ind": {}, "type": "candle_solid", "saved": True}
+    assert CP.load() == {**EMPTY, "layers": ["fvg"], "pine": [2], "saved": True}
 
 
 def test_a_damaged_file_is_an_empty_choice_not_an_error(prefs):

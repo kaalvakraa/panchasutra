@@ -11,6 +11,7 @@ import 'first_run.dart';
 import 'screens/connectors.dart';
 import 'screens/filters.dart';
 import 'screens/market_lab.dart';
+import 'screens/models.dart';
 import 'screens/paper.dart';
 import 'screens/scan.dart';
 import 'screens/score.dart';
@@ -102,7 +103,9 @@ class _StartUpState extends State<StartUp> {
     super.initState();
     _life = AppLifecycleListener(
       onExitRequested: () async {
-        app?.engine.stop();
+        // Windows asks this before the window closes, also when it only goes to the tray (tray.dart decides that, and
+        // stops the scanner itself when the app really quits)
+        if (!(tray?.decides ?? false)) app?.engine.stop();
         return AppExitResponse.exit;
       },
     );
@@ -185,7 +188,10 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> {
   // New installs open on Top 10 (Market Lab, the heaviest screen, is one click away); an existing install keeps the
   // section it was on, which was Market Lab when it never changed it.
-  int tab = (UiState.get<int>('tab') ?? (UiState.get<bool>('setup_done') == true ? 0 : 1)).clamp(0, 8);
+  int tab = (UiState.get<int>('tab') ?? (UiState.get<bool>('setup_done') == true ? 0 : 1)).clamp(0, 9);
+
+  /// The side bar's order. Sections keep their numbers (saved state, Ctrl+number); AI models, added later, is 9.
+  static const _order = [0, 1, 2, 3, 9, 4, 5, 6, 7, 8];
 
   static const _dests = [
     NavigationRailDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: Text('Market Lab')),
@@ -197,6 +203,7 @@ class _ShellState extends State<Shell> {
     NavigationRailDestination(icon: Icon(Icons.hub_outlined), selectedIcon: Icon(Icons.hub), label: Text('Connectors')),
     NavigationRailDestination(icon: Icon(Icons.health_and_safety_outlined), selectedIcon: Icon(Icons.health_and_safety), label: Text('Health')),
     NavigationRailDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: Text('Settings')),
+    NavigationRailDestination(icon: Icon(Icons.psychology_outlined), selectedIcon: Icon(Icons.psychology), label: Text('AI models')),
   ];
 
   @override
@@ -262,12 +269,13 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
-    // Each section is built once and kept, so switching between them is instant. Ctrl+1 to Ctrl+9 jump to a section.
+    // Each section is built once and kept, so switching between them is instant. Ctrl+1 to Ctrl+9 (and Ctrl+0) jump to a section.
     // Page Up, Page Down, Home, End and the arrows scroll the list under the mouse (or the section's main list)
     // when nothing that takes keys (a text box, the Top 10 list) has them.
     return CallbackShortcuts(
       bindings: {
         for (var i = 0; i < _dests.length && i < 9; i++) SingleActivator(LogicalKeyboardKey(LogicalKeyboardKey.digit1.keyId + i), control: true): () => _go(i),
+        const SingleActivator(LogicalKeyboardKey.digit0, control: true): () => _go(9),
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): () => showStockSearch(context),
       },
       child: Focus(
@@ -295,7 +303,7 @@ class _ShellState extends State<Shell> {
                           constraints: BoxConstraints(minHeight: box.maxHeight),
                           child: IntrinsicHeight(
                             child: NavigationRail(
-                              selectedIndex: tab,
+                              selectedIndex: _order.indexOf(tab),
                               labelType: NavigationRailLabelType.all,
                               minWidth: 84,
                               groupAlignment: -1,
@@ -303,8 +311,8 @@ class _ShellState extends State<Shell> {
                                 padding: EdgeInsets.only(top: Gap.sm, bottom: Gap.md),
                                 child: _Brand(),
                               ),
-                              onDestinationSelected: _go,
-                              destinations: _dests,
+                              onDestinationSelected: (i) => _go(_order[i]),
+                              destinations: [for (final i in _order) _dests[i]],
                             ),
                           ),
                         ),
@@ -329,6 +337,7 @@ class _ShellState extends State<Shell> {
                                   ConnectorsScreen(),
                                   HealthScreen(),
                                   SettingsScreen(),
+                                  ModelsScreen(),
                                 ].indexed)
                                   // a hidden section neither paints nor ticks its animations
                                   TickerMode(

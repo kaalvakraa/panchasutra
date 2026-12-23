@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from . import bars as B
+from . import trail as T
 from .features import ema, rma, shift, supertrend
 
 # Delivery (CNC) round trip, as a fraction: STT 0.1% on buy and on sell, stamp 0.015% on the buy, NSE txn
@@ -216,7 +217,8 @@ STRATS = {
     "Hammer @MA": (s_hammer, "trend"), "Pocket pivot": (s_pocket, "trend"), "Earnings-style gap & go": (s_gap_go, "trend"),
     "VCP tightening break": (s_vcp, "trend"), "RS leader dip-buy": (s_rs_leader, "trend"),
 }
-EXITS = ["trail3", "ema20", "rr2_20", "rr3_40", "time5", "time10", "mr5"]
+EXITS = ["smart", "trail3", "ema20", "rr2_20", "rr3_40", "time5", "time10", "mr5"]
+MAX_DAYS = {"smart": 120, "rr2_20": 20, "rr3_40": 40, "time5": 5, "time10": 10, "mr5": 10, "trail3": 120, "ema20": 120}
 
 
 def follow(f, ie, stop, mode):
@@ -226,7 +228,10 @@ def follow(f, ie, stop, mode):
     r = e - stop
     n = f["n"]
     tgt = {"rr2_20": e + 2 * r, "rr3_40": e + 3 * r}.get(mode)
-    maxd = {"rr2_20": 20, "rr3_40": 40, "time5": 5, "time10": 10, "mr5": 10, "trail3": 120, "ema20": 120}[mode]
+    maxd = MAX_DAYS[mode]
+    if mode == "smart":                         # the app's smart trailing stop (lab/trail.py)
+        j, px, _, _ = T.follow(o, h, l, c, atr, ie, stop, 1, ie + maxd - 1, COST)
+        return j, px
     st, peak = stop, e
     for j in range(ie, min(n, ie + maxd)):
         if j > ie and o[j] <= st:
@@ -286,6 +291,7 @@ def run_symbol(sym, nifty, start=260):
 
 COLS = ["sym", "strat", "exit", "d_in", "d_out", "days", "gross", "net", "R", "risk", "mkt_up", "rs63", "roc126", "val_cr"]
 _N = {}
+PROGRESS = {"done": 0, "total": 0}
 
 
 def _work(sym):
@@ -300,12 +306,15 @@ def run_all(procs=7):
     _N["n"] = nifty_table()
     syms = [p.stem for p in sorted((B.ROOT / "1d").glob("*.pkl")) if p.stem not in SKIP]
     out = []
-    if "fork" in mp.get_all_start_methods():
+    if "fork" in mp.get_all_start_methods() and procs > 1:
         with mp.get_context("fork").Pool(procs) as pool:
             for rows in pool.imap_unordered(_work, syms, chunksize=4):
                 out.extend(rows)
     else:                                  # Windows: one process (slower, same result)
-        for s in syms:
+        from ps import cpu
+        for k, s in enumerate(syms):
+            cpu.gate()                     # inside the app: gives way to scans and to you
+            PROGRESS.update(done=k, total=len(syms))
             out.extend(_work(s))
     t = pd.DataFrame(out, columns=COLS)
     t.to_pickle(B.ROOT.parent / "swing_trades.pkl")

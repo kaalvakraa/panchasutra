@@ -31,6 +31,7 @@ import threading
 import time
 import urllib.parse
 
+from lab import trail as TRAIL
 from sm import market as M
 
 from . import costs as COST
@@ -50,7 +51,7 @@ _LOOP = {"thread": None, "last_yahoo": {}, "restream_at": 0.0, "reconnect_at": 0
 SQUARE_OFF = (15, 20)          # intraday trades close at 15:20 IST
 YAHOO_EVERY = 15.0            # seconds between delayed quotes of one stock
 SYMBOL = re.compile(r"^[A-Z0-9][A-Z0-9&_-]{0,24}$")
-DEFAULTS = {"capital": 100000.0, "risk_pct": 1.0, "costs": True, "slippage": "auto", "intraday_cutoff": "15:15",
+DEFAULTS = {"capital": 100000.0, "risk_pct": 1.0, "costs": True, "slippage": "auto", "trail": "smart", "intraday_cutoff": "15:15",
             "max_position_pct": 20.0, "capital_set": False}
 POLLED_MAX_AGE = 60.0         # a polled price may fill an order while it is at most this old
 WAIT_LIVE = "waiting for a live price"
@@ -283,6 +284,10 @@ def set_settings(body):
             if body["slippage"] not in ("auto", "off"):
                 raise ValueError("slippage must be auto or off.")
             s["slippage"] = body["slippage"]
+        if "trail" in body:
+            if body["trail"] not in ("smart", "off"):
+                raise ValueError("trail must be smart or off.")
+            s["trail"] = body["trail"]
         if "intraday_cutoff" in body:
             v = str(body["intraday_cutoff"]).strip()
             try:
@@ -299,7 +304,7 @@ def set_settings(body):
             s["max_position_pct"] = mp
         if "capital" in body:
             s["capital_set"] = True
-        _event(None, "settings", **{k: body[k] for k in ("capital", "risk_pct", "costs", "slippage", "intraday_cutoff", "max_position_pct")
+        _event(None, "settings", **{k: body[k] for k in ("capital", "risk_pct", "costs", "slippage", "trail", "intraday_cutoff", "max_position_pct")
                                     if k in body})
         _save()
         return dict(s)
@@ -572,6 +577,10 @@ def place(body):
         if now.hour * 60 + now.minute >= cut:
             raise ValueError(f"No new intraday paper trades after {cut // 60:02d}:{cut % 60:02d}: intraday trades close at 15:20, "
                              "too soon to judge. Place a delivery trade, or wait for tomorrow.")
+    trail = body.get("trail", settings().get("trail") != "off")
+    if not isinstance(trail, bool):
+        raise ValueError("trail must be true or false.")
+    atr = _atr_for(sym, product) if trail else None
     source = "suggested" if body.get("source") == "suggested" else "manual"
     origin = str(body.get("origin") or "")[:80]
     slip, basis = _slippage_for(sym)
@@ -580,11 +589,11 @@ def place(body):
         t = {"id": d["next_id"], "symbol": sym, "side": side, "qty": qty, "product": product, "price": price, "stop": stop,
              "target": target, "source": source, "origin": origin, "created": _iso(), "status": "pending",
              "dir": None if price is None else ("up" if price > q["ltp"] else "down"),
-             "slippage_pct": slip, "slippage_basis": basis}
+             "slippage_pct": slip, "slippage_basis": basis, "trail": trail, "atr": atr}
         d["next_id"] += 1
         d["trades"].append(t)
         _event(t, "order", symbol=sym, side=side, qty=qty, product=product, price=price, stop=stop, target=target,
-               source=source, origin=origin, quote=round(q["ltp"], 2), quote_src=q.get("src"))
+               trail=trail, source=source, origin=origin, quote=round(q["ltp"], 2), quote_src=q.get("src"))
         if price is None:
             fq = fresh_quote(sym) if M.market_status() == "open" else None      # no fills while the market is shut
             if fq is not None:
@@ -598,6 +607,52 @@ def place(body):
     _make_live(sym)
     _ensure_loop()
     return trade_view(t)
+
+
+def _atr_for(sym, product):
+    """How far the stock usually moves in one candle (ATR 14): of the day for delivery, of 15 minutes for intraday."""
+    try:
+        from . import plan as PLAN
+        b = PLAN._bars(sym, "d" if product == "delivery" else "m15")
+        a = float(b["atr"]) if b and b.get("atr") else None
+        return round(a, 4) if a and a == a and a > 0 else None
+    except Exception:
+        return None
+
+
+def _start_trail(t):
+    """The trade's first risk, once it is filled: what the smart trailing stop measures from (lab/trail.py)."""
+    px, buy = t["fill_price"], t["side"] == "buy"
+    stop = t.get("stop")
+    if stop is not None and ((buy and stop < px) or (not buy and stop > px)):
+        risk = abs(px - stop)
+    else:
+        risk = 1.5 * t["atr"] if t.get("atr") else px * 0.015
+    t["trail_from"] = {"entry": px, "risk": round(risk, 4), "best": px, "atr": t.get("atr") or round(risk / 1.5, 4), "first_stop": stop}
+
+
+def _trail(t, lo, hi):
+    """Move the stop after a check in which the price covered lo to hi. Returns True when the stop moved."""
+    if not t.get("trail"):
+        return False
+    if not t.get("trail_from"):
+        _start_trail(t)
+    f = t["trail_from"]
+    buy = t["side"] == "buy"
+    f["best"] = max(f["best"], hi) if buy else min(f["best"], lo)
+    sgn = 1 if buy else -1
+    cost = 2 * float(t.get("slippage_pct") or 0) / 100 + (0.0022 if t["product"] == "delivery" else 0.0006)
+    new = TRAIL.move(sgn, f["entry"], f["risk"], t.get("stop"), f["best"], f["atr"], cost)
+    if new is None:
+        return False
+    new = round(round(new / 0.05) * 0.05, 2)
+    old = t.get("stop")
+    # moved in steps of a tenth of an ATR, so the journal stays readable
+    if old is not None and sgn * (new - old) < max(0.05, 0.1 * f["atr"]):
+        return False
+    t["stop"], f["moved"] = new, True
+    _event(t, "trailed", stop=new, was=old, best=round(f["best"], 2))
+    return True
 
 
 def _slippage_for(sym):
@@ -630,6 +685,8 @@ def _fill(t, px, q, kind):
         return
     t.update(status="open", fill_price=round(px, 2), fill_time=_iso(), fill_src=q.get("src"), fill_kind=kind)
     t.pop("wait", None)
+    if t.get("trail"):
+        _start_trail(t)
     if q.get("src") == "polled":
         t["note"] = "Polled fill: a price asked from your broker, at most a minute old."
     _event(t, "filled", price=t["fill_price"], how=kind, src=q.get("src"), slippage_pct=t.get("slippage_pct") if slipped else 0)
@@ -741,6 +798,12 @@ def modify(body):
             if v != t.get(k):                        # the edit box always sends both levels: only a changed one is checked
                 new[k] = v
         if not new:
+            if isinstance(body.get("trail"), bool) and body["trail"] != bool(t.get("trail")):
+                t["trail"] = body["trail"]
+                if t["trail"] and not t.get("atr"):
+                    t["atr"] = _atr_for(t["symbol"], t["product"])
+                _event(t, "changed", trail=t["trail"])
+                _save()
             return trade_view(t)
         at = {**{k: t.get(k) for k in ("stop", "target", "price")}, **new}
         q = quote(t["symbol"]) or {}
@@ -754,6 +817,10 @@ def modify(body):
         if wrong == "target":
             raise ValueError(f"The target must be above the {word} for a buy, and below it for a sell.")
         t.update(new)
+        if isinstance(body.get("trail"), bool):
+            t["trail"] = body["trail"]
+        if is_open and "stop" in new and t.get("trail_from"):
+            t["trail_from"]["moved"] = False         # your own stop from here, until the trail moves it on
         if "price" in new and q.get("ltp"):           # which way the price must now go to reach the order
             t["dir"] = "up" if new["price"] > q["ltp"] else "down"
         _event(t, "changed", **new)
@@ -980,8 +1047,9 @@ def step(now_ist=None):
                 continue
             stop_hit = stop is not None and ((buy and lo <= stop) or (not buy and hi >= stop))
             target_hit = target is not None and ((buy and hi >= target) or (not buy and lo <= target))
+            trailed = (t.get("trail_from") or {}).get("moved")
             if stop_hit:
-                _close(t, stop, "stop hit", q["src"],
+                _close(t, stop, "trailing stop hit" if trailed else "stop hit", q["src"],
                        note="The stop and the target were both touched between two checks; the stop is taken as first." if target_hit else None)
                 changed = True
             elif target_hit:
@@ -989,6 +1057,7 @@ def step(now_ist=None):
                 changed = True
             else:
                 _MARK[t["id"]] = _mark_of(q, today)
+                changed = _trail(t, lo, hi) or changed           # for the next check, never for this one
         if changed:
             _save()
     return changed
@@ -1053,6 +1122,9 @@ def trade_view(t, q=None):
             v["ltp"] = round(q["ltp"], 2)
             v["src"] = q["src"]
             v["price_time"] = q["t"]
+            if t["status"] == "open" and t.get("trail") and t.get("trail_from"):
+                f = t["trail_from"]
+                v["trail_note"] = TRAIL.note(1 if t["side"] == "buy" else -1, f["entry"], f["risk"], t.get("stop"), f["best"])
             if t["status"] == "open":
                 sgn = 1 if t["side"] == "buy" else -1
                 gross = sgn * (q["ltp"] - t["fill_price"]) * t["qty"]

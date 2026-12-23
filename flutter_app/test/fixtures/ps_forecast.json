@@ -1,0 +1,404 @@
+{
+ "state": {
+  "training": false,
+  "progress": "",
+  "done": 0,
+  "total": 0,
+  "error": null
+ },
+ "model": {
+  "trained": "2026-12-23T17:31:20+05:30",
+  "stocks": 478,
+  "days": 1240,
+  "rows": 443438,
+  "record": {
+   "days": 755,
+   "from": "2023-11-24",
+   "to": "2026-12-16",
+   "top10": 0.55,
+   "after_cost": 0.33,
+   "average": 0.18,
+   "edge": 0.37,
+   "win": 49.4,
+   "t": 2.1,
+   "ic": 0.037,
+   "blocks": [
+    {
+     "from": "2023-11-24",
+     "edge": 0.57
+    },
+    {
+     "from": "2024-07-11",
+     "edge": 0.04
+    },
+    {
+     "from": "2025-02-17",
+     "edge": 0.45
+    },
+    {
+     "from": "2025-09-30",
+     "edge": 0.21
+    },
+    {
+     "from": "2026-05-15",
+     "edge": 0.6
+    }
+   ]
+  },
+  "version": "five-day-1"
+ },
+ "day": "2026-12-23",
+ "ranked": 476,
+ "picks": [
+  {
+   "rank": 1,
+   "symbol": "FINCABLES",
+   "close": 1019.8,
+   "chance_top": 33.9,
+   "chance_beat": 57.5,
+   "stop": 928.07,
+   "risk_pct": 9.0,
+   "why": [
+    {
+     "feature": "atrp",
+     "label": "Usual daily range (ATR), % of price",
+     "value": 0.04497566446661949,
+     "shown": "4.5%",
+     "shap": 0.2437,
+     "points": 4.7
+    },
+    {
+     "feature": "rsmom",
+     "label": "12-month momentum, place among all stocks",
+     "value": 0.9121338725090027,
+     "shown": "91%",
+     "shap": 0.1557,
+     "points": 3.0
+    },
+    {
+     "feature": "ret60",
+     "label": "Return over 60 days",
+     "value": -0.31094595789909363,
+     "shown": "-31.1%",
+     "shap": 0.1082,
+     "points": 2.1
+    }
+   ],
+   "plan": {
+    "side": "buy",
+    "entry": 1019.8,
+    "stop": 928.07,
+    "target1": null,
+    "qty": 10
+   }
+  },
+  {
+   "rank": 2,
+   "symbol": "CUPID",
+   "close": 408.25,
+   "chance_top": 37.5,
+   "chance_beat": 55.5,
+   "stop": 366.41,
+   "risk_pct": 10.2,
+   "why": [
+    {
+     "feature": "atrp",
+     "label": "Usual daily range (ATR), % of price",
+     "value": 0.05123768001794815,
+     "shown": "5.1%",
+     "shap": 0.2382,
+     "points": 4.7
+    },
+    {
+     "feature": "ret5",
+     "label": "Return over 5 days",
+     "value": -0.08443596214056015,
+     "shown": "-8.4%",
+     "shap": 0.1506,
+     "points": 3.0
+    },
+    {
+     "feature": "mom12_1",
+     "label": "12-month momentum, without the last month",
+     "value": 3.2193870544433594,
+     "shown": "+321.9%",
+     "shap": 0.1218,
+     "points": 2.4
+    }
+   ],
+   "plan": {
+    "side": "buy",
+    "entry": 408.25,
+    "stop": 366.41,
+    "target1": null,
+    "qty": 23
+   }
+  },
+  {
+   "rank": 3,
+   "symbol": "VIJAYA",
+   "close": 1564.1,
+   "chance_top": 26.9,
+   "chance_beat": 55.5,
+   "stop": 1458.86,
+   "risk_pct": 6.7,
+   "why": [
+    {
+     "feature": "rsmom",
+     "label": "12-month momentum, place among all stocks",
+     "value": 0.9372385144233704,
+     "shown": "94%",
+     "shap": 0.1893,
+     "points": 3.3
+    },
+    {
+     "feature": "turn",
+     "label": "Size of daily trading (log ₹)",
+     "value": 8.140175819396973,
+     "shown": "8.1",
+     "shap": 0.089,
+     "points": 1.6
+    },
+    {
+     "feature": "ret60",
+     "label": "Return over 60 days",
+     "value": 0.024631494656205177,
+     "shown": "+2.5%",
+     "shap": -0.047,
+     "points": -0.8
+    }
+   ],
+   "plan": {
+    "side": "buy",
+    "entry": 1564.1,
+    "stop": 1458.86,
+    "target1": null,
+    "qty": 9
+   }
+  },
+  {
+   "rank": 4,
+   "symbol": "NAVINFLUOR",
+   "close": 11778.0,
+   "chance_top": 27.3,
+   "chance_beat": 55.2,
+   "stop": 11131.35,
+   "risk_pct": 5.5,
+   "why": [
+    {
+     "feature": "rsmom",
+     "label": "12-month momentum, place among all stocks",
+     "value": 0.9518828392028809,
+     "shown": "95%",
+     "shap": 0.1702,
+     "points": 3.0
+    },
+    {
+     "feature": "ma50",
+     "label": "Price vs 50-day average",
+     "value": 0.19436101615428925,
+     "shown": "+19.4%",
+     "shap": 0.0801,
+     "points": 1.4
+    },
+    {
+     "feature": "rs120",
+     "label": "120-day return, place among all stocks",
+     "value": 0.9642857313156128,
+     "shown": "96%",
+     "shap": 0.0785,
+     "points": 1.4
+    }
+   ],
+   "plan": {
+    "side": "buy",
+    "entry": 11778.0,
+    "stop": 11131.35,
+    "target1": null,
+    "qty": 1
+   }
+  },
+  {
+   "rank": 5,
+   "symbol": "ATHERENERG",
+   "close": 2159.9,
+   "chance_top": 30.5,
+   "chance_beat": 54.1,
+   "stop": 2010.46,
+   "risk_pct": 6.9,
+   "why": [
+    {
+     "feature": "rsmom",
+     "label": "12-month momentum, place among all stocks",
+     "value": 0.9958158731460571,
+     "shown": "100%",
+     "shap": 0.1575,
+     "points": 2.9
+    },
+    {
+     "feature": "rs120",
+     "label": "120-day return, place among all stocks",
+     "value": 0.993697464466095,
+     "shown": "99%",
+     "shap": 0.1163,
+     "points": 2.2
+    },
+    {
+     "feature": "atrp",
+     "label": "Usual daily range (ATR), % of price",
+     "value": 0.03459397703409195,
+     "shown": "3.5%",
+     "shap": 0.0571,
+     "points": 1.1
+    }
+   ],
+   "plan": {
+    "side": "buy",
+    "entry": 2159.9,
+    "stop": 2010.46,
+    "target1": null,
+    "qty": 6
+   }
+  },
+  {
+   "rank": 6,
+   "symbol": "ADANIENSOL",
+   "close": 1230.4,
+   "chance_top": 25.7,
+   "chance_beat": 55.3,
+   "stop": 1132.14,
+   "risk_pct": 8.0,
+   "why": [
+    {
+     "feature": "rsmom",
+     "label": "12-month momentum, place among all stocks",
+     "value": 0.9016736149787903,
+     "shown": "90%",
+     "shap": 0.1781,
+     "points": 3.1
+    },
+    {
+     "feature": "rsi2",
+     "label": "RSI (2)",
+     "value": 1.0406272411346436,
+     "shown": "1",
+     "shap": 0.1382,
+     "points": 2.4
+    },
+    {
+     "feature": "ma200",
+     "label": "Price vs 200-day average",
+     "value": -0.11243023723363876,
+     "shown": "-11.2%",
+     "shap": 0.1064,
+     "points": 1.8
+    }
+   ],
+   "plan": {
+    "side": "buy",
+    "entry": 1230.4,
+    "stop": 1132.14,
+    "target1": null,
+    "qty": 10
+   }
+  },
+  {
+   "rank": 7,
+   "symbol": "GLAND",
+   "close": 3355.4,
+   "chance_top": 25.8,
+   "chance_beat": 55.2,
+   "stop": 3171.26,
+   "risk_pct": 5.5,
+   "why": [
+    {
+     "feature": "rsmom",
+     "label": "12-month momentum, place among all stocks",
+     "value": 0.9707112908363342,
+     "shown": "97%",
+     "shap": 0.2036,
+     "points": 3.5
+    },
+    {
+     "feature": "atrp",
+     "label": "Usual daily range (ATR), % of price",
+     "value": 0.027439821511507034,
+     "shown": "2.7%",
+     "shap": -0.0726,
+     "points": -1.3
+    },
+    {
+     "feature": "rs120",
+     "label": "120-day return, place among all stocks",
+     "value": 0.924369752407074,
+     "shown": "92%",
+     "shap": 0.0507,
+     "points": 0.9
+    }
+   ],
+   "plan": {
+    "side": "buy",
+    "entry": 3355.4,
+    "stop": 3171.26,
+    "target1": null,
+    "qty": 5
+   }
+  },
+  {
+   "rank": 8,
+   "symbol": "SONACOMS",
+   "close": 978.8,
+   "chance_top": 25.3,
+   "chance_beat": 55.4,
+   "stop": 928.03,
+   "risk_pct": 5.2,
+   "why": [
+    {
+     "feature": "rsmom",
+     "label": "12-month momentum, place among all stocks",
+     "value": 0.9623430967330933,
+     "shown": "96%",
+     "shap": 0.1711,
+     "points": 3.0
+    },
+    {
+     "feature": "atrp",
+     "label": "Usual daily range (ATR), % of price",
+     "value": 0.025936851277947426,
+     "shown": "2.6%",
+     "shap": -0.1005,
+     "points": -1.7
+    },
+    {
+     "feature": "rs120",
+     "label": "120-day return, place among all stocks",
+     "value": 0.970588207244873,
+     "shown": "97%",
+     "shap": 0.0977,
+     "points": 1.7
+    }
+   ],
+   "plan": {
+    "side": "buy",
+    "entry": 978.8,
+    "stop": 928.03,
+    "target1": null,
+    "qty": 19
+   }
+  }
+ ],
+ "trail": [
+  [
+   6.0,
+   2.5
+  ],
+  [
+   3.0,
+   3.0
+  ],
+  [
+   1.5,
+   4.0
+  ]
+ ]
+}

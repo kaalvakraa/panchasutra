@@ -87,6 +87,15 @@ def side_for(bias):
     return "sell" if str(bias or "").startswith("bear") else "buy"
 
 
+def shares(entry, stop, st):
+    """How many shares lose the settings' risk per trade when the stop is hit, never more than the largest position."""
+    risk = abs(entry - stop)
+    if not risk or entry <= 0:
+        return 0
+    cap = float(st.get("capital", 100000))
+    return max(0, int(min(cap * float(st.get("risk_pct", 1.0)) / 100 // risk, cap * min(100.0, float(st.get("max_position_pct", 100.0))) / 100 // entry)))
+
+
 def make(side, high, low, close, atr, capital=100000.0, risk_pct=1.0, max_position_pct=100.0):
     """The plan from one signal bar. Pure arithmetic, so it is easy to test."""
     if not (high and low and close) or high < low or close <= 0:
