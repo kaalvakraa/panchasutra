@@ -25,10 +25,17 @@ try {
   $env:PANCHASUTRA_ENGINE = 'http://127.0.0.1:8810'
   Push-Location (Join-Path $root 'flutter_app')
   flutter pub get
-  flutter test integration_test -d windows
+  $said = @()
+  flutter test integration_test -d windows | Tee-Object -Variable said
   $code = $LASTEXITCODE
   Pop-Location
-  if ($code -ne 0) { throw 'the app click-through failed' }
+  if ($code -ne 0) {
+    # the reason as an annotation, so it can be read on the run's page without the full log
+    $why = ($said | Select-String -Pattern 'Expected:|Actual:|Exception|screens_test\.dart:\d+|did not|is not|was not|not in' |
+      Select-Object -First 8 | ForEach-Object { $_.Line.Trim() }) -join ' | '
+    "::error title=App click-through::$why"
+    throw 'the app click-through failed'
+  }
 
   '--- Start-up progress reached 100%'
   $j = $null

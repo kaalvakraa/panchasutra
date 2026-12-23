@@ -118,10 +118,13 @@ void main() {
     await tester.ensureVisible(brokerPick);
     await tester.tap(brokerPick);
     await pumpFor(tester, const Duration(seconds: 1));
+    await tester.ensureVisible(find.text('IIFL Capital').last);        // the list of brokers is longer than the window
+    await pumpFor(tester, const Duration(seconds: 1));
     await tester.tap(find.text('IIFL Capital').last);
     await pumpFor(tester, const Duration(seconds: 2));
     expect(tester.takeException(), isNull, reason: 'the IIFL card raised an error');
-    expect(find.textContaining('untested'), findsWidgets, reason: 'the IIFL card lost its untested mark');
+    expect(find.textContaining('IIFL accepts calls only from one fixed'), findsWidgets, reason: 'the IIFL card did not open');
+    expect(find.text('untested on a real account'), findsWidgets, reason: 'the IIFL card lost its untested mark');
     await saveShot(tester, find.byType(NavigationRail), 'iifl-card.png');
 
     // v0.3 part 7: Add screener, paste a Chartink clause, try it, save it: it is in the next scan's results
@@ -141,6 +144,9 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('Save screener'));
     await pumpFor(tester, const Duration(seconds: 3));
+    // your own screeners come after the 28 built-in ones, below the window: look for it with the list's search
+    await tester.enterText(find.byType(TextField).first, 'Click-through');
+    await pumpFor(tester, const Duration(seconds: 2));
     expect(find.textContaining('Click-through check'), findsWidgets, reason: 'the saved screener is not in the list');
     final engine = await Engine.connect();                // the running engine, with this launch's key
     final saved = ((await engine.get('/api/ps/filters'))['filters'] as List).cast<Map>().firstWhere((f) => f['title'] == 'Click-through check');
