@@ -66,6 +66,11 @@ def refresh_cloud(u, day, log):
     missing = BH.store(rows, day, syms) if rows else syms
     if missing:
         D.fetch_many(missing, [("1d", "1mo")], label="Daily bars from Yahoo", log=log)
+    try:                                          # Nifty and VIX, for the market condition line
+        from . import marketcheck as MC
+        MC.refresh(log=log)
+    except Exception as e:
+        log(f"market condition: {type(e).__name__}")
     used = []
     if rows:
         used.append(f"NSE bhavcopy ({len(syms) - len(missing)} stocks)")

@@ -299,7 +299,7 @@ On made-up data (`docs/reports/performance_520.md`, `docs/reports/feed_soak.md`)
 
 ## 10. Testing
 
-- 652 engine tests and 43 app tests, analyzer clean. Tests never reach the network; a test that tries fails the run.
+- 690 engine tests and 43 app tests, analyzer clean. Tests never reach the network; a test that tries fails the run.
 - Market replay, Chartink match (both directions), full-day soak, simulated live feed soak, look-ahead check, fault
   injection, self-healing benchmark, paper-only guard, clean install (Windows Server 2022 and 2025: install, first
   start, update, uninstall), automated clicks through every screen and the in-app stock window.

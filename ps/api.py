@@ -4,6 +4,7 @@ import threading
 from pathlib import Path
 
 from lab import prices as AN
+from sm import market as M
 
 from . import brokerdata as BD
 from . import connectors as CONN

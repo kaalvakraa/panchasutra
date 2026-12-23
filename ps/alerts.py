@@ -56,7 +56,7 @@ def group(scan_time, items, limit=4):
             "info_only": all(i.get("info_only") for i in items) if items else False}
 
 
-def wanted(hit, st, filt=None):
+def wanted(hit, st, families=None):
     """Does this hit pass the notification settings (filters, side, families, suspect prices)?"""
     if st["notify_filters"] and hit["filter_id"] not in st["notify_filters"]:
         return False
@@ -65,10 +65,21 @@ def wanted(hit, st, filt=None):
         return False
     if st["notify_skip_suspect"] and (hit.get("details") or {}).get("suspect"):
         return False
-    fam = (hit.get("details") or {}).get("families")
-    if st["notify_min_families"] and fam is not None and int(fam) < int(st["notify_min_families"]):
+    if st["notify_min_families"] and int(families or 0) < int(st["notify_min_families"]):
         return False
     return True
+
+
+def family_counts(hits, filters):
+    """{(symbol, short): how many different filter families hit this stock on that side in this scan} (ps/score.py's
+    families: filters that describe the same idea count once)."""
+    from . import score as SCORE
+    fl, out = {f["id"]: f for f in filters}, {}
+    for h in hits:
+        f = fl.get(h["filter_id"])
+        if f is not None:
+            out.setdefault((h["symbol"], str(h.get("bias") or "").startswith("bear")), set()).add(SCORE.family(f))
+    return {k: len(v) for k, v in out.items()}
 
 
 def on_scan(scan_id, hits, filters, now=None, plan=None):
@@ -82,11 +93,12 @@ def on_scan(scan_id, hits, filters, now=None, plan=None):
     titles = {f["id"]: f.get("title") or f.get("name") for f in filters}
     late = now.hour * 60 + now.minute >= CUTOFF[0] * 60 + CUTOFF[1]
     fresh = []
+    fams = family_counts(hits, filters) if st["notify_min_families"] else {}
     with S.conn() as c:
         c.execute(SCHEMA)
         c.execute("DELETE FROM alerts WHERE day < ?", (day,))            # cleared on the next trading day
         for h in hits:
-            if not wanted(h, st):
+            if not wanted(h, st, fams.get((h["symbol"], str(h.get("bias") or "").startswith("bear")))):
                 continue
             title = titles.get(h["filter_id"], f"filter #{h['filter_id']}")
             entry = None

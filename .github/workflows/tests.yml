@@ -20,7 +20,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt pytest
+      - run: pip install -r requirements.txt pytest pyflakes
+      - name: No undefined names (a route no test calls would only fail in the app)
+        run: |
+          python -m pyflakes app.py engine.py desktop.py ps lab sm sx tools packaging/*.py > flakes.txt || true
+          if grep -E "undefined name|referenced before assignment" flakes.txt; then exit 1; fi
       - run: python -m pytest -q tests
 
   flutter:

@@ -131,8 +131,9 @@ def gather(day, source, coverage, prices, partial=False, issues=None):
     hits = S.hits(scan["id"]) if scan else []
     stats = {s["symbol"]: s for s in (S.stats(scan["id"]) if scan else [])}
     fl = {f["id"]: f for f in SC.filters(all_=True)}
-    prev = S.scans("eod", 2)
-    prev_hits = {(h["filter_id"], h["symbol"]) for h in S.hits(prev[1]["id"])} if len(prev) > 1 else set()
+    # yesterday: the last scan of an earlier day (a day can have several scans)
+    prev = next((s for s in S.scans("eod", 30) if (s.get("as_of") or "")[:10] < day.isoformat()), None)
+    prev_hits = {(h["filter_id"], h["symbol"]) for h in S.hits(prev["id"])} if prev else set()
     top = SCORE.top("eod", 60).get("top", []) if scan else []
 
     def row(a):
@@ -148,17 +149,19 @@ def gather(day, source, coverage, prices, partial=False, issues=None):
         f["new"] += (h["filter_id"], h["symbol"]) not in prev_hits
     try:
         st = MC.state()
-        market = f"Nifty {st.get('trend', '?')} · VIX {'high' if st.get('vix_high') else 'normal'}" if st.get("known") else None
+        market = st.get("text") if st.get("known") else None
     except Exception:
         market = None
     paper = None
     if source == "pc":
         try:
             from . import paper as PAPER
-            t = PAPER.totals() if hasattr(PAPER, "totals") else {}
-            paper = f"today {rupees(t.get('day'))}, open trades {rupees(t.get('unrealized'))}, booked all time {rupees(t.get('realized'))}" if t else None
-        except Exception:
-            paper = None
+            v = PAPER.view()
+            t = v["totals"]
+            paper = (f"today {rupees(t['day'])}, open trades {rupees(t['unrealized'])} ({len(v['open'])} open), "
+                     f"booked all time {rupees(t['realized'])} over {t['closed']} finished trades")
+        except Exception as e:
+            paper = f"could not be read ({type(e).__name__})"           # said, not silently left out
     note = (scan or {}).get("note") or ""
     return {"day": day, "source": source, "coverage": coverage, "market": market, "long": long_, "short": short,
             "filters": sorted(per.values(), key=lambda f: -f["hits"]), "paper": paper, "partial": partial, "prices": prices,

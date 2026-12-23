@@ -7,7 +7,9 @@ import pytest
 from ps import alerts as AL, events as EV, scanner as SC, store as S
 from sm import market as M
 
-FL = [{"id": 4, "title": "Bullish breakout"}, {"id": 9, "title": "Bearish breakdown"}, {"id": 1001, "title": "My screener"}]
+FL = [{"id": 4, "title": "Bullish breakout", "family": "range"}, {"id": 9, "title": "Bearish breakdown", "family": "rsi"},
+      {"id": 5, "title": "Bullish DMI", "family": "dmi"}, {"id": 6, "title": "Another DMI", "family": "dmi"},
+      {"id": 1001, "title": "My screener", "family": "custom"}]
 
 
 def h(sym, fid=4, bias="bull", **det):
@@ -54,9 +56,9 @@ def test_the_settings_choose_what_pops_up(env):
     assert AL.on_scan(1, [h("A")], FL, now=at(10, 25)) is None
     st.update(notify_side="both", notify_filters=[9])
     assert AL.on_scan(2, [h("B")], FL, now=at(10, 30)) is None
-    st.update(notify_filters=[], notify_min_families=3)
-    assert AL.on_scan(3, [h("C", families=2)], FL, now=at(10, 35)) is None
-    assert AL.on_scan(4, [h("D", families=3)], FL, now=at(10, 40))["symbols"] == ["D"]
+    st.update(notify_filters=[], notify_min_families=2)                     # counted from the scan's own hits
+    assert AL.on_scan(3, [h("C", 5), h("C", 6)], FL, now=at(10, 35)) is None                     # two filters, one family
+    assert set(AL.on_scan(4, [h("D", 4), h("D", 5)], FL, now=at(10, 40))["symbols"]) == {"D"}    # two families
     st.update(notify_min_families=0)
     assert AL.on_scan(5, [h("E", suspect="broker and Yahoo apart")], FL, now=at(10, 45)) is None
     st.update(notify_skip_suspect=False)
