@@ -569,7 +569,7 @@ class WhyPanel extends StatelessWidget {
         for (final i in items) _ShapBar(i as Map, maxPts),
         const SizedBox(height: 6),
         Text(
-            'Model trained on ${model['rows']} past bars of ${model['stocks']} stocks; test AUC ${model['auc'] ?? 'n/a'} (0.5 is a coin toss). '
+            'Model trained on ${model['rows']} past bars of ${model['stocks']} stocks${model['auc'] is num ? '; test AUC ${model['auc']} (0.5 is a coin toss)' : ''}. '
             'It explains what the model looked at; it is not a forecast. The ranking is the family score.',
             style: t.textTheme.bodySmall),
       ]),

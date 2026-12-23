@@ -5,3 +5,4 @@ analyzer:
     - build/**
     - windows/**
     - linux/**
+    - packages/**               # vendored copies, checked by their own authors
