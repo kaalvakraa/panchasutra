@@ -1,6 +1,8 @@
 .venv/
 __pycache__/
 data/
+# the committed fallbacks (NSE holidays, stock list) are not your data
+!ps/data/
 *.pyc
 .DS_Store
 # your own API keys never leave your computer

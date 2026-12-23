@@ -275,3 +275,17 @@ def test_no_relay_secrets_in_the_repository():
             assert "script.google.com/macros/s/A" not in t, f       # a real deployment ID starts AKfy...
     gs = (root / "tools" / "daily-email" / "Code.gs").read_text(encoding="utf-8")
     assert "RELAY_TOKEN', (Utilities.getUuid()" in gs                # the token is made in the owner's account, never committed
+
+
+def test_the_fallback_lists_are_in_the_repository_and_the_built_app():
+    """They were once left out by .gitignore's data/ rule: present on the developer's PC, missing everywhere else."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    for f in ("ps/data/nse_holidays.json", "ps/data/universe_fallback.csv"):
+        assert (root / f).stat().st_size > 100, f
+        if shutil.which("git") and (root / ".git").exists():
+            r = subprocess.run(["git", "check-ignore", "-q", f], cwd=root)
+            assert r.returncode == 1, f"{f} is ignored by git"
+    assert '"ps" / "data"), "ps/data")' in (root / "packaging" / "panchasutra.spec").read_text(encoding="utf-8")
