@@ -220,10 +220,20 @@ class _ShellState extends State<Shell> {
         ));
       });
     }
-    // the first time the app opens: four short setup steps (tests keep no ui_state file, so they skip it)
-    if (UiState.file != null && UiState.get<bool>('setup_done') != true) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) showFirstRun(context, openBroker: () => _go(8));
+    // the first time the app opens: a one-time note if this build backs scripts up to the developer, then four short
+    // setup steps (tests keep no ui_state file, so they skip both)
+    if (UiState.file != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        if (UiState.get<bool>('sharing_ack') != true) {
+          try {
+            final d = await AppScope.read(context).engine.get('/api/ps/changes');
+            if (mounted && d['shared'] == true) await showSharingNotice(context);
+          } catch (_) {}
+        }
+        if (mounted && UiState.get<bool>('setup_done') != true) {
+          showFirstRun(context, openBroker: () => _go(8));
+        }
       });
     }
   }

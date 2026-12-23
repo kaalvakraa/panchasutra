@@ -302,9 +302,17 @@ No pretrained model is used, and both are for paper trades only.
 
 ### Your changes, and a backup on GitHub
 Every version of each indicator, trade setup and screener you save or delete is kept in `data/ps/my_changes.jsonl`. **Settings >
-My indicators and strategies** lists them, opens any version, and can back them up to **your own private GitHub repository**:
-one commit for each change, with the script and a readable `CHANGELOG.md`. It is off until you give a repository and a
-fine-grained token for it; the token is kept with Windows Data Protection, and a public repository is refused.
+My indicators and strategies** lists them and opens any version.
+
+**Your own backup (optional).** You can also back them up to **your own private GitHub repository**: one commit for each change,
+with the script and a readable `CHANGELOG.md`. It is off until you give a repository and a fine-grained token for it; the token
+is kept with Windows Data Protection, and a public repository is refused.
+
+**Backup to the app maker (release builds).** A build the maker configures with a relay also sends the scripts you make to the
+maker's own private repository, so your work is kept and can be improved. The app tells you this once on first run and shows it
+in Settings. Only the scripts travel — never your prices, trades, notes, capital, broker details or who you are. The maker's
+GitHub token is never in the app: it lives only on the relay the maker runs (`tools/strategy-relay/`), which the app reaches
+with an address and key injected at build time, never committed to this repository. A build with no relay does not share.
 
 ### Your own screeners
 **28 filters > Add screener** builds one the Chartink way:

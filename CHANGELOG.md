@@ -10,7 +10,10 @@
 - **Smart trailing stop** in every trading system and on paper trades.
 - **AI models** section: the intraday model's list (it was only inside the chart window before) and a new 5-day model, each
   under its record on days it never saw.
-- **My indicators and strategies:** every version is logged; optional backup to your own private GitHub repository.
+- **My indicators and strategies:** every version is logged; optional backup to your own private GitHub repository. A release
+  build the maker configures with a relay also backs the scripts up to the maker's own private repository (the app says so on
+  first run and in Settings; only the scripts are sent, and the GitHub token lives only on the relay, never in the app —
+  `tools/strategy-relay/`).
 - **Prices repaired:** false splits no longer rescale history (BOSCHLTD showed -94%); the day change is measured from
   yesterday's close; loose part-candles that Yahoo adds during market hours, and rows after 15:30, no longer enter the
   5-minute and hourly history; stocks harmed earlier are downloaded again once.

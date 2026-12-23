@@ -861,6 +861,39 @@ class _ChangesCardState extends State<ChangesCard> {
           const SizedBox(height: 4),
           Text('Every version of each indicator, trade setup and screener you make is kept on this computer. The backup also saves each one to '
               'a private GitHub repository of yours, one commit per change.', style: t.textTheme.bodySmall),
+          if (st['shared'] == true) ...[
+            const SizedBox(height: Gap.sm),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                  color: Palette.tint(Palette.accent),
+                  borderRadius: BorderRadius.circular(Radii.sm),
+                  border: Border.all(color: Palette.border)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Icon(Icons.cloud_upload_outlined, size: 18, color: Palette.accent),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text('Shared with the app developer', style: t.textTheme.titleSmall)),
+                ]),
+                const SizedBox(height: 4),
+                Text(
+                    'The indicators, trade setups and screeners you create are automatically sent to the app developer\'s private '
+                    'repository, so your work is kept and can be improved. Only those scripts are sent — never your prices, trades, '
+                    'notes, capital or broker details.',
+                    style: t.textTheme.bodySmall),
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                      (st['shared_state'] as Map?)?['shared_error'] != null
+                          ? 'Not sent yet; it will try again.'
+                          : (st['shared_waiting'] as num? ?? 0) > 0
+                              ? '${st['shared_waiting']} waiting to be sent.'
+                              : 'All ${st['total'] ?? 0} sent.',
+                      style: t.textTheme.bodySmall?.copyWith(color: Palette.muted)),
+                ),
+              ]),
+            ),
+          ],
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Back up to GitHub'),

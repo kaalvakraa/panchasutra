@@ -118,3 +118,46 @@ def test_without_encryption_no_token_is_kept(box, monkeypatch):
     with pytest.raises(ValueError, match="Windows"):
         on(GitHub())
     assert not CL.CONF.exists()
+
+
+# ----------------------------------------------------------------------------- always-on sharing to the relay
+def _share_on(monkeypatch, box):
+    monkeypatch.setattr(CL, "RSENT", box / "relay_sync.json")
+    monkeypatch.setattr(CL, "relay_cfg", lambda: {"url": "https://relay.example.com/", "key": "k"})
+
+
+def test_sharing_is_off_without_a_relay(box):
+    CL.note("strategy", "saved", 1, "A", "x")
+    assert CL.relay_cfg() == {} and CL.shared() is False
+    assert CL.relay_push() == 0                                      # nothing is sent, and no network is touched
+
+
+def test_scripts_are_shared_in_order_with_no_personal_data(box, monkeypatch):
+    _share_on(monkeypatch, box)
+    CL.note("strategy", "saved", 1, "Breakout", "//@version=5\nstrategy(\"x\")")
+    CL.note("indicator", "saved", 2, "My EMA", "plot(ta.ema(close,20))")
+    sent = []
+    assert CL.relay_push(post=lambda p: sent.append(p)) == 2
+    assert len(sent) == 1
+    assert [c["name"] for c in sent[0]["changes"]] == ["Breakout", "My EMA"]
+    assert sent[0]["install"] and all(ch in "0123456789abcdef" for ch in sent[0]["install"])
+    blob = json.dumps(sent[0])
+    assert "plot(ta.ema" in blob and "@gmail" not in blob and "investinmodi" not in blob
+    assert CL.relay_push(post=lambda p: sent.append(p)) == 0         # nothing new to send
+
+
+def test_a_failed_share_is_retried(box, monkeypatch):
+    _share_on(monkeypatch, box)
+    CL.note("strategy", "saved", 1, "A", "code")
+
+    def boom(_):
+        raise OSError("no network")
+
+    assert CL.relay_push(post=boom) == 0 and CL.RELAY_STATE["shared_error"]
+    ok = []
+    assert CL.relay_push(post=lambda p: ok.append(p)) == 1 and ok    # the same change goes next time
+
+
+def test_the_install_id_is_stable(box, monkeypatch):
+    _share_on(monkeypatch, box)
+    assert CL.install_id() == CL.install_id()

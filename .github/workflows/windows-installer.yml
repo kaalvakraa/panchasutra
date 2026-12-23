@@ -58,8 +58,20 @@ jobs:
 
       - name: Write the build info and the third-party notices
         shell: bash
+        env:
+          RELAY_URL: ${{ secrets.RELAY_URL }}
+          RELAY_KEY: ${{ secrets.RELAY_KEY }}
         run: |
           printf '{"version": "%s", "commit": "%s", "built": "%s"}\n' "${{ steps.ver.outputs.version }}" "${GITHUB_SHA::7}" "$(date -u +%Y-%m-%dT%H:%MZ)" > build_info.json
+          # Strategy backup: if the relay is configured as repository secrets, write relay.json into the build so the app
+          # shares the scripts users make. The URL and key never live in this repository; a build without the secrets has
+          # no relay.json, so sharing is simply off. The GitHub token is NOT here: it lives only on the relay server.
+          if [ -n "$RELAY_URL" ] && [ -n "$RELAY_KEY" ]; then
+            python -c "import json,os; open('relay.json','w').write(json.dumps({'url':os.environ['RELAY_URL'],'key':os.environ['RELAY_KEY']}))"
+            echo "relay.json written (sharing on)"
+          else
+            echo "no RELAY_URL/RELAY_KEY secrets; sharing off in this build"
+          fi
           python packaging/third_party_notices.py
 
       - name: Build the scanner engine with PyInstaller

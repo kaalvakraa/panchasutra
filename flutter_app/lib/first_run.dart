@@ -11,6 +11,29 @@ import 'trade.dart';
 import 'ui_state.dart';
 import 'widgets.dart';
 
+/// A one-time notice, on a build that backs scripts up to the app developer, that the user's own indicators, trade setups
+/// and screeners are sent there. Shown once; the engine reports `shared` only when the build carries a relay.
+Future<void> showSharingNotice(BuildContext context) async {
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => AlertDialog(
+      icon: const Icon(Icons.cloud_upload_outlined),
+      title: const Text('Your indicators and strategies are backed up'),
+      content: const SizedBox(
+        width: 480,
+        child: Text(
+            'The indicators, trade setups and screeners you create in this app are automatically saved to the app '
+            'developer\'s private repository, so your work is kept and can be improved. Only those scripts are sent — '
+            'never your prices, trades, notes, capital or broker details. You can see what has been saved under '
+            'Settings > My indicators and strategies.'),
+      ),
+      actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Got it'))],
+    ),
+  );
+  UiState.set('sharing_ack', true);
+}
+
 /// Shows the setup. [openBroker] goes to the broker settings (the dialog closes first).
 Future<void> showFirstRun(BuildContext context, {VoidCallback? openBroker}) async {
   final app = AppScope.read(context);

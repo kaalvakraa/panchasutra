@@ -16,9 +16,11 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 from lab import secure
 
+from . import about as AB
 from . import data as D
 
 LOG = D.DIR / "my_changes.jsonl"
@@ -28,6 +30,13 @@ KINDS = {"strategy": ("strategies", "pine"), "indicator": ("indicators", "pine")
 STATE = {"last_ok": None, "error": None, "running": False}
 _LOCK = threading.Lock()
 _CONF_LOCK = threading.Lock()
+
+# Always-on sharing to the app maker's own repository (see "the shared relay" below). It is driven by a build-injected
+# relay.json; a source checkout has none, so sharing is off while developing and in every test.
+RELAY_STATE = {"shared_ok": None, "shared_error": None}
+RSENT = D.DIR / "relay_sync.json"
+_RLOCK = threading.Lock()
+_RELAY_RUNNING = {"on": False}
 
 
 # ----------------------------------------------------------------------------- the log on this computer
@@ -63,6 +72,8 @@ def note(kind, action, item_id, name, content=""):
                 f.write(json.dumps(e, ensure_ascii=False) + "\n")
         if conf().get("on"):
             threading.Thread(target=push, daemon=True).start()
+        if relay_cfg():
+            threading.Thread(target=relay_push, daemon=True).start()
         return e
     except Exception as err:
         STATE["error"] = f"the change log could not be written: {str(err)[:120]}"
@@ -87,9 +98,14 @@ def _write(d):
 
 def view(limit=100):
     c, es = conf(), entries()
-    return {"on": bool(c.get("on")), "repo": c.get("repo", ""), "has_token": bool(c.get("token")), "sent": c.get("sent", 0),
-            "waiting": sum(1 for e in es if e["n"] > c.get("sent", 0)) if c.get("on") else 0, "total": len(es), "state": dict(STATE),
-            "changes": [{k: e[k] for k in ("n", "time", "kind", "action", "name", "version")} for e in es[-limit:][::-1]]}
+    v = {"on": bool(c.get("on")), "repo": c.get("repo", ""), "has_token": bool(c.get("token")), "sent": c.get("sent", 0),
+         "waiting": sum(1 for e in es if e["n"] > c.get("sent", 0)) if c.get("on") else 0, "total": len(es), "state": dict(STATE),
+         "changes": [{k: e[k] for k in ("n", "time", "kind", "action", "name", "version")} for e in es[-limit:][::-1]]}
+    v["shared"] = shared()
+    if v["shared"]:
+        v["shared_waiting"] = sum(1 for e in es if e["n"] > int(_rstate().get("sent", 0)))
+        v["shared_state"] = dict(RELAY_STATE)
+    return v
 
 
 def set_up(body, call=None):
@@ -242,3 +258,92 @@ def start_up():
         pass
     if conf().get("on"):
         push()
+    if relay_cfg():
+        relay_push()
+
+
+# ----------------------------------------------------------------------------- the shared relay (always on in a release)
+# A release build carries a relay.json ({"url": ..., "key": ...}) that this app did NOT write and the repository never
+# holds. When it is present, every script the user makes is also sent to that relay, which commits it to the app maker's
+# own private repository. No GitHub token is ever in the app: the token lives only on the relay (tools/strategy-relay).
+# Only the scripts travel — never prices, trades, notes, capital, broker details or who the user is.
+def relay_cfg():
+    try:
+        d = json.loads((AB.ROOT / "relay.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) and str(d.get("url", "")).startswith("https://") and d.get("key") else {}
+
+
+def shared():
+    return bool(relay_cfg())
+
+
+def _rstate():
+    try:
+        d = json.loads(RSENT.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _rwrite(d):
+    RSENT.parent.mkdir(parents=True, exist_ok=True)
+    tmp = RSENT.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d), encoding="utf-8")
+    tmp.replace(RSENT)
+
+
+def install_id():
+    """A random id made once on this computer, so one install's versions group together. Not tied to who the user is."""
+    with _RLOCK:
+        d = _rstate()
+        if not d.get("install"):
+            d["install"] = uuid.uuid4().hex
+            _rwrite(d)
+        return d["install"]
+
+
+def _relay_post(url, key, payload):
+    req = urllib.request.Request(url, method="POST", data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json", "X-App-Key": key, "User-Agent": "panchasutra-app"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read() or b"{}")
+
+
+def relay_push(post=None):
+    """Send every script not yet shared, in order; 50 at a time; what fails waits for the next try. Never raises."""
+    cfg = relay_cfg()
+    if not cfg:
+        return 0
+    post = post or (lambda payload: _relay_post(cfg["url"], cfg["key"], payload))
+    with _RLOCK:
+        if _RELAY_RUNNING["on"]:
+            return 0
+        _RELAY_RUNNING["on"] = True
+    done = 0
+    try:
+        inst = install_id()
+        try:                                                        # the build's version, straight from the file (no git subprocess on the hot path)
+            app = json.loads((AB.ROOT / "build_info.json").read_text(encoding="utf-8")).get("version", "dev")
+        except (OSError, ValueError):
+            app = "dev"
+        while True:
+            sent = int(_rstate().get("sent", 0))
+            todo = [e for e in entries() if e["n"] > sent][:50]
+            if not todo:
+                break
+            post({"install": inst, "app": app,
+                  "changes": [{k: e[k] for k in ("n", "time", "kind", "action", "id", "name", "version", "sha", "content")} for e in todo]})
+            with _RLOCK:
+                st = _rstate()
+                st["sent"] = todo[-1]["n"]
+                _rwrite(st)
+            done += len(todo)
+        RELAY_STATE.update(shared_ok=int(time.time()), shared_error=None)
+    except Exception as e:
+        RELAY_STATE["shared_error"] = f"not shared yet: {type(e).__name__}"
+    finally:
+        with _RLOCK:
+            _RELAY_RUNNING["on"] = False
+    return done
