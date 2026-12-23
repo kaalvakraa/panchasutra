@@ -167,6 +167,7 @@ class _ScanScreenState extends State<ScanScreen> {
             if (history.length > 1)
               DropdownButtonHideUnderline(
                 child: Container(
+                  width: 250,                     // a long label is cut short instead of pushing past the header's edge
                   padding: const EdgeInsets.symmetric(horizontal: Gap.md, vertical: Gap.sm),
                   decoration: BoxDecoration(
                     color: Palette.card2,
@@ -177,11 +178,12 @@ class _ScanScreenState extends State<ScanScreen> {
                     value: scanId ?? (s?['id'] as int?),
                     hint: const Text('Earlier scans'),
                     isDense: true,
+                    isExpanded: true,
                     style: t.textTheme.bodyMedium,
                     borderRadius: BorderRadius.circular(Radii.sm),
                     items: [
                       for (final h in history)
-                        DropdownMenuItem(value: h['id'] as int, child: Text('${fmtWhen(h['as_of'])} · ${h['n_hits']} hits')),
+                        DropdownMenuItem(value: h['id'] as int, child: Text('${fmtWhen(h['as_of'])} · ${h['n_hits']} hits', maxLines: 1, overflow: TextOverflow.ellipsis)),
                     ],
                     onChanged: (v) {
                       scanId = v;

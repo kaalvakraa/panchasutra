@@ -41,6 +41,9 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('every section opens against the real engine', (tester) async {
+    // a tap that lands on something else fails here: it used to be only a warning, and with the first-run setup
+    // covering the window every section "opened" without being opened
+    WidgetController.hitTestWarningShouldBeFatal = true;
     app.main();
     // start-up: the progress bar runs until the engine answers, then the main window shows its sections
     final end = DateTime.now().add(const Duration(minutes: 4));
@@ -50,7 +53,15 @@ void main() {
     expect(find.text('Top 10'), findsWidgets, reason: 'the main window never appeared');
     expect(find.byKey(const Key('brand-mark')), findsOneWidget, reason: 'the sidebar does not show the logo');
     await saveShot(tester, find.byType(NavigationRail), 'sidebar.png');
+    await pumpFor(tester, const Duration(seconds: 1));
+    if (find.text('Skip setup').evaluate().isNotEmpty) {          // the first run's setup covers the window
+      await tester.tap(find.text('Skip setup'));
+      await pumpFor(tester, const Duration(seconds: 1));
+    }
+    expect(find.text('Skip setup'), findsNothing, reason: 'the first-run setup did not close');
     for (final s in sections) {
+      await tester.ensureVisible(find.text(s).first);              // the sidebar scrolls on a short window
+      await tester.pump(const Duration(milliseconds: 300));
       await tester.tap(find.text(s).first);
       await pumpFor(tester, const Duration(seconds: 4));
       expect(tester.takeException(), isNull, reason: 'opening $s raised an error');

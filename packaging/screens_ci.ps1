@@ -31,8 +31,9 @@ try {
   Pop-Location
   if ($code -ne 0) {
     # the reason as an annotation, so it can be read on the run's page without the full log
-    $why = ($said | Select-String -Pattern 'Expected:|Actual:|Exception|screens_test\.dart:\d+|did not|is not|was not|not in' |
-      Select-Object -First 8 | ForEach-Object { $_.Line.Trim() }) -join ' | '
+    $why = ($said | ForEach-Object { "$_".Trim() } |
+      Where-Object { $_ -match '^(Expected:|Actual:|Which:|opened:|The following|A RenderFlex|Bad state|the |every |opening )|would not hit|did not|is not|was not|screens_test\.dart:\d+' } |
+      Select-Object -Unique | Select-Object -Last 14) -join ' | '
     "::error title=App click-through::$why"
     throw 'the app click-through failed'
   }
