@@ -582,7 +582,7 @@ def place(body):
             raise ValueError(f"The {what} must be above zero.")
     q = quote(sym, fetch=True)
     if not q:
-        raise ValueError(f"No price found for {sym}. Check the symbol (NSE symbols, like RELIANCE).")
+        raise ValueError(f"No price found for {sym}. Check the symbol (NSE symbols, like RELIANCE) and the internet connection.")
     ref = price or q["ltp"]
     if stop is not None and ((side == "buy" and stop >= ref) or (side == "sell" and stop <= ref)):
         raise ValueError("The stop must be below the entry for a buy, and above it for a sell.")

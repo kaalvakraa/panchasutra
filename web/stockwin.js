@@ -23,7 +23,7 @@ $("mx").onclick = closeChart;
 $("modal").onclick = null;
 let PINE_OPEN = false, FEEDT = 0;
 addEventListener("keydown", e => {             // Escape closes the editor first, and never the window while you type
-  if (e.key !== "Escape") return;
+  if (e.key !== "Escape" || document.querySelector(".psask")) return;         // a question answers to Escape itself
   if (SET) { e.stopImmediatePropagation(); return setClose(false); }
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || "");
   if (KC.drawing()) { e.stopImmediatePropagation(); KC.stop(); toolbar(); return; }
@@ -342,8 +342,8 @@ overDraw = function () {
 
 // ---------------------------------------------------------------------------------------------- the Pine editor
 // Code that was typed and not saved is not thrown away without a question.
-let PINE_WAS = "", PINE_ASK = false;
-const pineDirty = () => PINE_OPEN && $("pcode").value !== PINE_WAS && $("pcode").value.trim() !== "";
+let PINE_WAS = "", PINE_NAME = "", PINE_ASK = false;
+const pineDirty = () => PINE_OPEN && ($("pcode").value !== PINE_WAS && $("pcode").value.trim() !== "" || $("pname").value !== PINE_NAME);
 async function pineLeave(then) {
   if (PINE_ASK) return;
   if (pineDirty()) {
@@ -359,7 +359,7 @@ function pineOpen(s, setup) {
   $("pined").style.display = "flex";
   $("pname").value = s ? s.name : "";
   $("pcode").value = s ? s.code : (setup ? window.SETUP_EXAMPLE : window.PINE_EXAMPLE) || "";
-  PINE_WAS = $("pcode").value;
+  PINE_WAS = $("pcode").value; PINE_NAME = $("pname").value;
   $("pcode").dataset.setup = (s ? s.kind === "strategy" : setup) ? "1" : "";
   $("pcode").dataset.id = s ? s.id : "";
   $("pdel").style.display = s ? "" : "none";

@@ -282,11 +282,18 @@ class _P:
         return " ".join(self.t[max(0, self.i - 2):self.i + 4])
 
 
+def _brackets(text):
+    a, b = str(text or "").count("("), str(text or "").count(")")
+    if a != b:
+        raise ChartinkError(f"a bracket is missing: the clause opens {a} and closes {b}. Copy the whole clause from Chartink")
+
+
 def parse_chartink(text):
     """{"all": [...], "any": [...], "universe": ...} from a Chartink scan clause. Raises ChartinkError naming the part
     it does not understand."""
     if not isinstance(text, str) or not text.strip():
         raise ChartinkError("paste a Chartink scan clause")
+    _brackets(text)
     low = text.lower()
     for w in UNSUPPORTED:
         if w in low:

@@ -97,6 +97,7 @@ class _ScanScreenState extends State<ScanScreen> {
   Future<void> runNow() async {
     try {
       await app.engine.post('/api/ps/run', {'kind': widget.kind});
+      scanId = null;                                  // its result is what you asked to see
       await app.refresh();
     } on ApiError catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
@@ -189,7 +190,7 @@ class _ScanScreenState extends State<ScanScreen> {
                         DropdownMenuItem(value: h['id'] as int, child: Text('${fmtScan(h as Map)} · ${h['n_hits']} hits', maxLines: 1, overflow: TextOverflow.ellipsis)),
                     ],
                     onChanged: (v) {
-                      scanId = v;
+                      scanId = v == history.first['id'] ? null : v;        // the newest one: follow the scans again
                       load();
                     },
                   ),

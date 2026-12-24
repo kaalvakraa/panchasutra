@@ -377,7 +377,7 @@ class _PaperTicketState extends State<PaperTicket> {
     price.text = _f(p['entry']);
     stop.text = _f(p['stop']);
     target.text = _f(p['target1']);
-    qty.text = '${p['qty'] ?? ''}';
+    if (p['qty'] != null || qty.text.isEmpty) qty.text = '${p['qty'] ?? ''}';          // no capital set: what is there stays
     atMarket = false;
   }
 

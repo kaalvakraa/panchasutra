@@ -340,6 +340,36 @@ void main() {
     }
   });
 
+  testWidgets('choosing the newest scan, or running one, follows new scans again', (t) async {
+    final asked = <String?>[];
+    var newest = 5;
+    final (app, _) = await pump(t, (r) async {
+      if (r.url.path != '/api/ps/scan' || r.url.queryParameters['kind'] != 'intraday') return null;
+      asked.add(r.url.queryParameters['id']);
+      final d = scan('intraday');
+      d['history'] = [for (var i = newest; i > newest - 3; i--) {'id': i, 'as_of': '2026-12-15 15:${10 + i}', 'n_hits': 3}];
+      (d['scan'] as Map)['id'] = int.tryParse(r.url.queryParameters['id'] ?? '') ?? newest;
+      return answer(d);
+    });
+    await go(t, 'Intraday');
+    Future<void> choose(int id) async {
+      await t.tap(find.byType(DropdownButton<int>).first);
+      await t.pumpAndSettle();
+      await t.tap(find.textContaining('3:${10 + id} PM').last);
+      await t.pumpAndSettle();
+    }
+    await choose(4);
+    app.scansDone.value++;
+    await t.pumpAndSettle();
+    expect(asked, contains('4'));
+    expect(asked.last, '4', reason: '$asked');                                      // reading an earlier one: it stays
+    await choose(5);
+    newest = 6;
+    app.scansDone.value++;
+    await t.pumpAndSettle();
+    expect(asked.last, isNull);                                   // the newest one: new scans follow
+  });
+
   testWidgets('every section fits the smallest window, with room for its list', (t) async {
     await pump(t, (r) async => null);
     t.view.physicalSize = const Size(880, 480);

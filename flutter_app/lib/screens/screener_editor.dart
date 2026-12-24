@@ -237,7 +237,11 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
 
   /// A pasted clause that has not been read yet is read first: "Try it" and "Save" are about what you see. True to go on.
   Future<bool> _readFirst() async {
-    if (!pasteMode || paste.text.trim().isEmpty || paste.text == chartink) return true;
+    if (!pasteMode || (paste.text == chartink && paste.text.trim().isNotEmpty)) return true;
+    if (paste.text.trim().isEmpty) {
+      setState(() => error = 'Paste a Chartink clause first, or choose "Build with rows".');
+      return false;
+    }
     await readChartink();
     return mounted && error == null && !pasteMode;
   }

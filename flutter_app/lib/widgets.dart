@@ -382,12 +382,12 @@ class ScreenHeader extends StatelessWidget {
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.textTheme.titleLarge),
-            if (info != null && info!.isNotEmpty && !(low && signals))
+            if (info != null && info!.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 2),
                 child: Tooltip(
                   message: info!,
-                  child: Text(info!, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.textTheme.bodySmall),
+                  child: Text(info!, maxLines: low ? 1 : 2, overflow: TextOverflow.ellipsis, style: t.textTheme.bodySmall),
                 ),
               ),
             if (signals)

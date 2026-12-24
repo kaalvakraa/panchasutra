@@ -99,6 +99,37 @@ def test_a_scan_of_no_stocks_is_never_saved(scans):
     assert S.latest_scan("eod") is None
 
 
+def test_the_first_ten_minutes_of_a_day_are_not_a_computer_without_prices(scans, monkeypatch):
+    """24 Dec, second QA round: from 09:20 to 09:30 the status bar said there were no prices at all."""
+    f = [{**ONE[0], "scan": "intraday", "timeframe": "15m", "all": [{"field": "m15.close", "op": ">", "ref": 10}]}]
+    monkeypatch.setattr(SC, "filters", lambda all_=False: f)
+    monkeypatch.setitem(SC.ERRORS, "intraday", None)
+    B.save("AAA", "1d", daily("2026-12-23", 300))
+    B.save("AAA", "5m", day5("2026-12-23"))
+    scans("2026-12-24 09:20:10")
+    SC.scan("intraday")
+    assert S.latest_scan("intraday")["n_symbols"] == 0
+    for at in ("2026-12-26 11:00", "2026-12-24 08:50"):
+        scans(at)
+        with pytest.raises(ValueError, match="market opens at 09:15"):
+            API.post("/api/ps/run", {"kind": "intraday"})
+
+
+def test_a_first_start_that_cannot_reach_yahoo_says_so(monkeypatch):
+    u = {"cash": ["AAA"], "fno": ["AAA"], "fetched": 1}
+    monkeypatch.setattr(D, "need_bootstrap", lambda u: True)
+    monkeypatch.setattr(D, "bootstrap", lambda u, log=print: None)
+    monkeypatch.setattr(D, "have_any", lambda u: False)
+    monkeypatch.setitem(SCH.STATE, "last_error", None)
+    assert not SCH._first_data({"u": u}, lambda *_: None) and "Yahoo did not answer" in SCH.STATE["last_error"]
+
+
+def test_a_clause_with_a_missing_bracket_says_so():
+    from ps import userfilters as U
+    with pytest.raises(U.ChartinkError, match="a bracket is missing: the clause opens 3 and closes 2"):
+        U.parse_chartink("( {cash} ( latest close > latest sma( latest close , 200 ) )")
+
+
 # ------------------------------------------------------------------------------------------ whose day a scan is about
 @pytest.mark.parametrize("when,last,day", [("2026-12-26 11:00", "2026-12-24", "2026-12-24"), ("2026-12-28 08:30", "2026-12-24", "2026-12-24"),
                                            ("2026-12-24 11:02", "2026-12-24", "2026-12-23"), ("2026-12-24 22:05", "2026-12-23", "2026-12-23")])

@@ -401,7 +401,7 @@ def get(path, q):
         PAPER.watch(sym)
         qq = PAPER.quote(sym, fetch=True)
         if not qq:
-            raise ValueError(f"No price found for {sym}. Check the symbol (NSE symbols, like RELIANCE).")
+            raise ValueError(f"No price found for {sym}. Check the symbol (NSE symbols, like RELIANCE) and the internet connection.")
         kind = q.get("kind", "intraday")
         if kind not in ("intraday", "eod"):
             raise ValueError("kind must be intraday or eod")
@@ -566,6 +566,11 @@ def post(path, body):
         kind = body.get("kind")
         if kind not in ("intraday", "eod"):
             raise ValueError("kind must be intraday or eod")
+        if kind == "intraday":
+            from sm import market as MK
+            n = MK.now_ist()
+            if not MK.is_trading_day(n.date()) or n.hour * 60 + n.minute < 9 * 60 + 15:
+                raise ValueError("There are no candles from today to scan: the market opens at 09:15 on trading days.")
         if SC.RUNNING[kind]:
             return {"ok": True, "busy": True}
         threading.Thread(target=SC.run_quiet, args=(kind,), kwargs={"refresh": bool(body.get("refresh", True))}, daemon=True).start()

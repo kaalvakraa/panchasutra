@@ -111,6 +111,19 @@ def test_a_day_downloaded_before_the_close_is_not_a_finished_day(app):
         assert PLAN.for_symbol("SAIL", "eod", "bull")["bar"].startswith(bar)
 
 
+def test_a_candle_the_app_was_opened_in_is_not_a_signal_bar(app):
+    """Opened at 15:13: two minutes of the 15:00 candle are not that candle."""
+    app.store([], "15:12")
+    app.live([(f"15:{m}", 153, 153.1, 152.9, 153) for m in (13, 14)] + [(f"15:{m}", 153, 153.1, 152.9, 153) for m in range(15, 17)], "15:17")
+    app.clock("15:17:10")
+    p = app.plan()
+    assert p["bar"].startswith("2026-12-23") and "Old levels" in p["bar_note"]
+    app.store([("15:00", 153, 154.5, 151.5, 153), ("15:05", 153, 153.2, 152.8, 153), ("15:10", 153, 153.2, 152.8, 153)], "15:18")      # the broker's candles arrive
+    app.clock("15:18:10")
+    p = app.plan()
+    assert p["bar"] == DAY + "15:00" and p["entry"] == 151.49
+
+
 def test_old_levels_say_so(app):
     app.store([("09:15", 150, 150.5, 149.5, 150), ("09:20", 150, 150.2, 149.8, 150), ("09:25", 150, 150.2, 149.8, 150), ("09:30", 150, 150.2, 149.8, 150)], "09:35")
     app.clock("11:00")

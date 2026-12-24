@@ -339,6 +339,7 @@ def _tell_damaged(what, kept, log=print):
         pass
 
 
+NO_HISTORY = "The price history could not be downloaded: Yahoo did not answer. It is tried again by itself."
 NO_NET = "The stock list could not be downloaded. Is the internet connected? It is tried again every minute."
 
 
@@ -357,7 +358,12 @@ def _first_data(st, log=print):
     if D.need_bootstrap(u):
         log("panchasutra: first run, downloading price history for the filters (keep the app open, about 20-40 minutes)")
         D.bootstrap(u, log=log)
-    return bool(D.have_any(u))                 # with some of them the app works; the rest is fetched as it goes (tick)
+    if not D.have_any(u):
+        STATE["last_error"] = NO_HISTORY
+        return False
+    if STATE["last_error"] == NO_HISTORY:
+        STATE["last_error"] = None
+    return True                                # with some of them the app works; the rest is fetched as it goes (tick)
 
 
 def run(log=print):

@@ -282,7 +282,8 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
         if any_data:
             stats.append(st)
     checked = len(stats) + len(missing)
-    if real and save and not stats:
+    # before 09:30 no 15-minute candle has closed: that is a scan with nothing to read yet, not a computer without prices
+    if real and save and not stats and (kind == "eod" or not D.have_any(u)):
         raise NoPrices("There are no stock prices on this computer yet" + (", or none from today" if missing else "")
                        + ". Is the internet connected? The download is tried again by itself.")
     if kind == "eod" and need_today and checked and 100.0 * fresh / checked < float(cfg.get("eod_fresh_pct", 95.0)):
