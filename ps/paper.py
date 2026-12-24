@@ -646,7 +646,9 @@ def _trail(t, lo, hi, px=None):
     new = TRAIL.move(sgn, f["entry"], f["risk"], t.get("stop"), f["best"], f["atr"], cost)
     if new is None:
         return False
-    new = round(round(new / 0.05) * 0.05, 2)
+    from .plan import tick
+    step = tick(new)
+    new = round(round(new / step) * step, 2)
     old = t.get("stop")
     # moved in steps of a tenth of an ATR, so the journal stays readable
     if old is not None and sgn * (new - old) < max(0.05, 0.1 * f["atr"]):

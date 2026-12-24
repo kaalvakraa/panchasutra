@@ -13,6 +13,7 @@ import 'package:panchasutra/main.dart';
 import 'package:panchasutra/screens/market_lab.dart';
 import 'package:panchasutra/screens/settings.dart';
 import 'package:panchasutra/state.dart';
+import 'package:panchasutra/trade.dart';
 import 'package:panchasutra/ui_state.dart';
 
 import 'app_test.dart' show Fake, fixture, plan, scan, score;
@@ -129,6 +130,31 @@ void main() {
     await t.pumpAndSettle();
     expect(find.textContaining('Trade plan on'), findsOneWidget);
     expect(find.text('Paper trade'), findsNothing);
+  });
+
+  test('where the price stands against a plan (24 Dec 2026: setups past their stop read "0.06% to go")', () {
+    Map<String, dynamic> sell(num e, num s, num t1) => {'side': 'sell', 'entry': e, 'stop': s, 'target1': t1};
+    expect(planStage(sell(2466.45, 2469.6, 2461.7), 2470)!.stage, PlanStage.off);               // ASIANPAINT
+    expect(planStage(sell(152.92, 153.25, 152.42), 153.25)!.stage, PlanStage.off);              // SAIL, at its stop
+    expect(planStage(sell(419.65, 420.45, 418.45), 418.2)!.stage, PlanStage.late);              // VBL, below target 1
+    expect(planStage(sell(974.05, 976, 971.1), 972)!.long, contains('from here target 1 is 0.2 : 1'));       // NAM-INDIA
+    expect(planStage(sell(1870.95, 1874.1, 1866.2), 1873.3)!.short, '0.13% to entry');          // MAZDOCK
+    final buy = {'side': 'buy', 'entry': 102.0, 'stop': 99.0, 'target1': 106.5};
+    expect([98.5, 101, 103, 107].map((p) => planStage(buy, p)!.stage), [PlanStage.off, PlanStage.waiting, PlanStage.entered, PlanStage.late]);
+    expect(planStage(null, 5), isNull);
+    expect(planStage(buy, null), isNull);
+  });
+
+  testWidgets('the plan shows what is left after costs, and says when its candle is old', (t) async {
+    final p = {...plan, 'rr_net': 0.62, 'rr2_net': 1.53, 'bar_note': 'Old levels: from the candle that closed at 09:30.'};
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: SizedBox(width: 1100, child: PlanCard(p, ltp: 4080)))));
+    expect(find.text('1.5 : 1 · 0.6 after costs'), findsOneWidget);
+    expect(find.text('3 : 1 · 1.5 after costs'), findsOneWidget);
+    expect(find.textContaining('pays ₹0.62 for each ₹1 at risk'), findsOneWidget);
+    expect(find.textContaining('Old levels'), findsOneWidget);
+    expect(find.textContaining('Setup off'), findsNothing);
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: SizedBox(width: 1100, child: PlanCard(p, ltp: 4050)))));
+    expect(find.textContaining('Setup off: the price is already at or below the stop'), findsOneWidget);
   });
 
   testWidgets('a sell from the end-of-day list is intraday: shorts are not delivery', (t) async {

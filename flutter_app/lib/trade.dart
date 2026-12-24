@@ -647,6 +647,28 @@ void tradePlaced(BuildContext context, Map<String, dynamic>? tr) {
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
 }
 
+/// Where the price stands against a plan: still before the entry, past it, or no longer a setup at all.
+enum PlanStage { waiting, entered, late, off }
+
+/// [short] is for a list's row, [long] for the plan's own card.
+({PlanStage stage, String short, String long})? planStage(Map<String, dynamic>? plan, num? ltp) {
+  final e = plan?['entry'], s = plan?['stop'], t1 = plan?['target1'];
+  if (e is! num || s is! num || ltp == null || ltp <= 0) return null;
+  final sell = plan!['side'] == 'sell';
+  if (sell ? ltp >= s : ltp <= s) {
+    return (stage: PlanStage.off, short: 'past the stop', long: 'Setup off: the price is already ${sell ? 'at or above' : 'at or below'} the stop');
+  }
+  if (sell ? ltp > e : ltp < e) {
+    final away = ((e - ltp).abs() / ltp * 100).toStringAsFixed(2);
+    return (stage: PlanStage.waiting, short: '$away% to entry', long: '$away% to go');
+  }
+  if (t1 is num && (sell ? ltp <= t1 : ltp >= t1)) {
+    return (stage: PlanStage.late, short: 'target 1 reached', long: 'Too late: the price has already reached target 1');
+  }
+  final left = t1 is num && ltp != s ? ' · from here target 1 is ${((t1 - ltp).abs() / (ltp - s).abs()).toStringAsFixed(1)} : 1' : '';
+  return (stage: PlanStage.entered, short: sell ? 'below entry' : 'above entry', long: 'Price is past the entry$left');
+}
+
 /// Entry, stop and two targets in one compact block, for Top 10 and the scan rows' details.
 class PlanCard extends StatelessWidget {
   const PlanCard(this.plan, {super.key, this.ltp, this.onTrade});
@@ -659,13 +681,11 @@ class PlanCard extends StatelessWidget {
     final t = Theme.of(context);
     final sell = plan['side'] == 'sell';
     final c = sell ? Palette.bear : Palette.bull;
-    final entry = plan['entry'] as num?;
-    String status = '';
-    if (ltp != null && entry != null) {
-      final away = (entry - ltp!) / ltp! * 100;
-      final triggered = sell ? ltp! <= entry : ltp! >= entry;
-      status = triggered ? 'Price is past the entry' : '${away.abs().toStringAsFixed(2)}% to go';
-    }
+    final at = planStage(plan, ltp);
+    final gone = at?.stage == PlanStage.off || at?.stage == PlanStage.late;
+    // what a target pays for each rupee at risk, before and after a round trip's charges and slippage
+    String pays(String gross, Object? net) => net is num ? '$gross · ${net.toStringAsFixed(1)} after costs' : gross;
+    final net = plan['rr_net'];
     Widget cell(String label, Object? v, {Color? color, String? sub, bool rupees = true}) => Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(label, style: t.textTheme.labelSmall),
@@ -688,7 +708,8 @@ class PlanCard extends StatelessWidget {
             child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: Gap.sm, runSpacing: Gap.xs, children: [
               Pill(sell ? 'Sell setup' : 'Buy setup', color: c),
               Text('Trade plan on ${plan['timeframe'] == '15m' ? '15-minute' : 'daily'} bars', style: t.textTheme.titleSmall),
-              if (status.isNotEmpty) Text(status, style: t.textTheme.bodySmall),
+              if (plan['bar'] != null) Text('candle of ${fmtWhen(plan['timeframe'] == '15m' ? plan['bar'] : '${plan['bar']}'.split(' ').first)}', style: t.textTheme.bodySmall),
+              if (at != null) Text(at.long, style: t.textTheme.bodySmall?.copyWith(color: gone ? Palette.warn : null, fontWeight: gone ? FontWeight.w600 : null)),
             ]),
           ),
           if (onTrade != null) ...[
@@ -700,8 +721,8 @@ class PlanCard extends StatelessWidget {
         Row(children: [
           cell(sell ? 'Sell below' : 'Buy above', plan['entry'], color: c),
           cell('Stop loss', plan['stop'], color: Palette.bear, sub: plan['risk_pct'] != null ? '${plan['risk_pct']}% risk' : null),
-          cell('Target 1', plan['target1'], color: Palette.bull, sub: '1.5 : 1'),
-          cell('Target 2', plan['target2'], color: Palette.bull, sub: '3 : 1'),
+          cell('Target 1', plan['target1'], color: Palette.bull, sub: pays('1.5 : 1', net)),
+          cell('Target 2', plan['target2'], color: Palette.bull, sub: pays('3 : 1', plan['rr2_net'])),
           if (plan['qty'] == null && plan['qty_note'] != null)
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -717,6 +738,10 @@ class PlanCard extends StatelessWidget {
                     : '₹${fmtNum(plan['risk_rupees'], 0)} at risk'),
         ]),
         const SizedBox(height: Gap.sm),
+        if (plan['bar_note'] != null) Text('${plan['bar_note']}', style: t.textTheme.bodySmall?.copyWith(color: Palette.warn)),
+        if (net is num && net < 1)
+          Text('Costs are large next to this narrow stop: after charges and slippage, target 1 pays ₹${net.toStringAsFixed(2)} for each ₹1 at risk.',
+              style: t.textTheme.bodySmall?.copyWith(color: Palette.warn)),
         if (plan['market_note'] != null) Text('${plan['market_note']}', style: t.textTheme.bodySmall?.copyWith(color: Palette.warn)),
         Text('${plan['basis'] ?? ''} Not advice; for paper trading.', style: t.textTheme.bodySmall),
       ]),

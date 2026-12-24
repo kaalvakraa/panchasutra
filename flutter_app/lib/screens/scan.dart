@@ -557,20 +557,15 @@ class _HitRow extends StatelessWidget {
     const figs = TextStyle(fontFeatures: tabular);
     String status = '';
     Color statusColor = Palette.text2;
-    if (plan != null && ltp != null) {
-      final e = plan['entry'] as num;
-      final past = sell ? ltp <= e : ltp >= e;
-      if (past) {
-        status = sell ? 'below entry' : 'above entry';
-        statusColor = Palette.bull;
-        final s = plan['stop'] as num;
-        if (sell ? ltp >= s : ltp <= s) {
-          status = 'past the stop';
-          statusColor = Palette.bear;
-        }
-      } else {
-        status = '${((e - ltp).abs() / ltp * 100).toStringAsFixed(2)}% to entry';
-      }
+    final at = planStage(plan, ltp);
+    if (at != null) {
+      status = at.short;
+      statusColor = switch (at.stage) {
+        PlanStage.waiting => Palette.text2,
+        PlanStage.entered => Palette.bull,
+        PlanStage.late => Palette.warn,
+        PlanStage.off => Palette.bear,
+      };
     }
     return InkWell(
       onTap: onTap,

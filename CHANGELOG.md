@@ -22,6 +22,15 @@
   scan ran; "Client is already closed" fixed (the app reconnects by itself).
 - The reasons behind a model's pick are worked out about 150 times faster, with the same numbers.
 
+### Trade plans: the right candle, valid prices and the reward after costs
+- **The plan uses the last whole 15-minute candle.** With a broker connected it read only the candles saved when the app
+  opened, and it took a candle for finished by the clock alone: after 3:30 PM the levels came from 3:15 to 3:20. It now uses
+  the live candles the scan uses, waits until a candle's prices are all in, and shows which candle it is from.
+- **Reward to risk after costs** is shown next to 1.5 : 1 and 3 : 1, with a warning when the costs are larger than the edge.
+- **A setup that is over says so:** the price is already past the stop, or has already reached target 1. It read "0.06% to go".
+- **Prices on the NSE's price steps** (10 paise above ₹1,000, 50 paise above ₹5,000, and so on).
+- Signals recorded before this keep the levels they were recorded with.
+
 ### Lists that would not open, and Yahoo on a connected broker
 - **Every list, colour box and question inside the app opens:** trading system, exit, candle type, an indicator's source and
   line style, the trade plan's side, Market Lab's replay lists, "Delete all drawings?". A browser opens these as windows of

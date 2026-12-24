@@ -60,7 +60,11 @@ def _migrate(c):
     for table, col, typ in MIGRATIONS:
         have = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
         if col not in have:
-            c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+            try:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+            except sqlite3.OperationalError as e:         # another connection added it since the look above
+                if "duplicate column" not in str(e):
+                    raise
 
 
 def save_scan(kind, started, as_of, source, hits, stats, note="", missing=()):

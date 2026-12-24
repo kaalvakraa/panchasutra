@@ -287,12 +287,18 @@ class _RankRow extends StatelessWidget {
                   _Meter(matched.toDouble(), of.toDouble(), bull: (e['bull'] as num?) ?? 0, bear: (e['bear'] as num?) ?? 0),
                   if (e['plan'] is Map) ...[
                     const SizedBox(height: 4),
-                    Text(
-                        '${sideWord('${(e['plan'] as Map)['side']}')} ${(e['plan'] as Map)['side'] == 'sell' ? 'below' : 'above'} ₹${fmtNum((e['plan'] as Map)['entry'])}'
-                        ' · stop ₹${fmtNum((e['plan'] as Map)['stop'])}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.textTheme.bodySmall?.copyWith(fontSize: 12, color: (e['plan'] as Map)['side'] == 'sell' ? Palette.bear : Palette.bull)),
+                    Builder(builder: (_) {
+                      final p = Map<String, dynamic>.from(e['plan'] as Map);
+                      final at = planStage(p, (quote?['ltp'] as num?) ?? (e['close'] as num?));
+                      final gone = at?.stage == PlanStage.off || at?.stage == PlanStage.late;
+                      return Text(
+                          gone
+                              ? 'Setup over: ${at!.short}'
+                              : '${sideWord('${p['side']}')} ${p['side'] == 'sell' ? 'below' : 'above'} ₹${fmtNum(p['entry'])} · stop ₹${fmtNum(p['stop'])}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.textTheme.bodySmall?.copyWith(fontSize: 12, color: gone ? Palette.text2 : p['side'] == 'sell' ? Palette.bear : Palette.bull));
+                    }),
                   ],
                 ]),
               ),
