@@ -48,6 +48,15 @@
 - **Pine Script:** `var` inside functions, loops that count down, `timeframe.period`, and scripts that could freeze the app.
 - **Sharing with the app maker:** nothing is sent before the notice has been read; long queues get through, and one refused script
   no longer holds up the rest.
+- **Brokers:** one stock your broker refuses no longer stops the morning candles of all the others; a stock asked for too fast is
+  tried again instead of counting as done; "too many requests" from Angel One or FYERS no longer ends today's login; a damaged stock
+  list is downloaded again.
+- **Index systems:** VWAP pullback, engulfing, hammer and CPR shorts are found by the same rule as longs (their results change);
+  signals come from finished candles only.
+- **Smart Money** tiles show structure an hour after the open, not from 11:45.
+- **Updating or uninstalling** while the app sits in the tray closes it first.
+- Company reports work without profit figures and compare the same quarter a year apart; a price recording survives a restart; one
+  damaged candle file no longer stops the swing research; background work could be held back until a restart.
 - `run.bat`, `run.sh` and `desktop.py` open the page signed in. The engine's log starts again at 5 MB.
 
 ### Part 1: processor use (the client's complaint)

@@ -180,7 +180,7 @@ def path(closes, base):
 
 def _read(df, daily=None):
     try:
-        r = smc.read(df, 2, daily) if df is not None and len(df) >= 12 else None
+        r = smc.read(df, 2, daily, least=12) if df is not None else None         # today's candles only: an hour of them, not 30 (11:45)
     except Exception:
         return None
     if not r:

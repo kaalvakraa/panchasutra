@@ -10,6 +10,7 @@ import urllib.parse
 import numpy as np
 import pandas as pd
 
+from ps import files
 from sm import market as M
 from sx import universe as U
 from . import bars as B
@@ -188,8 +189,9 @@ def build(sym):
     g_inc, g_pat = growth("income"), growth("profit")
     n_pairs = len(pairs)
     q_yoy = None
-    if len(fin) >= 5 and fin[-1]["profit"] is not None and fin[-5]["profit"] and fin[-5]["profit"] > 0:
-        q_yoy = (fin[-1]["profit"] / fin[-5]["profit"] - 1) * 100
+    then = byd.get(str((pd.Timestamp(fin[-1]["date"]) - pd.DateOffset(years=1)).date())[:7]) if fin else None      # a quarter can be missing
+    if then and fin[-1]["profit"] is not None and then["profit"] and then["profit"] > 0:
+        q_yoy = (fin[-1]["profit"] / then["profit"] - 1) * 100
     margin = ttm_pat / ttm_inc * 100 if ttm_inc and ttm_pat is not None else None
     norm = I.MARGIN_NORM.get(macro_name, 8)
     profit_q = sum(1 for p in pat if p > 0)
@@ -292,8 +294,9 @@ def build(sym):
     lines = [f"{q.get('name') or sym}: {what}",
              f"It is a {size_word} company: the market values the whole business at about ₹{mcap_cr:,.0f} crore."]
     if ttm_inc:
-        lines.append(f"In the last 12 months it brought in ₹{ttm_inc:,.0f} crore and kept ₹{ttm_pat:,.0f} crore as profit"
-                     + (f", about ₹{margin:.1f} of profit on every ₹100 of sales." if margin is not None else "."))
+        lines.append(f"In the last 12 months it brought in ₹{ttm_inc:,.0f} crore. Its profit is not in NSE's filings." if ttm_pat is None else
+                     f"In the last 12 months it brought in ₹{ttm_inc:,.0f} crore and " + (f"kept ₹{ttm_pat:,.0f} crore as profit" if ttm_pat >= 0 else f"lost ₹{-ttm_pat:,.0f} crore")
+                     + (f", about ₹{margin:.1f} of profit on every ₹100 of sales." if margin is not None and margin >= 0 else "."))
     if g_inc is not None or g_pat is not None:
         lines.append(("Compared with the same quarters a year earlier, " if n_pairs < 4 else "Compared with the 12 months before, ") + ", ".join(x for x in (
             f"income is {'up' if g_inc >= 0 else 'down'} {abs(g_inc):.0f}%" if g_inc is not None else None,
@@ -319,7 +322,9 @@ def build(sym):
 def report(sym, fresh=False):
     p = DIR / f"{sym}.json"
     if not fresh and p.exists() and time.time() - p.stat().st_mtime < 12 * 3600:
-        return json.loads(p.read_text())
+        r = files.load(p, None)
+        if r:
+            return r
     r = build(sym)
-    p.write_text(json.dumps(r, default=float))
+    files.write(p, json.dumps(r, default=float))
     return r

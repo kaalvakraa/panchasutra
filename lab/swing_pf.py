@@ -13,7 +13,9 @@ def panels():
     for p in sorted((B.ROOT / "1d").glob("*.pkl")):
         if p.stem in B.INDICES:
             continue
-        d = pd.read_pickle(p)
+        d = B.load(p.stem, "1d")                     # one candle a day; None for a file that cannot be read
+        if d is None:
+            continue
         d = d[d.volume > 0]
         d = d[~d.index.duplicated(keep="last")]
         idx = [x.date() for x in d.index]

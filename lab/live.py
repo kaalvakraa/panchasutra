@@ -9,6 +9,7 @@ import urllib.parse
 import numpy as np
 import pandas as pd
 
+from ps import files
 from sm import market as M
 from . import bars as B
 from . import features as F
@@ -38,8 +39,9 @@ def bars(sym, tf):
     df = pd.DataFrame({k: o[k] for k in ("open", "high", "low", "close", "volume")},
                       index=pd.to_datetime(d["timestamp"], unit="s", utc=True).tz_convert(M.IST)).dropna(subset=["open", "high", "low", "close"])
     df["volume"] = df["volume"].fillna(0)
+    # real candles only: while the market trades Yahoo adds a loose row at the second of the last trade
     t = df.index.hour * 60 + df.index.minute
-    df = df[(t >= 555) & (t < 930)]
+    df = df[(t >= 555) & (t < 930) & (df.index.second == 0) & ((t - 555) % TFMIN[tf] == 0)]
     old = B.load(sym, tf) if tf in ("5m", "60m") else None
     if old is not None:
         df = pd.concat([old, df])
@@ -133,6 +135,8 @@ def chart_trades(sym, tf="5m", strat=None, trend=None, exit_mode=None, max_cost_
             s = stop[i]
             if not np.isfinite(s):
                 continue
+            if last_bar and time.time() < g["ts"][i] + TFMIN[tf] * 60:
+                continue          # this candle is still forming: not a signal yet
             if last_bar:          # signal on the newest closed bar: the trade starts at the next open
                 e = g["c"][i]
                 r = e - s
@@ -191,7 +195,7 @@ def paper_tick():
             seen[k] = {**seen.get(k, {}), **t, "sym": sym, "logged": seen.get(k, {}).get("logged") or int(time.time())}
     j["trades"] = sorted(seen.values(), key=lambda x: x["t_in"])
     j["updated"] = int(time.time())
-    JOURNAL.write_text(json.dumps(j))
+    files.write(JOURNAL, json.dumps(j))
     return j
 
 

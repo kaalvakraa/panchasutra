@@ -79,6 +79,8 @@ class Client:
             raise McpError(f"The server answered {e.code}: {body[:200] or e.reason}") from None
         except urllib.error.URLError as e:
             raise McpError(f"Couldn't reach the server: {e.reason}") from None
+        except OSError as e:                         # connected, then nothing more came
+            raise McpError(f"The server stopped answering ({type(e).__name__}).") from None
 
     def request(self, method, params=None):
         mid = next(self._ids)

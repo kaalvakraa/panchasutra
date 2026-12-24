@@ -5,7 +5,9 @@ def ew_index():
     cl = {}
     for p in sorted((B.ROOT / "1d").glob("*.pkl")):
         if p.stem in B.INDICES: continue
-        d = pd.read_pickle(p); d = d[d.volume > 0]; d = d[~d.index.duplicated(keep="last")]
+        d = B.load(p.stem, "1d")                     # one candle a day; None for a file that cannot be read
+        if d is None: continue
+        d = d[d.volume > 0]; d = d[~d.index.duplicated(keep="last")]
         cl[p.stem] = pd.Series(d.close.values, index=[x.date() for x in d.index])
     C = pd.DataFrame(cl).sort_index()
     r = C.pct_change(fill_method=None)

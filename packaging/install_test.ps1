@@ -51,17 +51,19 @@ if ($r.settings.eod_time -ne '16:20') { throw 'could not save a setting' }
 StopApp $p
 "first start reached Ready 100%, a setting was saved, and the engine stopped with the app"
 
-Step 'Update to the new version'
+Step 'Update to the new version while the app is running'
+$p = StartApp
 Install $New
+if (-not $p.HasExited) { throw 'the update did not close the running app' }
+if (EngineUp) { throw 'the old engine kept running through the update' }
 $v = Version
 if ($v -eq '0.0.1') { throw 'the version did not change after the update' }
 $s = Get-Content "$data\ps\settings.json" | ConvertFrom-Json
 if ($s.eod_time -ne '16:20') { throw 'the update lost your settings' }
 $p = StartApp
-StopApp $p
 "updated to $v; settings kept; the updated app starts"
 
-Step 'Uninstall'
+Step 'Uninstall while the app is running'
 $p = Start-Process -FilePath "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
 for ($i = 0; $i -lt 30 -and (Test-Path "$app\Panchasutra.exe"); $i++) { Start-Sleep 2 }
 if (Test-Path "$app\Panchasutra.exe") { throw 'the app is still there after uninstall' }

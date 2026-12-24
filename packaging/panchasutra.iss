@@ -23,6 +23,9 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayName=Panchasutra
+; the app usually sits in the tray: it is closed for the update (see PrepareToInstall), never asked about
+CloseApplications=force
+RestartApplications=no
 UninstallDisplayIcon={app}\Panchasutra.exe
 LicenseFile=..\LICENSE
 ; the owner's logo (branding/): the mark up to 64 px, the full logo from 128 px; wizard pictures at 100% and 200%
@@ -45,7 +48,19 @@ Name: "{group}\Uninstall Panchasutra"; Filename: "{uninstallexe}"
 Name: "{userdesktop}\Panchasutra"; Filename: "{app}\Panchasutra.exe"; Tasks: desktopicon
 
 [UninstallRun]
-Filename: "{cmd}"; Parameters: "/C taskkill /IM panchasutra-engine.exe /F"; Flags: runhidden; RunOnceId: "StopEngine"
+; the app first: it starts the engine again when that stops
+Filename: "{cmd}"; Parameters: "/C taskkill /IM Panchasutra.exe /F & taskkill /IM panchasutra-engine.exe /F"; Flags: runhidden; RunOnceId: "StopEngine"
 
 [Run]
 Filename: "{app}\Panchasutra.exe"; Description: "Start Panchasutra"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// An update while the app is running (it is usually in the tray): close it and its engine before any file is replaced.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{cmd}'), '/C taskkill /IM Panchasutra.exe /F & taskkill /IM panchasutra-engine.exe /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(1000);
+  Result := '';
+end;

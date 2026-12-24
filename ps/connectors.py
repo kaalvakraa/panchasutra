@@ -131,9 +131,8 @@ def test(name, opener=None):
 def call(name, tool, arguments=None, opener=None):
     if not isinstance(arguments, (dict, type(None))):
         raise ValueError("Tool inputs must be an object of names and values.")
-    cl = client(name, opener)
     try:
-        out = cl.call(str(tool), arguments or {})
+        out = client(name, opener).call(str(tool), arguments or {})
     except mcp.McpError as e:
         return {"ok": False, "error": str(e)[:300]}
     out.pop("raw", None)

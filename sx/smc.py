@@ -78,9 +78,9 @@ def vwap(df):
     return (tp * v).groupby(day.values).cumsum() / v.groupby(day.values).cumsum().replace(0, np.nan)
 
 
-def read(df, swing=2, daily=None):
-    """Everything the levels panel shows for one intraday frame."""
-    if len(df) < 30:
+def read(df, swing=2, daily=None, least=30):
+    """Everything the levels panel shows for one intraday frame of at least `least` candles."""
+    if len(df) < least:
         return None
     a = S.analyse(df, swing)
     d = a["df"]

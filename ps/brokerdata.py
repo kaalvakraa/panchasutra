@@ -94,7 +94,7 @@ def _get(sym, tf, start, end, budget, history=None):
                 time.sleep(65)
                 continue
             raise
-    return None
+    raise TooFast(f"{sym}: the broker keeps asking the app to slow down")
 
 
 def _kind():
@@ -105,6 +105,32 @@ def _kind():
 
 class BudgetSpent(Exception):
     pass
+
+
+class TooFast(Exception):
+    """The broker still says "slow down" after three waits: stop for now. Nothing is marked as downloaded."""
+
+
+IN_A_ROW = 3         # stocks refused one after another: then it may be the login or the connection, so Nifty is asked for
+TRIES = 3            # a stock the broker refused this often today is not asked for again
+
+
+def _each(symbols, work, probe):
+    """work(symbol) for every stock. One the broker refuses, or has no name for, is left out and the others go on.
+    After three in a row probe() asks for something that always exists: it raises when the broker answers nothing at all.
+    Returns those left out."""
+    left, row = [], 0
+    for sym in symbols:
+        try:
+            work(sym)
+            row = 0
+        except (ValueError, LookupError):
+            row += 1
+            if row >= IN_A_ROW:
+                probe()
+                row = 0
+            left.append(sym)
+    return left
 
 
 def _session_open(day):
@@ -125,21 +151,33 @@ def fill_today(symbols, log=print, history=None, budget=None, save=B.save, now=N
         return 0
     d = _usage()
     done = set(d.get("filled") or [])
-    todo = [s for s in symbols if s not in done]
+    refused = d.get("refused") or {}
+    todo = [s for s in symbols if s not in done and refused.get(s, 0) < TRIES]
     STATE.update(today=now.date().isoformat(), wanted=len(symbols), filled=len(done & set(symbols)), running=True, error=None,
                  broker=b.name if b else "test")
     n = 0
+
+    def one(sym):
+        nonlocal n
+        df = _get(sym, "5m", start.timestamp(), now.timestamp(), budget, history)
+        if df is not None and len(df):
+            save(sym, "5m", df)
+        with _LOCK:
+            d = _usage()
+            d.setdefault("filled", []).append(sym)
+            _save_usage(d)
+        n += 1
+        STATE["filled"] += 1
     try:
-        for sym in todo:
-            df = _get(sym, "5m", start.timestamp(), now.timestamp(), budget, history)
-            if df is not None and len(df):
-                save(sym, "5m", df)
+        left = _each(todo, one, lambda: _get("NIFTY", "5m", start.timestamp(), now.timestamp(), budget, history))
+        if left:
             with _LOCK:
                 d = _usage()
-                d.setdefault("filled", []).append(sym)
+                r = d.setdefault("refused", {})
+                r.update({s: r.get(s, 0) + 1 for s in left})
                 _save_usage(d)
-            n += 1
-            STATE["filled"] += 1
+            STATE["retry_at"] = time.time() + RETRY_AFTER
+            log(f"panchasutra: the broker gave no candles for {len(left)} stocks ({', '.join(left[:6])}); the rest are in")
     except BudgetSpent:
         STATE["error"] = "today's request allowance for history is used up; the rest use Yahoo's delayed candles for the morning"
         log(f"panchasutra: broker history allowance used up after {n} stocks")
@@ -175,17 +213,20 @@ def intraday_history(symbols, log=print, history=None, budget=None, save=B.save,
     tfs = b.history_tfs if b else ("60m", "5m")
     now = now or M.now_ist()
     n = 0
+
+    def one(sym):
+        nonlocal n
+        if "60m" in tfs:
+            h = _span(sym, "60m", now - dt.timedelta(days=200), now, budget, history, span.get("60m", 100))
+            if h is not None and len(h):
+                save(sym, "60m", h)
+        if "5m" in tfs:
+            m5 = _span(sym, "5m", now - dt.timedelta(days=30), now, budget, history, span.get("5m", 30))
+            if m5 is not None and len(m5):
+                save(sym, "5m", m5)
+        n += 1
     try:
-        for sym in symbols:
-            if "60m" in tfs:
-                h = _span(sym, "60m", now - dt.timedelta(days=200), now, budget, history, span.get("60m", 100))
-                if h is not None and len(h):
-                    save(sym, "60m", h)
-            if "5m" in tfs:
-                m5 = _span(sym, "5m", now - dt.timedelta(days=30), now, budget, history, span.get("5m", 30))
-                if m5 is not None and len(m5):
-                    save(sym, "5m", m5)
-            n += 1
+        _each(symbols, one, lambda: _get("NIFTY", tfs[0], (now - dt.timedelta(days=5)).timestamp(), now.timestamp(), budget, history))
     except BudgetSpent:
         log(f"panchasutra: broker history allowance used up after {n} stocks")
     except Exception as e:
@@ -234,12 +275,14 @@ def daily_history(symbols, log=print, history=None, budget=None, save=B.save, no
     span = (b.history_span if b else {}) or {}
     now = now or M.now_ist()
     done = []
+
+    def one(sym):
+        d = _span(sym, "1d", now - dt.timedelta(days=days), now, budget, history, span.get("1d", 365))
+        if d is not None and len(d):
+            save(sym, "1d", d)
+            done.append(sym)
     try:
-        for sym in symbols:
-            d = _span(sym, "1d", now - dt.timedelta(days=days), now, budget, history, span.get("1d", 365))
-            if d is not None and len(d):
-                save(sym, "1d", d)
-                done.append(sym)
+        _each(symbols, one, lambda: _get("NIFTY", "1d", (now - dt.timedelta(days=10)).timestamp(), now.timestamp(), budget, history))
     except BudgetSpent:
         log(f"panchasutra: broker history allowance used up after {len(done)} stocks")
     except Exception as e:

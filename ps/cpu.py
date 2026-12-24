@@ -158,6 +158,7 @@ SLICE = 0.02                    # seconds of work between two looks at the gate
 INTERACTIVE_PAUSE = 2.0         # a request from the screen pauses batch work for at most this long
 POLICY = {"mode": None}         # the mode in effect (the watchdog and battery saver may set a lower one than chosen)
 INTERACTIVE = {"n": 0}
+_COUNT = threading.Lock()       # two requests ending at once must both be counted: one lost would hold batch work back for good
 _SLOT = threading.Condition()
 _SLOTS = {"busy": 0, "periodic_waiting": 0}
 _LOCAL = threading.local()
@@ -190,11 +191,13 @@ def slots():
 class interactive:
     """Around a request from the screen: batch work steps aside for it (at most 2 s)."""
     def __enter__(self):
-        INTERACTIVE["n"] += 1
+        with _COUNT:
+            INTERACTIVE["n"] += 1
         return self
 
     def __exit__(self, *exc):
-        INTERACTIVE["n"] = max(0, INTERACTIVE["n"] - 1)
+        with _COUNT:
+            INTERACTIVE["n"] = max(0, INTERACTIVE["n"] - 1)
         return False
 
 

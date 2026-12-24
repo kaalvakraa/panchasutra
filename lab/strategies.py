@@ -16,6 +16,12 @@ def nz(x):
     return np.nan_to_num(np.asarray(x, float), nan=0.0) > 0
 
 
+def above(level, share):
+    """A little above a price level, as a share of the price. Shorts run on the mirrored chart, where prices are negative
+    and level * 1.001 would be below it."""
+    return level + np.abs(level) * share
+
+
 def mn(*xs):
     return np.fmin.reduce(xs)
 
@@ -34,7 +40,7 @@ def pdh_break(f):
 
 
 def cpr_break(f):
-    narrow = (f["cpr_top"] - f["cpr_bot"]) / f["c"] < 0.004
+    narrow = (f["cpr_top"] - f["cpr_bot"]) / np.abs(f["c"]) < 0.004
     return nz(cross_up(f["c"], f["cpr_top"])) & narrow & (f["k"] > 0), mn(f["cpr_bot"], f["low3"]) - 0.1 * f["atr"]
 
 
@@ -100,7 +106,7 @@ def inside_break(f):
 
 # ----------------------------------------------------------------------------- VWAP / averages / momentum
 def vwap_pullback(f):
-    touch = f["l"] <= f["vwap"] * 1.0008
+    touch = f["l"] <= above(f["vwap"], 0.0008)
     return touch & (f["c"] > f["vwap"]) & (f["c"] > f["o"]) & (f["k"] >= 3), mn(f["l"], f["low3"]) - 0.2 * f["atr"]
 
 
@@ -161,12 +167,12 @@ def rs_pullback(f):
 
 # ----------------------------------------------------------------------------- candles
 def engulf_ema(f):
-    near = f["l"] <= np.maximum(f["ema20"], f["vwap"]) * 1.002
+    near = f["l"] <= above(np.maximum(f["ema20"], f["vwap"]), 0.002)
     return f["bull_engulf"] & near, mn(f["l"], shift(f["l"])) - 0.1 * f["atr"]
 
 
 def hammer_vwap(f):
-    return f["hammer"] & (f["l"] <= f["vwap"] * 1.001) & (f["c"] > f["vwap"]), f["l"] - 0.1 * f["atr"]
+    return f["hammer"] & (f["l"] <= above(f["vwap"], 0.001)) & (f["c"] > f["vwap"]), f["l"] - 0.1 * f["atr"]
 
 
 def soldiers(f):

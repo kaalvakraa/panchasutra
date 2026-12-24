@@ -24,6 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from ps import files
 from sm import market as M
 
 DIR = M.DATA / "brokers"
@@ -72,6 +73,7 @@ class Later(ValueError):
         self.wait = wait
 
 
+SLOW = re.compile(r"access rate|rate\s*limit|too many (?:requests|hits)|limit reached", re.I)      # "slow down", in a broker's own words
 BEFORE_CALL = []      # fn(who, url) before every request: the feed layer's request budget
 ON_429 = []           # fn(who) after a "too many requests" answer
 
@@ -95,10 +97,13 @@ def call(who, url, headers=None, body=None, form=None, text=None, timeout=20, me
         with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h, method=method), timeout=timeout) as r:
             raw = r.read()
     except urllib.error.HTTPError as e:
-        msg = _message(e.read() or b"") or f"HTTP {e.code}"
-        if e.code in (400, 401, 403):
+        raw = e.read() or b""
+        msg = _message(raw) or f"HTTP {e.code}"
+        # Angel One says "Access denied because of exceeding access rate" with a 403: not a no to the login
+        slow = e.code == 429 or bool(SLOW.search(raw[:2000].decode("utf-8", "replace")))
+        if e.code in (400, 401, 403) and not slow:
             raise Refused(f"{who} refused: {msg}")
-        if e.code == 429:
+        if slow:
             for fn in ON_429:
                 try:
                     fn(who)
@@ -237,7 +242,9 @@ def nse_list():
         return _NSE["d"]
     DIR.mkdir(parents=True, exist_ok=True)
     f = DIR / "nse.json"
-    if not f.exists() or time.time() - f.stat().st_mtime > 20 * 3600:
+    old = files.load(f, None)                    # none yet, or one cut short when the app was closed: download it
+    old = old if isinstance(old, dict) and old else None
+    if old is None or time.time() - f.stat().st_mtime > 20 * 3600:
         d = {}
         ua = {"User-Agent": "MarketLab/3"}
         try:
@@ -252,10 +259,11 @@ def nse_list():
             except Exception:
                 pass
         if len(d) > 1000:
-            f.write_text(json.dumps(d))
-        elif not f.exists():
+            files.write(f, json.dumps(d))
+            old = d
+        elif old is None:
             raise ValueError("Could not download the NSE stock list. Check your internet connection.")
-    _NSE.update(t=time.time(), d=json.loads(f.read_text()))
+    _NSE.update(t=time.time(), d=old)
     return _NSE["d"]
 
 
@@ -987,6 +995,8 @@ class Fyers(Broker):
             self.every = self.poll_every(len(w))
         for part in chunks(w.values(), 50):
             r = call(self.name, "https://api-t1.fyers.in/data/quotes?symbols=" + qs(",".join(part)), h)
+            if r.get("code") == -429 or (r.get("s") == "error" and SLOW.search(str(r.get("message") or ""))):
+                raise ValueError("FYERS asked to slow down (too many requests). Trying again in a moment.")
             if r.get("s") == "error":
                 raise Refused("FYERS refused: " + (r.get("message") or "unknown reason"))
             yield read(r)
@@ -1203,12 +1213,13 @@ class Kotak(Broker):
             raise Refused("Kotak Neo refused the MPIN: " + (_message(json.dumps(r)) or "check it and try again"))
         base = d.get("baseUrl") or "https://cis.kotaksecurities.com"
         host = urllib.parse.urlparse(base).hostname or ""
-        if not base.startswith("https://") or not host.endswith(("kotaksecurities.com", "kotakneo.com")):
+        own = lambda h: any(h == d or h.endswith("." + d) for d in ("kotaksecurities.com", "kotakneo.com"))
+        if not base.startswith("https://") or not own(host):
             raise Refused("Kotak Neo sent an address that is not its own. Nothing was sent there.")
         sess = {"base": base.rstrip("/")}
         feed = str(d.get("feedUrl") or d.get("feed_url") or d.get("wsUrl") or "")
         fh = urllib.parse.urlparse(feed.replace("https://", "wss://", 1)).hostname or ""
-        if feed and fh.endswith(("kotaksecurities.com", "kotakneo.com")):
+        if feed and own(fh):
             sess.update(feed=feed.replace("https://", "wss://", 1), sid=d.get("sid") or "", auth=d.get("token") or "", ucc=k["ucc"].upper())
         return sess
 
@@ -1781,8 +1792,12 @@ class IIFL(Broker):
             raise Refused(f"IIFL refused the live stream: {e}") if "refused" in str(e) else ValueError(f"IIFL live stream: {e}")
         idx = set(NSE_INDEX_TOKENS) | set(INDICES)
         cl.subscribe([IF.topic(v, index=sym in idx) for sym, v in list(names.items())[:IF.MAX_TOPICS]])
-        stop = threading.Thread(target=lambda: (off.wait(), cl.close()), daemon=True)
-        stop.start()
+
+        def watch():                             # ends with this connection too: each reconnect used to leave one behind
+            while not cl.off.is_set():
+                if off.wait(2):
+                    cl.close()
+        threading.Thread(target=watch, daemon=True).start()
         cl.loop()
 
 

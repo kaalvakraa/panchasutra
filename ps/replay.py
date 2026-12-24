@@ -15,6 +15,7 @@ import csv
 import gzip
 import threading
 import time
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -60,7 +61,7 @@ class Recorder:
             if self._day != day:
                 self._close()
                 TICKS.mkdir(parents=True, exist_ok=True)
-                self._f = gzip.open(TICKS / f"{day.isoformat()}.csv.gz", "at", newline="")
+                self._f = gzip.open(_next_part(TICKS / f"{day.isoformat()}.csv.gz"), "at", newline="")
                 self._day = day
             self._f.write(f"{t:.3f},{sym},{ltp},{vol or 0}\n")
             self._n += 1
@@ -77,27 +78,45 @@ class Recorder:
             self._close()
 
 
+def parts(path):
+    """A day's recording, in order: <day>.csv.gz, then <day>.2.csv.gz ... one more each time the app was started again."""
+    path = Path(path)
+    day = path.name.removesuffix(".csv.gz")
+    more = sorted((int(p.name.split(".")[1]), p) for p in path.parent.glob(f"{day}.*.csv.gz") if p.name.split(".")[1].isdigit()) if "." not in day else []
+    return [path] + [p for _, p in more]
+
+
+def _next_part(path):
+    """A new file when the day already has one: adding to a file the app left unfinished makes the rest unreadable."""
+    if not path.exists():
+        return path
+    last = parts(path)[-1]
+    n = 1 if last == path else int(last.name.split(".")[1])
+    return path.with_name(path.name.replace(".csv.gz", f".{n + 1}.csv.gz"))
+
+
 RECORDER = Recorder()
 
 
 def recordings():
-    return sorted(p.name.split(".")[0] for p in TICKS.glob("*.csv.gz")) if TICKS.exists() else []
+    return sorted({p.name.split(".")[0] for p in TICKS.glob("*.csv.gz")}) if TICKS.exists() else []
 
 
 def read(path):
     """[(t, sym, ltp, vol), ...] in the order they arrived. A file cut short (the app closed mid-write) is read up
     to the last whole line."""
     out = []
-    try:
-        with gzip.open(path, "rt", newline="") as f:
-            for row in csv.reader(f):
-                if len(row) == 4:
-                    try:
-                        out.append((float(row[0]), row[1], float(row[2]), float(row[3])))
-                    except ValueError:
-                        pass
-    except (EOFError, OSError):
-        pass
+    for p in parts(path):
+        try:
+            with gzip.open(p, "rt", newline="") as f:
+                for row in csv.reader(f):
+                    if len(row) == 4:
+                        try:
+                            out.append((float(row[0]), row[1], float(row[2]), float(row[3])))
+                        except ValueError:
+                            pass
+        except (EOFError, OSError, zlib.error):
+            pass
     return out
 
 
