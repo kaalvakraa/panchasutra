@@ -343,6 +343,36 @@ void main() {
     expect(find.text('Got it'), findsNothing);
   });
 
+  testWidgets('unticking every alert filter means no alerts, and all of them again is the usual setting', (t) async {
+    var saved = <int>[4, 1005];                               // 1005: a screener deleted since
+    final (app, _) = await pump(t, (r) async {
+      if (r.method == 'POST' && r.url.path == '/api/ps/settings') {
+        saved = [for (final x in (jsonDecode(r.body) as Map)['notify_filters'] as List) x as int];
+        return answer({'ok': true});
+      }
+      return r.url.path == '/api/ps/status' ? answer(statusWith({'notify_filters': saved})) : null;
+    });
+    await t.pumpWidget(PanchasutraApp(home: AppScope(state: app, child: const Scaffold(body: SingleChildScrollView(child: NotificationsCard())))));
+    await t.pumpAndSettle();
+    List<bool> on() => [for (final c in t.widgetList<FilterChip>(find.byType(FilterChip))) c.selected];
+    Future<void> tap(int i) async {
+      await t.tap(find.byType(FilterChip).at(i));
+      await t.pumpAndSettle();
+    }
+
+    expect(on().where((x) => x), hasLength(1));
+    await tap(on().indexOf(true));
+    expect(saved, [0]);
+    expect(on(), everyElement(isFalse));
+    expect(find.textContaining('No filters ticked, so no alerts'), findsOneWidget);
+    for (var i = 0; i < on().length; i++) {
+      await tap(i);
+    }
+    expect(saved, isEmpty);                                   // all of them, screeners made later too
+    expect(on(), everyElement(isTrue));
+    expect(find.textContaining('Filters: all of them'), findsOneWidget);
+  });
+
   test('Market Lab opens next time on the page it was left on, the dashboard included', () {
     String? of(String u) => labPage(Uri.parse('http://127.0.0.1:8810$u'));
     expect(of('/'), '/');

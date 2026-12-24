@@ -56,6 +56,8 @@ def test_the_settings_choose_what_pops_up(env):
     assert AL.on_scan(1, [h("A")], FL, now=at(10, 25)) is None
     st.update(notify_side="both", notify_filters=[9])
     assert AL.on_scan(2, [h("B")], FL, now=at(10, 30)) is None
+    st.update(notify_filters=[0])                                           # every filter unticked: nothing at all
+    assert AL.on_scan(2, [h("B"), h("B", 9)], FL, now=at(10, 30)) is None and AL.today(now=at(10, 31)) == []
     st.update(notify_filters=[], notify_min_families=2)                     # counted from the scan's own hits
     assert AL.on_scan(3, [h("C", 5), h("C", 6)], FL, now=at(10, 35)) is None                     # two filters, one family
     assert set(AL.on_scan(4, [h("D", 4), h("D", 5)], FL, now=at(10, 40))["symbols"]) == {"D"}    # two families

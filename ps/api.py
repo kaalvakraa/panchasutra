@@ -558,7 +558,7 @@ def post(path, body):
             raise ValueError("notify_side must be long, short or both")
         if "notify_filters" in ch:
             if not isinstance(ch["notify_filters"], list) or not all(isinstance(x, int) for x in ch["notify_filters"]):
-                raise ValueError("notify_filters is a list of filter numbers (empty: all)")
+                raise ValueError("notify_filters is a list of filter numbers (empty: all, [0]: none)")
         if "notify_min_families" in ch and (not isinstance(ch["notify_min_families"], int) or not 0 <= ch["notify_min_families"] <= 10):
             raise ValueError("notify_min_families must be a whole number from 0 to 10")
         for k in ("intraday_on", "intraday_auto_on"):

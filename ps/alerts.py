@@ -16,6 +16,7 @@ from . import store as S
 CUTOFF = (15, 15)            # after the paper cutoff a hit is still shown, labelled "info only"
 SCHEMA = """CREATE TABLE IF NOT EXISTS alerts (day TEXT, t REAL, scan_id INTEGER, filter_id INTEGER, symbol TEXT, bias TEXT,
   title TEXT, line TEXT, info_only INTEGER, UNIQUE(day, filter_id, symbol))"""
+# notify_filters: the filters to be told about; [] is all of them (what every install starts with), [0] none (no filter has number 0)
 DEFAULTS = {"notify_on": True, "notify_filters": [], "notify_side": "both", "notify_min_families": 0, "notify_sound": True,
             "notify_skip_suspect": True, "notify_mute_day": None}
 

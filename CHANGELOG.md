@@ -38,6 +38,7 @@
 - **Charts and lists** show only the answer to the last thing you asked for, never another stock's or timeframe's candles.
 - **Buttons:** Swing Lab opened on its own, connector errors, a filter's own timeframe, the AI models list, short tickets, and numbers
   with commas. The Sector Map's search keeps its results open.
+- **Alerts:** unticking the last filter in Settings > Notifications means no alerts; before, it ticked them all again.
 - **Pine Script:** `var` inside functions, loops that count down, `timeframe.period`, and scripts that could freeze the app.
 - **Sharing with the app maker:** nothing is sent before the notice has been read; long queues get through, and one refused script
   no longer holds up the rest.

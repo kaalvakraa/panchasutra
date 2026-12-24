@@ -1084,6 +1084,9 @@ class _NotificationsCardState extends State<NotificationsCard> with ReadsOnShow 
     final t = Theme.of(context);
     final st = app.settings;
     final chosen = [for (final x in (st['notify_filters'] as List? ?? const [])) (x as num).toInt()];
+    // what is ticked: [] means every filter, [0] none; the number of a screener deleted since does not count
+    final all = {for (final f in filters) (f['id'] as num).toInt()};
+    final ticked = chosen.isEmpty ? all : all.intersection(chosen.toSet());
     Future<void> save(Map<String, dynamic> ch) async {
       try {
         await app.engine.post('/api/ps/settings', ch);
@@ -1140,19 +1143,24 @@ class _NotificationsCardState extends State<NotificationsCard> with ReadsOnShow 
             value: st['notify_skip_suspect'] != false,
             onChanged: (v) => save({'notify_skip_suspect': v}),
           ),
-          Text(chosen.isEmpty ? 'Filters: all of them. Untick one to leave it out.' : 'Filters: only the ticked ones.', style: t.textTheme.bodySmall),
+          Text(
+              chosen.isEmpty
+                  ? 'Filters: all of them. Untick one to leave it out.'
+                  : all.isNotEmpty && ticked.isEmpty
+                      ? 'No filters ticked, so no alerts. Tick one to be told about its hits.'
+                      : 'Filters: only the ticked ones.',
+              style: t.textTheme.bodySmall),
           const SizedBox(height: 4),
           Wrap(spacing: Gap.sm, runSpacing: Gap.xs, children: [
             for (final f in filters)
               FilterChip(
                 label: Text(f['custom'] == true ? '${f['title']}' : '#${f['id']} ${f['title']}'),
-                selected: chosen.isEmpty || chosen.contains((f['id'] as num).toInt()),
+                selected: ticked.contains((f['id'] as num).toInt()),
                 onSelected: (on) {
-                  final all = [for (final x in filters) (x['id'] as num).toInt()];
-                  final now = chosen.isEmpty ? [...all] : [...chosen];
+                  final now = {...ticked};
                   final id = (f['id'] as num).toInt();
                   on ? now.add(id) : now.remove(id);
-                  save({'notify_filters': now.toSet().length == all.length ? <int>[] : now.toSet().toList()});
+                  save({'notify_filters': now.length == all.length ? <int>[] : now.isEmpty ? <int>[0] : now.toList()});
                 },
               ),
           ]),
