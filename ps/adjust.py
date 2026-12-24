@@ -215,6 +215,7 @@ def save(sym, tf, df, source="yahoo"):
     old, df = B.tidy(B.read(p), tf), B.tidy(df, tf)
     factor = ex = None
     if old is not None and len(old):
+        df = on_scale(sym, old, df)
         old, factor, ex = reconcile(old, df)
         merged = pd.concat([old, df])
         merged = merged[~merged.index.duplicated(keep="last")].sort_index()
@@ -233,6 +234,42 @@ def save(sym, tf, df, source="yahoo"):
 
 
 _MORNING = {"day": None, "seen": set()}
+_MORNING_LOCK = threading.Lock()
+
+
+def last_session(today):
+    """The trading day before `today`."""
+    d = today
+    for _ in range(12):
+        d -= pd.Timedelta(days=1).to_pytimedelta()
+        if M.is_trading_day(d):
+            break
+    return d
+
+
+def on_scale(sym, old, new):
+    """A new download that still has the prices of before a split already recorded (the source has not adjusted its history
+    yet, or never does): its days before the ex-date are put on the stored scale, so it cannot undo what was corrected."""
+    if old is None or new is None or not len(old) or not len(new):
+        return new
+    for r in _read():
+        if r["symbol"] != sym:
+            continue
+        n, o = _ist(new), _ist(old)
+        ex = pd.Timestamp(r["ex_date"]).tz_localize(M.IST)
+        f = float(r["factor"])
+        both = o.index[o.index < ex].intersection(n.index)
+        if not len(both) or 1 / 1.2 < f < 1.2:
+            continue
+        x = (n.loc[both, "close"].astype(float) / o.loc[both, "close"].astype(float)).median()
+        if abs(x * f - 1) > 0.035:
+            continue
+        new = new.copy()
+        before = n.index < ex
+        new.loc[before, PRICE] = new.loc[before, PRICE].astype(float) * f
+        if "volume" in new:
+            new.loc[before, "volume"] = new.loc[before, "volume"].astype(float) / f
+    return new
 
 
 def morning(syms=None, log=print, hub=None, today=None):
@@ -245,9 +282,14 @@ def morning(syms=None, log=print, hub=None, today=None):
         from lab import prices as AN
         hub = AN.HUB
     today = today or M.now_ist().date()
+    with _MORNING_LOCK:                              # the scan and the paper trades both ask
+        return _morning(syms, log, hub, today, D)
+
+
+def _morning(syms, log, hub, today, D):
     if _MORNING["day"] != today:
         _MORNING.update(day=today, seen=set())
-    changed = []
+    changed, before = [], last_session(today)
     for sym in list(syms if syms is not None else hub):
         if sym in _MORNING["seen"]:
             continue
@@ -259,7 +301,9 @@ def morning(syms=None, log=print, hub=None, today=None):
         if d is None or not len(d):
             continue
         d = d[[t.date() < today for t in d.index]]
-        if not len(d) or (today - d.index[-1].date()).days > 5:
+        # yesterday's finished close or nothing: against an older one, or one stored while the market traded, an ordinary fall
+        # of a fifth looks like a bonus issue
+        if not len(d) or d.index[-1].date() != before or not D.whole_day(sym, "1d", before):
             continue
         _MORNING["seen"].add(sym)
         f = float(prev) / float(d["close"].iloc[-1])

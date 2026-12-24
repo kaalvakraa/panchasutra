@@ -228,6 +228,13 @@ def adjust_splits(df, since=None, found=None):
     return df
 
 
+def _same_times(old, new):
+    """The stored days at the times NSE's rows carry (sources stamp a day differently), for comparing prices."""
+    at = {t.date(): t for t in new.index}
+    o = old[[d in at for d in old.index.date]]
+    return o.set_axis(pd.DatetimeIndex([at[d] for d in o.index.date])) if len(o) else o
+
+
 def merge(sym, new):
     """Put NSE's days into the stored daily history (same days replaced), fix split jumps, save."""
     p = B.path(sym, "1d")
@@ -235,6 +242,8 @@ def merge(sym, new):
     old, new = B.read(p), B.tidy(new, "1d")
     if old is not None and len(old):
         old.index = old.index.tz_localize(M.IST) if old.index.tz is None else old.index.tz_convert(M.IST)
+        from . import adjust as ADJ
+        new = ADJ.on_scale(sym, _same_times(old, new), new)       # NSE's days are never adjusted: a split already known stays known
         days = set(new.index.date)
         old = old[[d not in days for d in old.index.date]]
         df = pd.concat([old, new]).sort_index()

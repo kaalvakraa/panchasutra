@@ -124,6 +124,10 @@ def run(source="cloud", last=False, now=None, rel="env", log=print):
             SC.run_now("eod", log=log, refresh=False)       # the last attempt scans what is there
         have, total, _ = D.eod_coverage(sorted(set(u["cash"])), day)
         from . import report as REP
+        from . import store as S
+        newest = str((S.scans("eod", 1) or [{}])[0].get("as_of") or "")[:10]
+        if newest and newest < str(day)[:10]:                       # it could only scan an earlier day: not "nothing found today"
+            raise SC.NotOutYet(f"today's closing prices did not arrive ({have} of {total} stocks have them)")
         partial = not (total and 100.0 * have / total >= pct)
         rep = REP.build(REP.gather(day, source, (have, total), prices, partial=partial))
         if rel is None:

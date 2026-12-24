@@ -696,7 +696,7 @@ def _fill(t, px, q, kind):
     if slipped and t.get("slippage_pct"):
         px = COST.worse(px, t["slippage_pct"], buying=t["side"] == "buy")
     wrong = _wrong_side(t["side"], px, t.get("stop"), t.get("target"))
-    if kind in ("market", "at the open") and wrong:
+    if wrong and kind != "limit":
         # the order was checked against an older price, and the market has moved past its stop or target since
         t.update(status="cancelled", exit_time=_iso(), note=f"Not filled: at {px:,.2f} the {wrong} was already passed.")
         t.pop("wait", None)
@@ -972,7 +972,7 @@ def _square_off_live(sym, now_ist):
     return None
 
 
-_SEEN_AT = {}            # trade id -> when its last price was written down
+WAIT_DAY = "Its session is over. Waiting for that day's prices, to close it at the 15:20 price."
 _LATE = {}               # trade id -> {"n": downloads tried, "at": when the last one ended, "busy"}
 LATE_TRIES, LATE_WAIT = 4, 60.0
 
@@ -980,19 +980,20 @@ LATE_TRIES, LATE_WAIT = 4, 60.0
 def _want_day(t):
     """Ask for the candles of the day a trade should have been closed on. False once that has been tried enough."""
     s = _LATE.setdefault(t["id"], {"n": 0, "at": 0.0, "busy": False})
-    if s["busy"] or (s["n"] and s["n"] < LATE_TRIES and _now() - s["at"] < LATE_WAIT):
+    if s["busy"] or (s["at"] and s["n"] < LATE_TRIES and _now() - s["at"] < LATE_WAIT):
         return True
     if s["n"] >= LATE_TRIES:
         return False
-    s.update(busy=True, n=s["n"] + 1)
+    s["busy"] = True
 
     def go():
         try:
-            D.fetch(t["symbol"], "5m", "5d", lambda *_: None)
+            ok = D.fetch(t["symbol"], "5m", "60d", lambda *_: None)
         except Exception:
-            pass
-        finally:
-            s.update(busy=False, at=_now())
+            ok = False
+        if ok:
+            s["n"] += 1                       # only an answer counts: without internet it waits
+        s.update(busy=False, at=_now())
     threading.Thread(target=go, daemon=True).start()
     return True
 
@@ -1004,11 +1005,15 @@ def _close_late(t, now_ist):
     note = "Closed late: the app was not running at 15:20, so the price is from the stored candles of that day."
     if found is None:
         if _want_day(t):
+            if t.get("wait") != WAIT_DAY:
+                t["wait"] = WAIT_DAY
+                _save()
             return False
         q = _last_close(t["symbol"])
         found = (q["ltp"], q["src"]) if q else (t["fill_price"], "entry")
         note = "Closed late: that day's 15:20 price could not be found, so this is the last price known, not a real 15:20 price."
     _LATE.pop(t["id"], None)
+    t.pop("wait", None)
     _close(t, found[0], "intraday square-off at 15:20", found[1], note=note)
     return True
 
@@ -1021,6 +1026,19 @@ def _session_before(day):
         if M.is_trading_day(d):
             break
     return d.isoformat()
+
+
+_UNSURE = {}             # trade id -> (day, since when it could not be told whether a step is a split)
+UNSURE_MAX = 180.0
+
+
+def _may_wait(t, today):
+    u = _UNSURE.get(t["id"])
+    if u is None or u[0] != today:
+        _UNSURE[t["id"]] = (today, _now())
+        threading.Thread(target=lambda: D.fetch(t["symbol"], "1d", "1mo", lambda *_: None), daemon=True).start()
+        return True
+    return _now() - u[1] < UNSURE_MAX
 
 
 def _new_scale(t, q, today):
@@ -1036,17 +1054,25 @@ def _new_scale(t, q, today):
     except Exception:
         return False
     seen = t.get("seen") or []
-    if f == 1.0 and q.get("prev") and len(seen) == 2 and seen[1] and seen[0] == _session_before(today):
+    d = D._load(t["symbol"], "1d")
+    d = d[[x.date().isoformat() < today for x in d.index]] if d is not None and len(d) else None
+    has = d is not None and len(d) > 0
+    if f == 1.0 and not has and q.get("prev") and len(seen) == 3 and seen[1] and seen[0] == _session_before(today) and seen[2] >= "15:20":
         # a stock without stored candles: the broker's previous close against the price this trade was last checked at
         x = float(q["prev"]) / float(seen[1])
         r = min(ADJ.RATIOS, key=lambda k: abs(max(x, 1 / x) / k - 1))
         if not 1 / 1.2 < x < 1.2 and abs(max(x, 1 / x) / r - 1) <= 0.06:
             f = 1 / r if x < 1 else float(r)
-    if f == 1.0 and not q.get("prev"):
-        d = D._load(t["symbol"], "1d")
-        base = M.prev_close(_now(), d)
-        if base and (q["ltp"] / base < 0.78 or q["ltp"] / base > 1.3):
-            return None
+    import datetime as _dt
+    if f == 1.0 and has and (_dt.date.fromisoformat(today) - d.index[-1].date()).days <= 12:       # older days say nothing about a step
+        x = float(q.get("prev") or q["ltp"]) / float(d["close"].iloc[-1])
+        whole = d.index[-1].date().isoformat() == _session_before(today) and D.whole_day(t["symbol"], "1d", d.index[-1].date())
+        if not 0.8 < x < 1.25 and not (whole and q.get("prev")):
+            # a big step, and either the stored days end too early or the broker has not said yesterday's close yet: ask for
+            # the days, wait a little, then take it for what it looks like, a real move
+            if _may_wait(t, today):
+                return None
+    _UNSURE.pop(t["id"], None)
     t["scale_day"] = today
     if f == 1.0:
         return False
@@ -1178,9 +1204,9 @@ def step(now_ist=None):
             else:
                 _MARK[t["id"]] = _mark_of(q, today)
                 changed = _trail(t, lo, hi, q["ltp"]) or changed           # for the next check, never for this one
-                if t["product"] == "delivery" and _now() - _SEEN_AT.get(t["id"], 0) > 600:
-                    _SEEN_AT[t["id"]] = _now()                            # for the morning after (_new_scale)
-                    t["seen"], changed = [today, q["ltp"]], True
+                hm = now_ist.strftime("%H:%M")
+                if t["product"] == "delivery" and hm >= "15:20" and (t.get("seen") or ["", 0, ""])[::2] != [today, hm]:
+                    t["seen"], changed = [today, q["ltp"], hm], True      # near the close, for the morning after (_new_scale)
         if changed:
             _save()
     return changed

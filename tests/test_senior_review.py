@@ -79,7 +79,7 @@ def book(clock, monkeypatch, tmp_path):
     monkeypatch.setattr(P, "DB", tmp_path / "paper.db")
     monkeypatch.setattr(P, "PATH", tmp_path / "paper.json")
     monkeypatch.setattr(P, "BACKUPS", tmp_path / "backups")
-    for k, v in (("_STATE", {**P._STATE, "conn": None, "db": None, "doc": None, "saved": {}, "events": [], "backup_day": None}), ("_MARK", {}), ("_LATE", {}), ("_SEEN_AT", {})):
+    for k, v in (("_STATE", {**P._STATE, "conn": None, "db": None, "doc": None, "saved": {}, "events": [], "backup_day": None}), ("_MARK", {}), ("_LATE", {}), ("_UNSURE", {})):
         monkeypatch.setattr(P, k, v)
     monkeypatch.setattr(P, "_ensure_loop", lambda: None)
     monkeypatch.setattr(P, "_make_live", lambda s: None)
@@ -118,7 +118,7 @@ def test_a_bonus_overnight_is_not_a_loss(book, stored):
     book("2026-12-22 11:00")
     book.price(1000.0, prev=1000.0)
     P.place({"symbol": "ABC", "side": "buy", "qty": 20, "stop": 950, "target": 1100, "product": "delivery"})
-    book("2026-12-22 11:01")
+    book("2026-12-22 15:25")
     book.price(1001.0, prev=1000.0)
     P.step()
     now = book("2026-12-23 09:15:02")
@@ -130,6 +130,81 @@ def test_a_bonus_overnight_is_not_a_loss(book, stored):
     assert "Split or bonus" in t["note"]
     P.step()
     assert trade()["qty"] == 40                                       # once
+
+
+def test_a_fall_is_not_a_bonus(book):
+    """The app closed at 11:00 (or for two evenings) and the stock fell by a fifth: neither the trade nor the history changes."""
+    B.save("ABC", "1d", daily("2026-12-21", 60, 1000.0))               # stored two sessions ago
+    written("ABC", "1d", "2026-12-21 18:00")
+    book.patch.setattr(P.D, "fetch", lambda *a: False)
+    book("2026-12-21 11:00")
+    book.price(1000.0, prev=1000.0)
+    P.place({"symbol": "ABC", "side": "buy", "qty": 100, "stop": 700, "product": "delivery"})
+    P.step()
+    for at, status in (("2026-12-23 09:15:02", "open"), ("2026-12-23 09:19", "open")):
+        now = book(at)
+        book.price(801.0, prev=800.0, open=800.0, high=802.0, low=799.0)
+        AN.HUB["ABC"] = {"ltp": 801.0, "prev": 800.0, "rt": now}
+        P.step()
+        assert trade()["qty"] == 100 and trade()["stop"] == 700 and trade()["status"] == status
+    assert D._load("ABC", "1d")["close"].iloc[-1] == 1000.0 and not ADJ._read()
+
+
+def test_a_stop_is_never_ignored_for_long_when_it_cannot_be_told(book):
+    B.save("ABC", "1d", daily("2026-12-22", 60, 1000.0))
+    written("ABC", "1d", "2026-12-22 18:00")
+    book.patch.setattr(P.D, "fetch", lambda *a: False)
+    book("2026-12-22 11:00")
+    book.price(1000.0, prev=1000.0)
+    P.place({"symbol": "ABC", "side": "buy", "qty": 10, "stop": 950, "product": "delivery"})
+    for at, status in (("09:15:02", "open"), ("09:16", "open"), ("09:18:30", "closed")):
+        book("2026-12-23 " + at)
+        book.price(690.0, prev=None, open=700.0, high=700.0, low=690.0)      # this broker never says yesterday's close
+        P.step()
+        assert trade()["status"] == status
+    assert trade()["exit_price"] == 700.0
+
+
+def test_a_stop_entry_past_its_own_target_is_not_filled(book):
+    book("2026-12-23 10:00")
+    book.price(98.0)
+    P.place({"symbol": "ABC", "side": "buy", "qty": 100, "price": 100, "stop": 96, "target": 104, "product": "delivery"})
+    P._MARK.clear()                                                    # the app was restarted; the price ran away meanwhile
+    book("2026-12-23 11:00")
+    book.price(110.0)
+    P.step()
+    assert trade()["status"] == "cancelled" and "target was already passed" in trade()["note"]
+
+
+def test_a_late_close_waits_for_the_internet_and_asks_far_enough_back(book, monkeypatch):
+    book("2026-12-01 11:00")
+    book.price(100.0)
+    P.place({"symbol": "ABC", "side": "buy", "qty": 10, "product": "intraday"})
+    B.save("ABC", "5m", day5("2026-12-01", end="11:00", price=150.0))
+    asked, up = [], [False]
+
+    def fetch(sym, tf, rng, log=print):
+        asked.append(rng)
+        if up[0]:
+            B.save("ABC", "5m", day5("2026-12-01", price=100.0))
+        return up[0]
+    monkeypatch.setattr(P.D, "fetch", fetch)
+    base = ist("2026-12-23 10:00").timestamp()
+    book.q.clear()
+    for k in range(8):                                                 # eight minutes without internet: still waiting
+        book(str(pd.Timestamp(base + k * 61, unit="s", tz="UTC").tz_convert(M.IST).tz_localize(None)))
+        P.step()
+        for _ in range(100):
+            if not P._LATE.get(1, {}).get("busy"):
+                break
+            threading.Event().wait(0.01)
+    assert trade()["status"] == "open" and "Waiting for that day" in trade()["wait"] and set(asked) == {"60d"}
+    up[0] = True
+    for k in (9, 10):
+        book(str(pd.Timestamp(base + k * 61, unit="s", tz="UTC").tz_convert(M.IST).tz_localize(None)))
+        P.step()
+        threading.Event().wait(0.1)
+    assert trade()["status"] == "closed" and trade()["exit_price"] == 100.0
 
 
 def test_a_real_crash_is_not_taken_for_a_split(book):
@@ -186,6 +261,14 @@ def test_the_first_price_of_a_day_does_not_carry_yesterdays_open(clock):
     assert k["ltp"] == 106.0 and not any(k.get(a) for a in ("open", "high", "low", "prev"))
     AN._store("ABC", {"open": 105.5, "prev": 105.0}, "poll", "kotak")
     assert AN.HUB["ABC"]["open"] == 105.5
+
+
+def test_figures_from_before_the_open_do_not_count_as_todays(clock):
+    clock("2026-12-23 08:45")
+    AN._store("ABC", {"ltp": 105.0, "open": 101.0, "high": 106.0, "low": 100.0, "prev": 104.0}, "poll", "kotak")
+    clock("2026-12-23 09:15:03")
+    AN._store("ABC", {"ltp": 106.0}, "poll", "kotak")
+    assert not any(AN.HUB["ABC"].get(a) for a in ("open", "high", "low")) and AN.HUB["ABC"]["prev"] == 104.0
 
 
 def test_the_day_change_is_from_yesterdays_close(clock):
@@ -358,6 +441,15 @@ def test_an_outcome_after_a_bonus_is_measured_on_one_scale(clock):
         assert abs(o["ret_pct"]) < 0.01, side
 
 
+def test_a_quiet_stock_gets_its_outcome_once_the_day_was_stored_after_the_close(clock):
+    clock("2026-12-23 18:00")
+    B.save("ABC", "5m", day5("2026-12-23", end="14:50"))                # no trade after 14:50
+    written("ABC", "5m", "2026-12-23 14:52")
+    assert LED._resolve_plan(_sig(entry=100.05), dt.date(2026, 12, 23), M.now_ist()) is None
+    written("ABC", "5m", "2026-12-23 16:20")
+    assert LED._resolve_plan(_sig(entry=100.05), dt.date(2026, 12, 23), M.now_ist())["result"] == "time"
+
+
 # ------------------------------------------------------------------------------------------ split mornings and charts
 def test_a_split_morning_puts_the_stored_candles_on_todays_scale(clock):
     for s in ("BON", "PLAIN", "CRASH"):
@@ -371,6 +463,19 @@ def test_a_split_morning_puts_the_stored_candles_on_todays_scale(clock):
     assert D._load("PLAIN", "1d")["close"].iloc[-1] == D._load("CRASH", "1d")["close"].iloc[-1] == 1000.0
     assert ADJ.morning(log=lambda *_: None) == [] and ADJ.factor_since("BON", "2026-12-23") == 0.5
     assert ADJ.factor_since("BON", "2026-12-24") == 1.0
+
+
+def test_an_unadjusted_download_does_not_undo_a_recorded_split(clock):
+    clock("2026-12-24 18:00")
+    raw = daily("2026-12-24", 61, 1000.0)                              # Yahoo has not adjusted yet: only today is on the new scale
+    raw.iloc[-1, :4] = [500.0, 505.0, 495.0, 500.0]
+    B.save("ABC", "1d", daily("2026-12-23", 60, 500.0))                # put right in the morning
+    ADJ.record("ABC", "2026-12-24", 0.5, "broker's previous close", ["1d"])
+    ADJ.save("ABC", "1d", raw)
+    assert set(D._load("ABC", "1d")["close"].round(2)) == {500.0} and ADJ.factor_since("ABC", "2026-12-01") == 0.5
+    from ps import nse as N
+    N.merge("ABC", raw.iloc[-40:])                                     # NSE's days are never adjusted
+    assert set(D._load("ABC", "1d")["close"].round(2)) == {500.0} and ADJ.factor_since("ABC", "2026-10-01") == 0.5
 
 
 @pytest.fixture
@@ -541,6 +646,24 @@ def test_prices_are_asked_for_again_at_0855(clock):
         assert AN._until_open() == want
     clock("2026-12-24 16:00:00")
     assert AN._until_open() == float("inf")
+
+
+@pytest.mark.parametrize("now,trade", [("2026-12-24 08:39", "2026-12-23 15:29"), ("2026-12-24 09:10", "2026-12-24 09:07"), ("2026-12-24 18:00", "2026-12-24 15:29")])
+def test_an_old_trade_is_not_a_wrong_clock(now, trade):
+    hub = type(HB.HUB)(clock=lambda: ist(now).timestamp())
+    for i in range(5):
+        hub._note_lag(Tick(f"S{i}", 100, exchange_ts=ist(trade).timestamp() + i, recv_ts=ist(now).timestamp(), source="angel"))
+    assert hub.clock_off() == 0.0
+
+
+def test_charts_and_logins_go_ahead_of_downloads_in_the_long_window():
+    clk = [1798104600.0]
+    b = BG.Budget("upstox", clock=lambda: clk[0])
+    while clk[0] < 1798104600 + 900:
+        while b.take("backfill"):
+            pass
+        clk[0] += 1
+    assert not b.take("backfill") and b.take("chart") and b.take("login")
 
 
 @pytest.mark.parametrize("off", [0, 90, 180, -180])

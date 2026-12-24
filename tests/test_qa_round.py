@@ -59,6 +59,31 @@ def test_a_first_start_without_internet_gets_its_data_when_the_internet_is_back(
     assert got == [["AAA"]] and not st["boot"] and SCH.STATE["last_error"] is None
 
 
+def test_a_first_download_with_gaps_does_not_start_over_or_hold_up_the_app(monkeypatch, tmp_path):
+    monkeypatch.setattr(B, "ROOT", tmp_path)
+    syms = [f"S{i:02d}" for i in range(20)]
+    u = {"cash": syms, "fno": syms, "fetched": 1}
+    asked = []
+
+    def many(todo, jobs, **k):
+        asked.append(list(todo))
+        for s in todo:
+            if s < "S10":                                              # half of them never arrive
+                B.save(s, "1d", daily("2026-12-24", 5))
+    monkeypatch.setattr(D, "fetch_many", many)
+    monkeypatch.setattr(D, "universe", lambda refresh=False: u)
+    monkeypatch.setitem(SCH.STATE, "last_error", None)
+    assert SCH._first_data({"u": u}, lambda *_: None)                  # with some of them the app starts working
+    monkeypatch.setattr(SCH, "_bg", lambda fn, *a, **k: fn(*a, **{x: v for x, v in k.items() if x == "log"}))
+    monkeypatch.setattr(SCH.M, "is_trading_day", lambda d: False)
+    day, now = ist("2026-12-26 11:00").to_pydatetime(), [1000.0]
+    st = {"boot": False, "boot_at": now[0], "u": u, "u_day": day.date(), "done": set(), "filled_day": None, "eod_tried": 0.0, "symbols_day": day.date(), "missed_looked": 9e9}
+    for _ in range(360):                                               # half an hour of ticks
+        now[0] += 5
+        SCH.tick(st, day, lambda *_: None, lambda: now[0])
+    assert 2 <= len(asked) <= 4 and all("S01" not in a for a in asked[1:])
+
+
 def test_an_empty_stock_list_is_asked_for_again_soon_and_needs_a_download(monkeypatch):
     monkeypatch.setattr(D, "_UNIV_MEM", {"d": None, "until": 0.0})
     monkeypatch.setattr(D, "_universe", lambda refresh=False: {"cash": [], "fno": [], "fetched": 0})

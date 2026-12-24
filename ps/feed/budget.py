@@ -107,6 +107,11 @@ class Budget:
             return max(half, int(w.cap * scale * (0.9 if kind == "chart" else 0.8)))
         return w.most(scale)
 
+    def _long_cap(self, kind):
+        """Bulk downloads leave a third of the half hour (or hour) to charts, prices and logins."""
+        cap = self.win["long"].cap
+        return max(1, int(cap * 0.7)) if kind == "backfill" else cap
+
     def take(self, kind="poll", n=1):
         now = self.clock()
         with self.lock:
@@ -118,7 +123,7 @@ class Budget:
                 return False
             if self.win["min"].used(now) >= self._minute_cap(kind, sc):
                 return False
-            if "long" in self.win and self.win["long"].room(now) < n:
+            if "long" in self.win and self.win["long"].used(now) + n > self._long_cap(kind):
                 return False
             for w in self.win.values():
                 w.take(now, n)
@@ -134,7 +139,7 @@ class Budget:
                 return math.inf
             sc = self.scale(now)
             return max(self.win["s"].wait(now, self.win["s"].most(sc)), self.win["min"].wait(now, self._minute_cap(kind, sc)),
-                       self.win["long"].wait(now, self.win["long"].cap) if "long" in self.win else 0.0)
+                       self.win["long"].wait(now, self._long_cap(kind)) if "long" in self.win else 0.0)
 
     # kept on disk, so a restart does not hand the day's allowance out twice
     def state(self):

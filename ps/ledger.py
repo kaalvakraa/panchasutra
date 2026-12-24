@@ -212,6 +212,16 @@ def play(side, entry, stop, target, bars, square_off=None):
 DAY_COMPLETE = "15:10"       # an intraday plan is settled once that day's candles reach this start
 
 
+def _written_after(sym, day):
+    """The day's candles were stored after its close: a stock whose last trade came earlier than 15:10 just did not trade."""
+    from . import data as D
+    m5, d = _bars(sym, "5m"), pd.Timestamp(day).date()
+    if m5 is None or not len(m5):
+        return False
+    later = (m5.index[-1].date() - d).days
+    return later >= 2 or (later == 0 and D.whole_day(sym, "5m", d))        # the evenings since asked for that day again
+
+
 def _scale(s, tf):
     """A split or bonus after the signal's day put the stored candles on another scale: the factor for its prices."""
     try:
@@ -248,7 +258,8 @@ def _resolve_plan(s, today, now):
         start = pd.Timestamp(s["bar_close"] or s["bar_time"] or f"{s['day']} 09:15")
         start = start.tz_convert(M.IST) if start.tzinfo else start.tz_localize(M.IST)
         day_bars = m5[(m5.index >= start) & (pd.DatetimeIndex([t.date() for t in m5.index]) == pd.Timestamp(s["day"]))]
-        if not len(day_bars) or day_bars.index[-1].strftime("%H:%M") < DAY_COMPLETE:
+        last = day_bars.index[-1].strftime("%H:%M") if len(day_bars) else ""
+        if last < DAY_COMPLETE and not (last >= "14:30" and _written_after(s["symbol"], s["day"])):
             return None                                        # the rest of that day is not in yet: an outcome is for good
         f = _scale(s, "5m")
         s = _scaled(s, f)

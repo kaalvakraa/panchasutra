@@ -170,6 +170,12 @@ def top_up_daily(syms, log=print, need=250):
     return len(short)
 
 
+def have_any(u):
+    """Is there price history for at least some of the stocks?"""
+    have = {p.stem for p in (B.ROOT / "1d").glob("*.pkl")}
+    return bool(have & set(u["cash"]))
+
+
 def need_bootstrap(u):
     if not u["cash"]:
         return True                       # no stock list yet (no internet at the first start): nothing can work without it
@@ -181,7 +187,8 @@ def bootstrap(u, log=print):
     """First run: daily (5 years), hourly (6 months) and 5-minute (1 month) history for every stock the filters use."""
     STATE["bootstrap"] = "running"
     try:
-        syms = sorted(set(u["cash"]) | {"NIFTY"})
+        have = {p.stem for p in (B.ROOT / "1d").glob("*.pkl")}
+        syms = sorted((set(u["cash"]) | {"NIFTY"}) - have)          # what is still missing: a second try does not start over
         fetch_many(syms, [("1d", "5y"), ("60m", "6mo"), ("5m", "1mo")], label="Downloading price history (first run)", log=log)
         STATE["bootstrap"] = "done"
     except Exception as e:

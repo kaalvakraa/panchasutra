@@ -19,6 +19,9 @@ WATERMARK_BEHIND = 0.5     # a stream's watermark trails its newest exchange tim
 WATERMARK_LIMIT = 60.0     # candles close at the latest this long after their time, however far behind the watermark is
 
 
+SESSION = (9 * 3600 + 15 * 60, 15 * 3600 + 30 * 60)      # the market's hours, in seconds after midnight IST
+
+
 class ConnHealth:
     def __init__(self, cid, broker):
         self.id, self.broker = cid, broker
@@ -129,6 +132,11 @@ class FeedHub:
     def _note_lag(self, tick):
         if tick.exchange_ts is None:
             return
+        # only a trade of the session under way says anything about the clock: before the open and after the close brokers
+        # send the last trade, hours old
+        s, r = int(tick.exchange_ts + 19800), int(tick.recv_ts + 19800)
+        if s // 86400 != r // 86400 or not (SESSION[0] <= s % 86400 < SESSION[1] and SESSION[0] <= r % 86400 < SESSION[1]):
+            return
         m = int(tick.recv_ts) // 60
         d = tick.recv_ts - tick.exchange_ts
         if d < self._lag.get(m, float("inf")):
@@ -145,7 +153,8 @@ class FeedHub:
     def clock_off(self):
         """How far this computer's clock is ahead of the exchange (seconds; negative: behind), by the quickest price of the
         last two minutes. A second or two is the prices' own way here."""
-        return min(list(self._lag.values()), default=0.0)
+        now = int(self.clock()) // 60
+        return min([v for k, v in list(self._lag.items()) if now - 3 <= k <= now + 3], default=0.0)
 
     def watermark(self):
         """The feed's own clock: the exchange time every healthy stream has reached (the slowest of them), or None when

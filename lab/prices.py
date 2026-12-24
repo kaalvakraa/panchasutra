@@ -388,7 +388,9 @@ def finish_login(bid, q):
     if q.get("state") and bid in ("fyers", "paytm", "iifl") and not secrets.compare_digest(q["state"], state):
         raise ValueError(f"This login does not belong to the one Market Lab started. Press Log in to {b.name} again.")
     try:
-        s = b.exchange(_keys(bid), q)
+        from ps.feed import runtime as RT
+        with RT.kind("login", patience=30):
+            s = b.exchange(_keys(bid), q)
     except (KeyError, TypeError):
         raise ValueError(f"{b.name} sent an answer Market Lab does not understand. Press Log in and try again.")
     except ValueError as e:
@@ -446,6 +448,9 @@ def _store(sym, k, src=None, via=None, asked=False):
         if cur.get("rt") and _ist_day(cur["rt"]) != _ist_day(now):      # the app stayed open overnight: yesterday's day figures
             for a in ("open", "high", "low", "vol", "prev"):
                 cur.pop(a, None)
+        elif cur.get("rt") and _before_open(cur["rt"]) and not _before_open(now):       # what came before 09:15 may be yesterday's still
+            for a in ("open", "high", "low", "vol"):
+                cur.pop(a, None)
         cur.update(k)
         if not timed and moved:
             cur["t"] = now
@@ -465,6 +470,10 @@ def _store(sym, k, src=None, via=None, asked=False):
                 MIN.setdefault(sym, {})[int(cur["t"]) // 60 * 60] = k["ltp"]
         STATUS["ticks"] += 1
     _hand_on(sym, k, "poll" if asked else src, via)
+
+
+def _before_open(t):
+    return int(t + 19800) % 86400 < 9 * 3600 + 15 * 60
 
 
 def _ist_day(t):

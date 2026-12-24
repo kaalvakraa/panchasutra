@@ -357,7 +357,7 @@ def _first_data(st, log=print):
     if D.need_bootstrap(u):
         log("panchasutra: first run, downloading price history for the filters (keep the app open, about 20-40 minutes)")
         D.bootstrap(u, log=log)
-    return not D.need_bootstrap(u)
+    return bool(D.have_any(u))                 # with some of them the app works; the rest is fetched as it goes (tick)
 
 
 def run(log=print):
@@ -381,9 +381,9 @@ def run(log=print):
     # the SHAP explanation models (trained if missing or a week old) and the broker's deep history wait for a
     # background window: after 15:35, or while you are away from the computer (ps/cpu.background_allowed)
     _first_data({"u": u, "boot_at": 0.0}, log)
-    if not S.scans("eod", 1) and not D.need_bootstrap(u):
+    if not S.scans("eod", 1) and D.have_any(D.universe()):
         _bg(SC.run_quiet, "eod", log=log, refresh=False)
-    st = {"boot": D.need_bootstrap(D.universe()), "boot_at": time.time(), "done": set(), "filled_day": None, "eod_tried": 0.0, "u_day": M.now_ist().date(), "u": u,
+    st = {"boot": not D.have_any(D.universe()), "boot_at": time.time(), "done": set(), "filled_day": None, "eod_tried": 0.0, "u_day": M.now_ist().date(), "u": u,
           "train_due": True, "deep_due": True}
     while True:
         try:
@@ -399,15 +399,20 @@ def tick(st, now, log=print, clock=time.time):
     if now.date() != st["u_day"]:                  # a new day: the stock lists may have changed (refreshed weekly)
         st["u_day"], st["done"] = now.date(), set()
         st["u"] = D.universe()
-    if st.get("boot") and clock() - st.get("boot_at", 0.0) >= 60:       # the first start had no internet, or lost it half-way
+    if st.get("boot") and clock() - st.get("boot_at", 0.0) >= st.get("boot_wait", 60.0):       # the first start had no internet
         ok = _first_data(st, log)
-        st["boot_at"] = clock()
+        # the stock list is asked for every minute; a download that brought nothing, less and less often
+        st.update(boot_at=clock(), boot_wait=60.0 if not st["u"]["cash"] else min(1800.0, 2 * st.get("boot_wait", 60.0)))
         if ok:
-            st["boot"] = False
+            st.update(boot=False, boot_wait=300.0)
             if not S.scans("eod", 1):
                 _bg(SC.run_quiet, "eod", log=log, refresh=False)
     if st.get("boot"):
         return                                     # nothing below can work without stocks
+    if "boot_at" in st and clock() - st["boot_at"] >= st.get("boot_wait", 300.0):           # stocks the first download missed
+        st.update(boot_at=clock(), boot_wait=min(3600.0, 2 * st.get("boot_wait", 300.0)))
+        if D.need_bootstrap(st["u"]) and not D.STATE.get("running"):
+            _bg(D.bootstrap, st["u"], log=log)
     u = st["u"]
     # once a day, as soon as the broker is live after the open: today's candles so far from its history
     # (cut short by a new login or a dropped connection: it goes on with the stocks still missing)
@@ -451,7 +456,7 @@ def tick(st, now, log=print, clock=time.time):
             from . import cpu
             with cpu.job("scan.eod", "periodic", full_speed=True):
                 r = SC.run_now("eod", log=log, session=day)
-            if r.get("id"):
+            if r.get("id") and eod_done(day):
                 st["missed_day"] = day
     if _eod_due(now) and not SC.RUNNING["eod"] and clock() - st["eod_tried"] > EOD_RETRY:
         st["eod_tried"] = clock()                  # a failed run (network down, say) is retried later, not every 5 s
