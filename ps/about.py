@@ -63,6 +63,15 @@ def notices():
         return "THIRD_PARTY_NOTICES.txt is missing from this copy of the app."
 
 
+def privacy():
+    """PRIVACY.md as plain text for the About screen."""
+    try:
+        t = (ROOT / "PRIVACY.md").read_text(encoding="utf-8")
+    except OSError:
+        return "PRIVACY.md is missing from this copy of the app."
+    return t.replace("**", "").replace("`", "").replace("# ", "")
+
+
 def about():
     return {**build_info(), "fingerprints": fingerprints(), "python": sys.version.split()[0],
             "licence": "MIT", "notices_lines": notices().count("\n")}

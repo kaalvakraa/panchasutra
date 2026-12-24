@@ -6,8 +6,9 @@ change on github.com.
 
 The backup is off until you switch it on. It only writes to a private repository (a public one is refused, because
 your strategies would be readable by anyone), with an access token you make for that one repository. The token is
-encrypted by Windows (lab/secure.py) and is never logged, shown again or put in an address. Nothing is sent to the
-makers of this app."""
+encrypted by Windows (lab/secure.py) and is never logged, shown again or put in an address. This backup sends nothing
+to the makers of this app. A release build that carries relay.json also shares the scripts with the maker, once the notice
+about it has been read (see the shared relay below)."""
 import base64
 import hashlib
 import json

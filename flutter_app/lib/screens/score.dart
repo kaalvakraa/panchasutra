@@ -108,7 +108,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
             '${s['n_symbols'] ?? 0}${s['universe'] is num ? '/${s['universe']}' : ''} stocks').join(' and ')} · '
             '${data?['ranked'] ?? 0} matched at least one filter';
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      ScreenHeader(title: 'Top 10 score', info: info, icon: Icons.emoji_events, actions: [
+      ScreenHeader(title: 'Top 10 score', signals: true, info: info, icon: Icons.emoji_events, actions: [
         SegmentedButton<String>(
           segments: const [
             ButtonSegment(value: 'eod', label: Text('End of day')),

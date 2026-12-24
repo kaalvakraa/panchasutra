@@ -411,7 +411,7 @@ def verdict(m=None):
         return {"level": "some", "avg_r": round(r, 2), "text": f"Its picks made {r:+.2f}R on average after charges {where}."}
     return {"level": "practice", "avg_r": round(r, 2),
             "text": (f"Its picks made {r:+.2f}R on average after charges {where}" + (f" (any candle: {base:+.2f}R)" if base else "")
-                     + (". Too few days to rely on." if r > 0 else ". It has not earned your money yet."))}
+                     + (". Too few days to rely on." if r > 0 else ". It lost money in the test: do not use it for real trades."))}
 
 
 _PICKS = {"key": None, "d": None, "busy": False}

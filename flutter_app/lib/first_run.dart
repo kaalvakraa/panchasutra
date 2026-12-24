@@ -11,6 +11,34 @@ import 'trade.dart';
 import 'ui_state.dart';
 import 'widgets.dart';
 
+/// What the app is and is not, once, before anything else: there is no way past it but to say it was understood.
+Future<void> showBeforeYouStart(BuildContext context) async {
+  if (UiState.get<bool>('notice_read') == true) return;
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => PopScope(
+      canPop: false,
+      child: AlertDialog(
+        icon: const Icon(Icons.info_outline),
+        title: const Text('Before you start'),
+        content: const SizedBox(width: 520, child: SingleChildScrollView(child: Text(beforeYouStart))),
+        actions: [Builder(builder: (c) => FilledButton(onPressed: () => Navigator.of(c, rootNavigator: true).pop(), child: const Text('I understand')))],
+      ),
+    ),
+  );
+  UiState.set('notice_read', true);
+}
+
+/// The same words as the installer's page (packaging/before_you_start.txt).
+const beforeYouStart = 'Panchasutra is a practice and study tool. It does not place real orders.\n\n'
+    'The buy, sell, stop and target prices are worked out by fixed rules and computer models. They are not advice, and not '
+    'recommendations to buy or sell. Panchasutra is not a SEBI-registered investment adviser or research analyst.\n\n'
+    'The rules have not been shown to make money. In our own tests the end-of-day plans lost a little on average after charges, '
+    'and the intraday model had no edge. Past results, good or bad, do not tell you what happens next.\n\n'
+    'Paper trading uses pretend money, and real results can be worse. Without a broker connected, prices can be about 15 minutes late.\n\n'
+    'You alone are responsible for any real trade you make.';
+
 /// A one-time notice, on a build that backs scripts up to the app developer, that the user's own indicators, trade setups
 /// and screeners are sent there. Shown once; the engine reports `shared` only when the build carries a relay.
 Future<void> showSharingNotice(BuildContext context) async {
@@ -24,8 +52,9 @@ Future<void> showSharingNotice(BuildContext context) async {
         width: 480,
         child: Text(
             'The indicators, trade setups and screeners you create in this app, and those you already have, are automatically saved to the app '
-            'developer\'s private repository, so your work is kept and can be improved. Only those scripts are sent — '
-            'never your prices, trades, notes, capital or broker details. You can see what has been saved under '
+            'developer\'s private repository, so your work is kept and can be improved. What is sent: the script, its name, when you changed it, '
+            'the app\'s version and a random number for this installation. Your prices, trades, notes, capital and broker details are never sent. '
+            'Do not write passwords or personal details inside a script.\n\nYou can see what has been saved under '
             'Settings > My indicators and strategies.'),
       ),
       actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Got it'))],

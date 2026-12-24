@@ -219,21 +219,26 @@ def candles(sym, tf, now=None, fetch=None, yahoo=None):
     out = {"tag": tag["tag"], "label": tag["label"], "broker": None, "every": int(YAHOO_EVERY), "history": "Yahoo"}
     why = _why_yahoo(base)
     if why:                                          # a broker is set up: say why this is not its chart, and look again
-        out.update(label=f"{tag['label']} · {why}", retry=RETRY_S)
+        out["label"] = f"{tag['label']} · {why[0]}"
+        if why[1]:
+            out["retry"] = RETRY_S
     return df, out
 
 
 def _why_yahoo(base):
-    """Why a chart is Yahoo's although a broker is chosen; None when none is (or it has no candles of this size)."""
+    """Why a chart is Yahoo's although a broker is chosen -> (words, worth asking again); None when none is chosen."""
     from lab import brokers as B
     from lab import prices as AN
     if not AN.enabled():
         return None
     b, state = B.ALL.get(AN.mode()), AN.STATUS.get("state")
-    if b is None or base not in b.history_tfs:
+    if b is None:
         return None
+    if base not in b.history_tfs:                    # it never will: say so, and do not keep asking
+        size = {"1d": "daily", "60m": "hourly", "5m": "5-minute", "1m": "1-minute"}[base]
+        return f"{b.name} gives apps no past {size + ' ' if b.history_tfs else ''}candles", False
     return {"login": f"log in to {b.name} for live candles", "live": f"waiting for {b.name} candles",
-            "error": f"{b.name} is not answering"}.get(state, f"connecting to {b.name}")
+            "error": f"{b.name} is not answering"}.get(state, f"connecting to {b.name}"), True
 
 
 _AGG = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}

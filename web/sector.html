@@ -5,14 +5,11 @@
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="/polish.css"><script src="/polish.js"></script>
+<link rel="stylesheet" href="/vendor/fonts/fonts.css"><link rel="stylesheet" href="/polish.css"><script src="/polish.js"></script>
 <script>try { if (location.pathname.endsWith("/sector.html") && !window.__psThemeNow && localStorage.getItem("ml-theme") === "dark") document.documentElement.classList.add("dark"); } catch (e) {}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sector Map</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<script src="/vendor/lightweight-charts-4.2.0.js"></script>
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.4 Inter,system-ui,sans-serif}
@@ -193,7 +190,7 @@ table.ag td{padding:2px 4px;text-align:right;font-family:"JetBrains Mono";font-s
   <div class="main"><div id="view"></div><div id="bottom"></div></div>
   <div class="side" id="side"></div>
 </div>
-<div class="foot">A technical screen built from NSE and Yahoo data · prices 2-3 s behind NSE for what is on screen, about a minute for the rest · not investment advice</div>
+<div class="foot">A technical screen built from NSE and Yahoo data · without a broker, prices can be about 15 minutes late · not investment advice</div>
 <div class="tipc" id="tip"></div>
 <div id="modal"><div class="box">
   <div style="display:flex;justify-content:space-between;align-items:flex-start"><div><div style="font-size:22px;font-weight:800" id="mname"></div><div class="muted" id="msub"></div><div style="font-size:15px;font-weight:700;margin-top:3px" id="mprice"></div></div><button class="close" style="position:static" id="mx">✕</button></div>

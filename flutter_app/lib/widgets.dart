@@ -72,7 +72,7 @@ const glossary = <String, String>{
   'BOS': 'Break of structure: price moved past the last swing high (or low).',
   'FVG': 'Fair value gap: a gap between three candles that price often comes back to fill.',
   'R multiple': 'Profit or loss measured in units of the risk taken: +2R means twice what you risked.',
-  'AUC': 'Area under the curve: 0.5 is a coin toss, 1.0 is perfect. Above 0.55 is a weak but real edge.',
+  'AUC': 'Area under the curve: 0.5 is a coin toss, 1.0 is perfect. Even 0.55 is weak and may be luck; it does not mean profit.',
   'RSI': 'Relative Strength Index (14 days): above 70 is stretched up, below 30 stretched down.',
   'EMA': 'Exponential moving average: an average that weights recent prices more.',
   'VWAP': 'Volume-weighted average price for the day.',
@@ -351,11 +351,14 @@ class MarketLine extends StatelessWidget {
 }
 
 class ScreenHeader extends StatelessWidget {
-  const ScreenHeader({super.key, required this.title, this.info, this.actions = const [], this.icon});
+  const ScreenHeader({super.key, required this.title, this.info, this.actions = const [], this.icon, this.signals = false});
   final String title;
   final String? info;
   final List<Widget> actions;
   final IconData? icon;
+
+  /// The screen lists setups or picks: it says what they are not.
+  final bool signals;
 
   @override
   Widget build(BuildContext context) {
@@ -383,6 +386,9 @@ class ScreenHeader extends StatelessWidget {
                   child: Text(info!, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.textTheme.bodySmall),
                 ),
               ),
+            if (signals)
+              Text('For study and paper trading only. Not advice; not shown to make money.',
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: t.textTheme.bodySmall?.copyWith(color: Palette.warn)),
           ]),
         ),
         if (actions.isNotEmpty)

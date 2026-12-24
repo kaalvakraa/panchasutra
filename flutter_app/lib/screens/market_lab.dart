@@ -121,8 +121,8 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
       if (!_shown) await webShow(c, false, 'Market Lab');
     } catch (e) {
       if (mounted) {
-        setState(() => error = 'Market Lab needs Microsoft Edge WebView2, which is part of Windows 10 and 11. '
-            'If it is missing, install "WebView2 Runtime" from Microsoft. ($e)');
+        setState(() => error = 'Market Lab needs Microsoft Edge WebView2. Windows 11 has it; some Windows 10 PCs do not. '
+            'Install "WebView2 Runtime" from Microsoft, then restart Panchasutra. ($e)');
       }
     }
   }

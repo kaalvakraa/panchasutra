@@ -283,6 +283,7 @@ class Broker:
     kind = "ws"
     daily = False
     tested = False            # True once it has run with a real account
+    proof = ""                # what has run on a real account, in words (shown under the broker's form)
     ready = ()                # what to keep at hand
     fields = ()
     steps = ()                # the tutorial: (title, text with <b>/<code>/<a>)
@@ -397,7 +398,7 @@ class Broker:
                 "steps": [list(x) for x in self.steps], "redirect": self.redirect() if self.daily else None,
                 "sends_redirect": self.sends_redirect, "own_page": self.own_page,
                 "streams": self.kind == "ws" or self.stream, "stream_tested": self.tested and self.kind == "ws" or self.stream_tested,
-                "history": list(self.history_tfs), "history_tested": self.history_tested}
+                "history": list(self.history_tfs), "history_tested": self.history_tested, "proof": self.proof}
 
 
 def a(url, text=None):
@@ -435,6 +436,7 @@ class Angel(Broker):
     site, docs = "https://smartapi.angelone.in/", "https://smartapi.angelone.in/docs"
     cost, free, speed = "Free", True, "Every tick, live"
     tested = True
+    proof = "The live stream ran on a real account in Market Lab, which this app is built on; not yet in Panchasutra."
     ready = ("Your Angel One client code", "Your 4-digit MPIN", "Your phone, for one OTP")
     fields = (field("api_key", "API key", "From My Apps on smartapi.angelone.in"), field("client_code", "Client code", "Your Angel One login ID", False),
               field("mpin", "MPIN", "The 4-digit PIN you log in with"), field("totp_secret", "TOTP secret", "The text key under the QR code, not the 6-digit code"))
@@ -902,6 +904,8 @@ class Groww(Broker):
 # ------------------------------------------------------------------------------------------------ FYERS
 class Fyers(Broker):
     id, name, color = "fyers", "FYERS", "#2563eb"
+    tested = stream_tested = history_tested = True
+    proof = "Login, the live stream and past candles have run on a real account in Panchasutra (free plan, December 2026)."
     site, docs = "https://myapi.fyers.in/dashboard", "https://fyers.in/api-docs/v3/"
     cost, free, speed = "Free (Prime is faster)", True, "About once a minute on the free plan, every second or two on Prime"
     kind, daily = "rest", True

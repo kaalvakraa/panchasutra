@@ -368,7 +368,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             Pill(((b['history'] as List?) ?? const []).isNotEmpty ? 'History${b['history_tested'] == true ? '' : ' · untested'}' : 'No history'),
             if (((b['history'] as List?) ?? const []).contains('1d')) const Pill('Daily prices'),
-            if (b['tested'] != true) const Tooltip(message: 'Nobody has run a full live market day with this broker yet', child: Pill('untested on a real account')),
+            if (b['tested'] != true) const Tooltip(message: 'This broker has not been used with a real account yet: expect problems', child: Pill('untested on a real account')),
           ]),
           if ((live['logins'] as Map?)?[pick] != null) ...[
             const SizedBox(height: 6),
@@ -918,7 +918,7 @@ class _ChangesCardState extends State<ChangesCard> with ReadsOnShow {
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Back up to GitHub'),
-            subtitle: Text(on ? '${st['sent']} saved to ${st['repo']}${(st['waiting'] as num? ?? 0) > 0 ? ', ${st['waiting']} waiting' : ''}' : 'Off: nothing leaves this computer'),
+            subtitle: Text(on ? '${st['sent']} saved to ${st['repo']}${(st['waiting'] as num? ?? 0) > 0 ? ', ${st['waiting']} waiting' : ''}' : 'Off: nothing is sent to a GitHub repository of yours'),
             value: on,
             onChanged: busy || (!on && st['has_token'] != true) ? null : (v) => post('/api/ps/changes/backup', {'on': v}, v ? 'On.' : 'Off.'),
           ),

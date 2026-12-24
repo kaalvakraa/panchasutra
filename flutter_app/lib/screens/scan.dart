@@ -164,6 +164,7 @@ class _ScanScreenState extends State<ScanScreen> {
       children: [
         ScreenHeader(
           title: title,
+          signals: true,
           info: info,
           icon: widget.kind == 'eod' ? Icons.nights_stay : Icons.bolt,
           actions: [

@@ -307,6 +307,9 @@ def get(path, q):
     if path == "/api/ps/about":
         from . import about as ABOUT
         return ABOUT.about()
+    if path == "/api/ps/privacy":
+        from . import about as AB
+        return {"text": AB.privacy()}
     if path == "/api/ps/notices":
         from . import about as ABOUT
         return {"text": ABOUT.notices()}

@@ -73,7 +73,7 @@ LIMITS = {
                         note="About 6,000 topics per client and at most 1,024 per SUBSCRIBE (sent in batches of 150). Quotes and history "
                              "reported at about 10 requests a second each; paced at 8. Calls from an IP that is not registered are refused."),
     },
-    "5paisa": {"default": dict(stream_symbols=500, connections=1, per_connection=500, rest_per_s=1, rest_per_min=60, rest_per_day=20000,
+    "fivepaisa": {"default": dict(stream_symbols=500, connections=1, per_connection=500, rest_per_s=1, rest_per_min=60, rest_per_day=20000,
                                quote_batch=50, verified=False, source="https://www.5paisa.com/developerapi", note="Stream cap not published; 500 used.")},
     "mstock": {"default": dict(stream_symbols=500, connections=1, per_connection=500, rest_per_s=1, rest_per_min=60, rest_per_day=20000,
                                quote_batch=50, verified=False, source="https://tradingapi.mstock.com/", note="Stream cap not published; 500 used.")},
