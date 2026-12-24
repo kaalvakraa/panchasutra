@@ -55,10 +55,12 @@ class _ScoreScreenState extends State<ScoreScreen> {
     final tr = await showPaperTrade(context,
         symbol: '${e['symbol']}',
         plan: e['plan'] is Map ? Map<String, dynamic>.from(e['plan'] as Map) : null,
-        kind: kind == 'eod' ? 'eod' : 'intraday',
+        kind: '${e['plan_kind'] ?? (kind == 'eod' ? 'eod' : 'intraday')}',
         origin: 'Top 10 #${e['rank']}');
     if (mounted) tradePlaced(context, tr);
   }
+
+  String? _only(Map e) => e['plan_kind'] == 'intraday' ? (data?['info_only'] as String?) : null;
 
   int _run = 0;            // counts what was asked for: a late answer for a list you have left is dropped
 
@@ -151,7 +153,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
                                     margin: EdgeInsets.zero,
                                     child: Padding(
                                         padding: const EdgeInsets.all(Gap.lg),
-                                        child: _Detail(entries[i], compact: true, kindTf: kind == 'eod' ? '1d' : '5m', quote: live.quotes['${entries[i]['symbol']}'], onTrade: () => trade(entries[i])))),
+                                        child: _Detail(entries[i], compact: true, kindTf: kind == 'eod' ? '1d' : '5m', quote: live.quotes['${entries[i]['symbol']}'], infoOnly: _only(entries[i]), onTrade: () => trade(entries[i])))),
                               ),
                             ),
                           );
@@ -221,7 +223,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
                                     key: PageStorageKey('detail-${sel['symbol']}'),
                                     controller: sc,
                                     padding: const EdgeInsets.all(Gap.xl),
-                                    child: _Detail(sel, kindTf: kind == 'eod' ? '1d' : '5m', quote: live.quotes['${sel['symbol']}'], onTrade: () => trade(sel)),
+                                    child: _Detail(sel, kindTf: kind == 'eod' ? '1d' : '5m', quote: live.quotes['${sel['symbol']}'], infoOnly: _only(sel), onTrade: () => trade(sel)),
                                   ),
                                 ),
                               ),
@@ -349,7 +351,10 @@ class _Meter extends StatelessWidget {
 /// then why it ranks here (each matched filter with its two main conditions, all of them on a click), and the
 /// model's view (SHAP), folded.
 class _Detail extends StatelessWidget {
-  const _Detail(this.e, {this.compact = false, this.quote, this.onTrade, this.kindTf = '1d'});
+  const _Detail(this.e, {this.compact = false, this.quote, this.onTrade, this.kindTf = '1d', this.infoOnly});
+
+  /// Why no paper trade can be opened now (after the intraday cutoff), as in the Intraday list; null when one can.
+  final String? infoOnly;
   final Map<String, dynamic> e;
 
   /// The chart opens on the scan's timeframe: daily for end of day, 5 minutes for intraday.
@@ -425,7 +430,10 @@ class _Detail extends StatelessWidget {
         Padding(padding: const EdgeInsets.only(top: Gap.xs), child: Text('${(e['trade'] as Map)['why'] ?? ''}', style: t.textTheme.bodySmall)),
       const SizedBox(height: Gap.lg),
       if (plan != null)
-        PlanCard(plan, ltp: ltp, onTrade: onTrade)
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (infoOnly != null) Padding(padding: const EdgeInsets.only(bottom: Gap.sm), child: Text(infoOnly!, style: TextStyle(color: Palette.warn, fontSize: 12))),
+          PlanCard(plan, ltp: ltp, onTrade: infoOnly == null ? onTrade : null),
+        ])
       else
         Row(children: [
           Expanded(child: Text('No trade plan: no stored bars for this stock yet.', style: t.textTheme.bodySmall)),

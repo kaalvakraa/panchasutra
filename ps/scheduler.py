@@ -339,12 +339,29 @@ def _tell_damaged(what, kept, log=print):
         pass
 
 
+NO_NET = "The stock list could not be downloaded. Is the internet connected? It is tried again every minute."
+
+
+def _first_data(st, log=print):
+    """The stock list and its price history, once: at the first start, or as soon after it as the internet allows. True when
+    they are there."""
+    u = st["u"] if st["u"]["cash"] else D.universe()
+    if not u["cash"]:
+        if STATE["last_error"] != NO_NET:
+            log("panchasutra: no stock list yet (no internet?); trying again every minute")
+        STATE["last_error"] = NO_NET
+        return False
+    st["u"] = u
+    if STATE["last_error"] == NO_NET:
+        STATE["last_error"] = None
+    if D.need_bootstrap(u):
+        log("panchasutra: first run, downloading price history for the filters (keep the app open, about 20-40 minutes)")
+        D.bootstrap(u, log=log)
+    return not D.need_bootstrap(u)
+
+
 def run(log=print):
-    from . import files
-    kept = files.sound_db(S.DB)                  # a damaged file is set aside: the app must start without it
-    if kept:
-        _tell_damaged("scan history", kept, log)
-    S.init()
+    S.init()                                     # a damaged file is set aside: the app must start without it
     LIVE.AN.STREAM_PRIORITY["fn"] = stream_priority
     from . import paper as PAPER
     LIVE.AN.STREAM_FIRST["fn"] = PAPER.open_symbols
@@ -358,17 +375,15 @@ def run(log=print):
     from . import marketcheck as MC
     _bg(MC.run, log=log)                         # Nifty's and VIX's daily candles, for the market condition
     u = D.universe()
-    if D.need_bootstrap(u):
-        log("panchasutra: first run, downloading price history for the filters (keep the app open, about 20-40 minutes)")
-        D.bootstrap(u, log=log)
     from . import changelog as CL
     _bg(CL.start_up)                             # your own scripts' change log, and its backup if you switched it on
     _bg(D.repair, log=log)                       # candles an earlier version rescaled by mistake, downloaded again
-    if not S.scans("eod", 1):
-        _bg(SC.run_quiet, "eod", log=log, refresh=False)
     # the SHAP explanation models (trained if missing or a week old) and the broker's deep history wait for a
     # background window: after 15:35, or while you are away from the computer (ps/cpu.background_allowed)
-    st = {"done": set(), "filled_day": None, "eod_tried": 0.0, "u_day": M.now_ist().date(), "u": u,
+    _first_data({"u": u, "boot_at": 0.0}, log)
+    if not S.scans("eod", 1) and not D.need_bootstrap(u):
+        _bg(SC.run_quiet, "eod", log=log, refresh=False)
+    st = {"boot": D.need_bootstrap(D.universe()), "boot_at": time.time(), "done": set(), "filled_day": None, "eod_tried": 0.0, "u_day": M.now_ist().date(), "u": u,
           "train_due": True, "deep_due": True}
     while True:
         try:
@@ -384,6 +399,15 @@ def tick(st, now, log=print, clock=time.time):
     if now.date() != st["u_day"]:                  # a new day: the stock lists may have changed (refreshed weekly)
         st["u_day"], st["done"] = now.date(), set()
         st["u"] = D.universe()
+    if st.get("boot") and clock() - st.get("boot_at", 0.0) >= 60:       # the first start had no internet, or lost it half-way
+        ok = _first_data(st, log)
+        st["boot_at"] = clock()
+        if ok:
+            st["boot"] = False
+            if not S.scans("eod", 1):
+                _bg(SC.run_quiet, "eod", log=log, refresh=False)
+    if st.get("boot"):
+        return                                     # nothing below can work without stocks
     u = st["u"]
     # once a day, as soon as the broker is live after the open: today's candles so far from its history
     # (cut short by a new login or a dropped connection: it goes on with the stocks still missing)

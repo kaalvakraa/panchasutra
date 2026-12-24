@@ -77,6 +77,8 @@ def features(d, nifty):
 
 def nifty_table():
     d = B.load("NIFTY", "1d")
+    if d is None or not len(d):                 # a new computer before its first download: no market filter yet, not an error
+        return pd.DataFrame({"c": [], "sma200": [], "roc63": []}, dtype=float)
     c = d.close
     t = pd.DataFrame({"c": c.values, "sma200": c.rolling(200).mean().values, "roc63": c.pct_change(63).values * 100},
                      index=[x.date() for x in d.index])

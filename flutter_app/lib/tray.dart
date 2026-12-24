@@ -37,6 +37,7 @@ class AppTray with WindowListener, TrayListener {
     try {
       await windowManager.ensureInitialized();
       await windowManager.setPreventClose(true);
+      await windowManager.setMinimumSize(const Size(880, 480));          // smaller than this the lists have no room
       decides = true;
       await _restoreBounds();
       windowManager.addListener(this);

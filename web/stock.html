@@ -318,7 +318,7 @@ html,body{background:var(--bg)}
         <div class="row">
           <label>SIDE<select id="pside"><option value="long">Long</option><option value="short">Short</option></select></label>
           <label><span id="psell">Buy</span><input id="pbuy" inputmode="decimal" placeholder="price"></label>
-          <label>SELL (TARGET)<input id="ptgt" inputmode="decimal" placeholder="price"></label>
+          <label>TARGET<input id="ptgt" inputmode="decimal" placeholder="price"></label>
           <label>STOP LOSS<input id="pstop" inputmode="decimal" placeholder="price"></label>
           <button class="bt" id="pfill" type="button" title="Copy the buy, target and stop from the trade system shown on the chart">Use the system's levels</button>
           <div id="prr"></div>
@@ -495,7 +495,7 @@ function levels() {
   const z = zs => zs.length ? zs.map(q => `<div>${q.dir > 0 ? "Bull" : "Bear"} ${q.lo}–${q.hi} <span class="muted">· ${q.tested != null ? (q.tested ? "tested" : "price hasn't come back yet") : q.status} · ${Math.abs(q.dist_pct)}% ${q.dist_pct < 0 ? "below" : q.dist_pct > 0 ? "above" : "at price"}</span></div>`).join("") : '<div class="muted">none open</div>';
   $("mlv").innerHTML = `<h4>STRUCTURE</h4>${st ? `<div class="${st.dir === "bull" ? "up" : "down"}"><b>${st.type} ${st.dir === "bull" ? "up" : "down"} · ${st.time}</b></div><div class="muted">Closed ${st.dir === "bull" ? "above" : "below"} the ${st.level} swing ${st.dir === "bull" ? "high" : "low"} · ${r.structure.breaks_today} break${r.structure.breaks_today === 1 ? "" : "s"} today</div>` : '<div class="muted">no break yet</div>'}
     <h4>ZONES · ORDER BLOCKS</h4>${z(r.order_blocks)}<h4>ZONES · FAIR VALUE GAPS</h4>${z(r.fvgs)}
-    <h4>LIQUIDITY</h4>${lq.pdh != null ? `<div>PDH ${lq.pdh} · PDL ${lq.pdl}</div>` : ""}<div class="muted">${lq.swept && lq.swept.length ? "Swept today: " + lq.swept.join(", ") : "Not swept today"}</div>${lq.or_hi != null ? `<div>Opening range ${lq.or_lo}–${lq.or_hi}</div>` : ""}
+    <h4>LIQUIDITY</h4>${lq.pdh != null ? `<div>PDH ${lq.pdh} · PDL ${lq.pdl}</div>` : ""}<div class="muted">${lq.swept && lq.swept.length ? "Swept today: " + lq.swept.join(", ") : "Not swept today"}</div>${lq.or_hi != null && /^(1|3|5|15)m$/.test(MTF) ? `<div>Opening range ${lq.or_lo}–${lq.or_hi}</div>` : ""}
     <h4>ORDER FLOW</h4>${r.buyers_pct != null ? `<div>Buyers ${r.buyers_pct}% <span class="muted">(volume on up candles today)</span></div>` : '<div class="muted">no volume for an index</div>'}${r.vwap ? `<div>VWAP ${r.vwap} · price ${r.price > r.vwap ? "above" : "below"}</div>` : ""}`;
   $("mev").innerHTML = '<span style="border:none;padding-left:0" class="muted">TODAY</span>' + (r.events || []).map(e => `<span>${e.time} ${esc(e.text)}</span>`).join("");
 }
@@ -681,7 +681,7 @@ async function rload() {
   try {
     const r = await (await fetch("/api/research?sym=" + encodeURIComponent(sym))).json();
     if (seq !== RSEQ || sym !== MSYM) return;
-    if (r.error) { el.innerHTML = ""; return; }
+    if (r.error) { el.innerHTML = '<div class="rp"><div class="muted">The research note could not be made: its sources did not answer. Open the chart again later.</div></div>'; return; }
     RPT = r; rdraw();
   } catch (e) { if (seq === RSEQ) el.innerHTML = '<div class="rp"><div class="muted">Research note unavailable right now.</div></div>'; }
 }

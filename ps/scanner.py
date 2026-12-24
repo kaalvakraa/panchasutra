@@ -9,6 +9,7 @@ grace time has passed (seal_grace seconds), so a signal cannot appear on a formi
 The EOD scan checks each stock: one without a daily candle for the scan day is left out (never scored on
 yesterday's candle) and named. While fewer than eod_fresh_pct percent of the stocks have today's candle the scan
 waits and tries again; a scan that runs with stocks missing is marked partial."""
+import datetime as dt
 import json
 import threading
 import time
@@ -172,6 +173,10 @@ class NotOutYet(RuntimeError):
     """Today's closing prices haven't reached the app yet (NSE publishes them in the evening)."""
 
 
+class NoPrices(NotOutYet):
+    """Nothing to scan: a first start without internet, say. Never saved as a scan that found nothing."""
+
+
 def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, symbols=None, need_today=False, now=None):
     """Run one scan. frames_fn(sym, tfs) -> {tf: indicator table}; defaults to the stored and live bars.
     need_today (end of day): refuse to save a scan while fewer than eod_fresh_pct percent of the stocks have a
@@ -194,8 +199,12 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
         if kind == "intraday" and not early:
             closed_by = _ist(now) - pd.Timedelta(seconds=seal_grace(cfg))
 
+        last_day = None
+        if kind == "eod" and not need_today and M.is_trading_day(today) and not D.day_over(now, today):
+            last_day = today - dt.timedelta(days=1)          # today is not finished: this scan is about the last day that is
+
         def frames_fn(sym, tfs):
-            return D.frames(sym, tfs, live_1m=LIVE.bars_1m(sym, final_only=True), today=today, closed_by=closed_by)
+            return D.frames(sym, tfs, live_1m=LIVE.bars_1m(sym, final_only=True), today=today, closed_by=closed_by, last_day=last_day)
     by_sym = {}
     for f in fl:
         for s in D.members(u, f["universe"]):
@@ -273,6 +282,9 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
         if any_data:
             stats.append(st)
     checked = len(stats) + len(missing)
+    if real and save and not stats:
+        raise NoPrices("There are no stock prices on this computer yet" + (", or none from today" if missing else "")
+                       + ". Is the internet connected? The download is tried again by itself.")
     if kind == "eod" and need_today and checked and 100.0 * fresh / checked < float(cfg.get("eod_fresh_pct", 95.0)):
         raise NotOutYet(f"today's closing prices are in for {fresh} of {checked} stocks (waiting for {cfg.get('eod_fresh_pct', 98.0):g}%;"
                         f" missing {', '.join(sorted(missing)[:8])}{'…' if len(missing) > 8 else ''}); trying again later")
@@ -289,11 +301,12 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
         HEAL.event("candles_filled", f"the live feed missed {sum(filled.values())} five-minute candle{'s' if sum(filled.values()) > 1 else ''}"
                    f" for {len(filled)} stock{'s' if len(filled) > 1 else ''} ({', '.join(sorted(filled)[:5])}{'…' if len(filled) > 5 else ''})",
                    "filled them from Yahoo's candles for this scan", source="broker")
-    as_of = M.now_ist().isoformat(timespec="seconds") if kind == "intraday" else today.isoformat()
+    day = (session or today) if kind == "eod" else today          # an end-of-day scan is about the day of its candles
+    as_of = M.now_ist().isoformat(timespec="seconds") if kind == "intraday" else str(day)[:10]
     missing.sort()
     if not save:
         return {"hits": hits, "stats": stats, "held": held, "missing": missing, "session": str(session) if session else None}
-    prev = S.first_seen_today(kind, today.isoformat())
+    prev = S.first_seen_today(kind, str(day)[:10])
     seen_now = M.now_ist().isoformat(timespec="seconds")
     for h in hits:
         key = (h["filter_id"], h["symbol"])
@@ -318,6 +331,21 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
     if held:
         HEAL.event("signals_held", f"{len(held)} {kind} signal{'s' if len(held) > 1 else ''} rested on suspect prices"
                    f" ({', '.join(sorted({h['symbol'] for h in held})[:5])})", "held them back from this scan", level="guard")
+    ps, plans = None, {}
+    if real:                           # each hit's levels as they were now: an earlier scan is shown with its own
+        try:
+            from . import paper as PAPER
+            from . import plan as PLAN
+            ps = PAPER.settings()
+            bias = {f["id"]: f["bias"] for f in fl}
+            for h in hits:
+                k = (h["symbol"], PLAN.side_for(bias.get(h["filter_id"])))
+                if k not in plans:
+                    plans[k] = PLAN.for_symbol(h["symbol"], kind, "bear" if k[1] == "sell" else "bull", ps)
+                if plans[k]:
+                    h["details"]["plan"] = plans[k]
+        except Exception:
+            plans = {}
     sid = S.save_scan(kind, started, as_of, source, hits, stats, note=note, missing=missing)
     from . import events as EV
     EV.publish("scan_done", {"scan": kind, "id": sid, "hits": len(hits), "new": sum(1 for h in hits if h.get("is_new"))})
@@ -326,8 +354,10 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
         from . import paper as PAPER
         t = _ist(now)
         # an end-of-day scan run before the close reads candles that are still forming: not a signal of the day's close
-        if not (kind == "eod" and t.date() == today and M.is_trading_day(today) and t.hour * 60 + t.minute < 15 * 60 + 30):
-            LED.STATE["recorded"] += LED.record(kind, hits, fl, today, PAPER.settings())
+        if not (kind == "eod" and t.date() == today and str(day)[:10] == str(today) and M.is_trading_day(today) and t.hour * 60 + t.minute < 15 * 60 + 30):
+            from . import plan as PLAN
+            LED.STATE["recorded"] += LED.record(kind, hits, fl, str(day)[:10], PAPER.settings(), plan_fn=None if not plans else
+                                                lambda s, k, b, st: plans.get((s, PLAN.side_for(b))) or PLAN.for_symbol(s, k, b, st))
     except Exception as e:
         from . import ledger as LED
         LED.STATE["error"] = f"could not record signals: {e}"[:200]
@@ -467,7 +497,8 @@ def run_now(kind, log=print, refresh=True, session=None):
             res = scan("intraday", source=source, symbols=syms)
         else:
             now = M.now_ist()
-            need = refresh and session is None and M.is_trading_day(now.date()) and now.hour < 22
+            # before today's closing prices are out, "run now" is about the last finished day (nothing to wait for)
+            need = refresh and session is None and M.is_trading_day(now.date()) and now.hour < 22 and D.day_over(now, now.date())
             if refresh:
                 from .feed import runtime as RT
                 again = EOD_WAIT["day"] == now.date() and EOD_WAIT["missing"]

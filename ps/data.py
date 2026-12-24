@@ -35,7 +35,7 @@ def universe(refresh=False):
         return _UNIV_MEM["d"]
     d = _universe(refresh)
     fresh = time.time() - (d.get("fetched") or 0) < 7 * 86400
-    _UNIV_MEM.update(d=d, until=time.time() + (300 if fresh else 3600))
+    _UNIV_MEM.update(d=d, until=time.time() + (300 if fresh else 3600 if d.get("cash") else 45))      # none at all: soon again
     return d
 
 
@@ -171,6 +171,8 @@ def top_up_daily(syms, log=print, need=250):
 
 
 def need_bootstrap(u):
+    if not u["cash"]:
+        return True                       # no stock list yet (no internet at the first start): nothing can work without it
     have = {p.stem for p in (B.ROOT / "1d").glob("*.pkl")}
     return len(set(u["cash"]) - have) > 0.3 * max(1, len(u["cash"]))
 
@@ -357,6 +359,11 @@ def now_5m(sym):
 CLOSE_KNOWN = 15 * 60 + 45            # minutes: a day's closing price is out (Yahoo's comes 15 minutes late)
 
 
+def day_over(now, day):
+    """Is that day's closing price out at `now` (IST)?"""
+    return now.date() > day or (now.date() == day and now.hour * 60 + now.minute >= CLOSE_KNOWN)
+
+
 def whole_day(sym, tf="1d", day=None):
     """False when the stored file's last day was still being traded, or its closing price not yet out, when the file was
     written: its last candle is then not that day's."""
@@ -416,9 +423,10 @@ def sealed(df, minutes, cutoff):
     return df.iloc[:keep]
 
 
-def frames(sym, tfs, live_1m=None, today=None, build=None, closed_by=None):
+def frames(sym, tfs, live_1m=None, today=None, build=None, closed_by=None, last_day=None):
     """{tf: indicator table} for the timeframes asked for. `build(df, intraday)` makes the indicator table.
-    closed_by: a time in IST; 15-minute and hourly bars that had not closed by then are left out."""
+    closed_by: a time in IST; 15-minute and hourly bars that had not closed by then are left out.
+    last_day: the last day a daily (weekly, monthly) bar may hold: a scan about finished days while today still trades."""
     from . import indicators as I
     build = build or I.build
     today = today or M.now_ist().date()
@@ -450,6 +458,8 @@ def frames(sym, tfs, live_1m=None, today=None, build=None, closed_by=None):
             out["h1"] = build(sealed(h, 60, closed_by).iloc[-400:], True)
     if tfs & {"d", "w", "mo"}:
         d = daily_with_today(sym, m5, today)
+        if d is not None and len(d) and last_day is not None:
+            d = d[[t.date() <= last_day for t in d.index]]
         if d is not None and len(d):
             if "d" in tfs:
                 out["d"] = build(d.iloc[-500:], False)

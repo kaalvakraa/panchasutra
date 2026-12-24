@@ -28,11 +28,27 @@ CREATE TABLE IF NOT EXISTS explanations (scan_id INTEGER, symbol TEXT, text TEXT
 _READY = False
 
 
+_ASIDE = threading.Lock()
+
+
+def _set_aside(path, what, backups=()):
+    """Before the first use: a damaged file must not keep the app from starting (ps/files.py sound_db)."""
+    from . import files
+    with _ASIDE:
+        done = files.sound_db(path, backups)
+    if done:
+        from .scheduler import _tell_damaged
+        _tell_damaged(what, done)
+    return done
+
+
 @contextmanager
 def conn():
     """One connection for one block: committed when the block ends without an error, and always closed."""
     global _READY
     DB.parent.mkdir(parents=True, exist_ok=True)
+    if not _READY:
+        _set_aside(DB, "scan history")
     c = sqlite3.connect(DB, timeout=30, check_same_thread=False)
     c.row_factory = sqlite3.Row
     try:

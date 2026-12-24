@@ -391,6 +391,12 @@ class _PaperTicketState extends State<PaperTicket> {
         quote = Map<String, dynamic>.from(d['quote'] as Map);
         feedText = (d['feed'] as Map?)?['text'] as String?;
         trailDefault = d['trail'] != false;
+        free = d['free'] as num?;
+        if (_planFor != side && d['plan'] is Map && '${(d['plan'] as Map)['side']}' == side) {
+          plan = Map<String, dynamic>.from(d['plan'] as Map);       // the other side was chosen: its own levels
+          _planFor = side;
+          if (suggested) _usePlan();
+        }
         if (first && plan == null && d['plan'] != null) {
           plan = Map<String, dynamic>.from(d['plan'] as Map);
           if (suggested || !_touched) {
@@ -408,6 +414,9 @@ class _PaperTicketState extends State<PaperTicket> {
       _asking = false;
     }
   }
+
+  num? free;                       // pretend money not in open trades
+  late String? _planFor = '${widget.plan?['side'] ?? 'buy'}';      // the side the plan in the boxes is for
 
   int? get _qty => int.tryParse(qty.text.replaceAll(',', '').trim());
 
@@ -432,7 +441,11 @@ class _PaperTicketState extends State<PaperTicket> {
 
   /// What is wrong with the ticket as typed, in plain words; null when it can be placed.
   String? _problem(double? entry, double? s, double? tg, int q) {
+    for (final (c, what) in [if (!atMarket) (price, 'entry price'), (stop, 'stop loss'), (target, 'target')]) {
+      if (c.text.trim().isNotEmpty && _n(c) == null) return 'The $what "${c.text.trim()}" is not a number.';       // never dropped silently
+    }
     if (q <= 0) return 'Enter a quantity of at least 1 share.';
+    if (q > 10000000) return 'The largest quantity is 1,00,00,000 shares.';
     if (entry == null) return atMarket ? 'Waiting for a price.' : 'Enter an entry price.';
     final buy = side == 'buy';
     if (s != null && (buy ? s >= entry : s <= entry)) return 'The stop loss must be ${buy ? 'below' : 'above'} the entry for a ${buy ? 'buy' : 'sell'}.';
@@ -532,6 +545,13 @@ class _PaperTicketState extends State<PaperTicket> {
                 if (suggested) _usePlan();
               }),
             ),
+            if (plan?['bar_note'] != null)
+              Padding(padding: const EdgeInsets.only(top: Gap.sm), child: Text('${plan!['bar_note']}', style: t.textTheme.bodySmall?.copyWith(color: Palette.warn))),
+            if (cost != null && free != null && cost > free!)
+              Padding(
+                padding: const EdgeInsets.only(top: Gap.sm),
+                child: Text('This costs ₹${fmtNum(cost, 0)}, more than the ₹${fmtNum(free, 0)} of pretend money you have free.', style: t.textTheme.bodySmall?.copyWith(color: Palette.warn)),
+              ),
             if (plan != null && suggested)
               Padding(padding: const EdgeInsets.only(top: Gap.sm), child: Text([plan!['basis'] ?? '', if (plan!['market_note'] != null) '${plan!['market_note']}.'].join(' '), style: t.textTheme.bodySmall)),
             const SizedBox(height: Gap.md),
@@ -546,9 +566,17 @@ class _PaperTicketState extends State<PaperTicket> {
                   showSelectedIcon: false,
                   onSelectionChanged: (v) => setState(() {
                     side = v.first;
-                    _touched = true;
-                    suggested = false;
                     if (side == 'sell') product = 'intraday';
+                    if (suggested && plan != null && '${plan!['side']}' != side) {
+                      for (final c in [price, stop, target]) {
+                        c.clear();                       // the other side's levels are wrong here; the engine's own follow at once
+                      }
+                      _planFor = null;
+                      _quote();
+                    } else {
+                      _touched = true;
+                      suggested = false;
+                    }
                   }),
                 ),
               ),

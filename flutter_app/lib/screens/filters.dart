@@ -152,6 +152,8 @@ class _FiltersScreenState extends State<FiltersScreen> {
         Expanded(
           child: error != null
               ? Message(error!, error: true, onRetry: load)
+              : shown.isEmpty && !loading
+              ? const Message('No filter matches that search. Clear the box to see them all.')
               : ScrollArea(
                   builder: (_, c) => ListView.builder(
                     controller: c,

@@ -210,6 +210,13 @@ def scan_view(kind, scan_id=None):
     ps = PAPER.settings()
     fno = set(D.universe().get("fno") or [])
     mk = _market()
+    old = s["id"] != (S.latest_scan(kind) or {}).get("id")       # an earlier scan: the levels it had, not today's newest
+
+    def plan(h, f):
+        if old:
+            p = h["details"].get("plan")
+            return _sized_now(dict(p), ps) if p else None
+        return MC.sized(PLAN.for_symbol(h["symbol"], kind, f["bias"], ps), mk)
     extra = {st["symbol"]: st.get("extra") or {} for st in S.stats(s["id"])}
     from . import adjust as ADJ
     for f in SC.filters(all_=True):
@@ -227,7 +234,7 @@ def scan_view(kind, scan_id=None):
                                                              "verified": h["details"].get("verified"),
                                                              "trade": TR.tag(h["symbol"], TR.side_of_bias(f["bias"]), kind, fno, extra.get(h["symbol"]),
                                                                              ADJ.recent(h["symbol"])),
-                                                             "plan": MC.sized(PLAN.for_symbol(h["symbol"], kind, f["bias"], ps), mk)} for h in hs]})
+                                                             "plan": plan(h, f)} for h in hs]})
     s = dict(s)
     if s.get("finished") and s.get("started"):
         s["took"] = round(s["finished"] - s["started"], 1)          # how long the scan ran, in seconds
@@ -241,6 +248,16 @@ def scan_view(kind, scan_id=None):
             if wait and not g["hits"] and g.get("timeframe") in (TFL["15m"], TFL["1h"]):
                 g["waiting"] = wait if g["timeframe"] == TFL["15m"] else "Waiting for the first hourly candle (10:15)"
     return out
+
+
+def _sized_now(p, st):
+    """A plan's quantity by the money settings of now (none until the capital is set)."""
+    if not st.get("capital_set", True):
+        p.update(qty=None, qty_note="Set your capital in Settings", risk_rupees=None, capital_needed=None)
+    else:
+        q = PLAN.shares(p["entry"], p["stop"], st)
+        p.update(qty=q, risk_rupees=round(q * abs(p["entry"] - p["stop"]), 2), capital_needed=round(q * p["entry"], 2))
+    return p
 
 
 def first_candle_wait(now=None):
@@ -275,8 +292,9 @@ def score_view(kind, n, why=True):
     """The Top 10 with a trade plan and a one-line summary for each stock."""
     d = SCORE.top(kind, n, why=why)
     ps, mk = PAPER.settings(), _market()
-    plan_kind = "intraday" if kind == "intraday" or (kind == "combined" and any(x["kind"] == "intraday" for x in d.get("scans", []))) else "eod"
     for e in d.get("top", []):
+        # the plan of the list the stock is on: in "both", a stock only the daily filters found has a daily plan
+        plan_kind = e["plan_kind"] = "intraday" if kind == "intraday" or (kind == "combined" and e.get("intraday")) else "eod"
         e["plan"] = MC.sized(PLAN.for_symbol(e["symbol"], plan_kind, "bear" if _lean_side(e) == "sell" else "bull", ps), mk)
         if e.get("direction") == "conflict":
             bits = [f"conflict: long {e['long_score']:g}, short {e['short_score']:g} of {e['families_of']} families"]
@@ -291,16 +309,19 @@ def score_view(kind, n, why=True):
             bits.append(f"{e['closeness']}% of all conditions met")
         e["summary"] = " · ".join(bits)
     d["paper"] = ps
+    if any(e.get("plan_kind") == "intraday" for e in d.get("top", [])):
+        d["info_only"] = intraday_info_only(ps)
     return d
 
 
 def _with_plan(d, at):
     """A model's suggestions, each with the numbers a paper ticket starts from (quantity from the risk settings)."""
-    st = PAPER.settings()
+    st, mk = PAPER.settings(), _market()
     d = {**d, "picks": [dict(p) for p in d["picks"]]}
     for p in d["picks"]:
         if p.get("stop"):
-            p["plan"] = {"side": p.get("side", "buy"), "entry": p[at], "stop": p["stop"], "target1": p.get("target"), "qty": PLAN.shares(p[at], p["stop"], st) or 1}
+            p["plan"] = MC.sized(_sized_now({"side": p.get("side", "buy"), "entry": p[at], "stop": p["stop"], "target1": p.get("target"),
+                                             "risk": abs(p[at] - p["stop"])}, st), mk)
     return d
 
 
@@ -385,7 +406,7 @@ def get(path, q):
         if kind not in ("intraday", "eod"):
             raise ValueError("kind must be intraday or eod")
         side = q.get("side", "buy")
-        return {"symbol": sym, "quote": PAPER._public_quote(qq), "feed": PAPER.feed_info(), "trail": PAPER.settings().get("trail") != "off",
+        return {"symbol": sym, "free": PAPER.free_capital(), "quote": PAPER._public_quote(qq), "feed": PAPER.feed_info(), "trail": PAPER.settings().get("trail") != "off",
                 "plan": MC.sized(PLAN.for_symbol(sym, kind, "bear" if side == "sell" else "bull", PAPER.settings()), _market())}
     if path == "/api/ps/quotes":
         syms = [x for x in (q.get("symbols") or "").upper().split(",") if PAPER.SYMBOL.match(x)]

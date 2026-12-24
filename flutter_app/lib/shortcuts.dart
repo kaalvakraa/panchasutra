@@ -74,6 +74,7 @@ class _StockSearchState extends State<StockSearch> {
   List<Map<String, dynamic>> results = const [];
   int sel = 0;
   int _run = 0;
+  String _found = '';             // the text the results belong to
   String? error;
 
   Future<void> _search(String q) async {
@@ -90,6 +91,7 @@ class _StockSearchState extends State<StockSearch> {
       setState(() {
         results = [for (final r in (d['results'] as List? ?? const [])) Map<String, dynamic>.from(r as Map)];
         sel = 0;
+        _found = q.trim();
         error = null;
       });
     } catch (e) {
@@ -149,8 +151,9 @@ class _StockSearchState extends State<StockSearch> {
                   helperText: '↑ ↓ to pick · Enter opens the chart · Esc closes',
                 ),
                 onChanged: _search,
-                onSubmitted: (_) {
-                  if (results.isNotEmpty) _open(results[sel]);
+                onSubmitted: (v) async {
+                  if (_found != v.trim()) await _search(v);          // Enter before the list caught up: never the old list's stock
+                  if (mounted && results.isNotEmpty && _found == v.trim()) _open(results[sel]);
                 },
               ),
             ),

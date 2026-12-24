@@ -180,6 +180,8 @@ def save_pc(url=None, token=None, on=None):
     if token is not None:
         d["token"] = SEC.seal(str(token)) if token else ""
     if on is not None:
+        if on and not (d.get("url") and d.get("token")):
+            raise ValueError("Enter the relay's address and token first, then switch it on.")
         d["on"] = bool(on)
     files.write(_file(), json.dumps(d))
     return pc_settings()

@@ -85,12 +85,12 @@ Future<void> tellAboutSharing(BuildContext context, Engine engine, {Duration wai
 /// Shows the setup. [openBroker] goes to the broker settings (the dialog closes first).
 Future<void> showFirstRun(BuildContext context, {VoidCallback? openBroker}) async {
   final app = AppScope.read(context);
-  await showDialog<void>(
+  final later = await showDialog<bool>(
     context: context,
     barrierDismissible: false,
     builder: (_) => AppScope(state: app, child: FirstRun(openBroker: openBroker)),
   );
-  UiState.set('setup_done', true);
+  if (later != true) UiState.set('setup_done', true);          // gone to connect a broker: the other steps come next time
 }
 
 class FirstRun extends StatefulWidget {
@@ -111,14 +111,8 @@ class _FirstRunState extends State<FirstRun> {
       paper = await app.engine.get('/api/ps/paper');
     } catch (_) {}
     if (!mounted) return;
-    final body = await paperMoneyDialog(context, (paper['settings'] as Map?) ?? const {}, '${paper['costs_as_of'] ?? ''}');
-    if (body == null) return;
-    try {
-      await app.engine.post('/api/ps/paper/settings', body);
-      if (mounted) setState(() => moneyNote = 'Saved: ${fmtInr(num.tryParse('${body['capital']}'), compact: true)} capital, ${body['risk_pct']}% risk per trade.');
-    } on ApiError catch (e) {
-      if (mounted) setState(() => moneyNote = e.message);
-    }
+    final body = await paperMoneyDialog(context, app.engine, (paper['settings'] as Map?) ?? const {}, '${paper['costs_as_of'] ?? ''}');
+    if (body != null && mounted) setState(() => moneyNote = 'Saved: ${fmtInr(num.tryParse('${body['capital']}'), compact: true)} capital, ${body['risk_pct']}% risk per trade.');
   }
 
   Widget _body(ThemeData t) {
@@ -135,11 +129,12 @@ class _FirstRunState extends State<FirstRun> {
           else if (widget.openBroker != null)
             OutlinedButton(
               onPressed: () {
-                Navigator.pop(context);
+                Navigator.pop(context, true);
                 widget.openBroker!();
               },
               child: const Text('Connect a broker now'),
             ),
+          if (!connected && widget.openBroker != null) Text('The other steps come back the next time you open the app.', style: t.textTheme.bodySmall),
         ]);
       case 1:
         return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [

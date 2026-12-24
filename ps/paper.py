@@ -564,7 +564,7 @@ def place(body):
         raise ValueError("Side must be buy or sell.")
     qty = _num(body.get("qty"), "quantity")
     if qty != int(qty) or not 1 <= qty <= 10_000_000:
-        raise ValueError("Quantity must be a whole number of shares, at least 1.")
+        raise ValueError("Quantity must be a whole number of shares, from 1 to 1,00,00,000.")
     qty = int(qty)
     product = str(body.get("product") or "intraday").lower()
     if product not in ("intraday", "delivery"):
@@ -786,6 +786,8 @@ def close(body):
         t = _find(tid)
         if t["status"] != "open":
             raise ValueError("That trade is not open.")
+        if M.market_status() != "open":
+            raise ValueError("The market is closed, so nothing can be sold or bought now. Close it from 09:15 on the next trading day.")
         q = quote(t["symbol"], fetch=True)
         if not q:
             raise ValueError(f"No price for {t['symbol']} right now; try again in a moment.")
@@ -881,6 +883,11 @@ def _mark_of(q, today):
     return {"ltp": q["ltp"], "high": q.get("high") if fresh else None, "low": q.get("low") if fresh else None, "day": today, "at": _now()}
 
 
+def _early(at):
+    """A moment before that day's market opened (09:15 IST)."""
+    return at is not None and int(float(at) + 19800) % 86400 < 9 * 3600 + 15 * 60
+
+
 def _range(t, q, today):
     """The prices covered since this trade's last check: (low, high, opening price if this is the day's first look)."""
     px = q["ltp"]
@@ -888,6 +895,8 @@ def _range(t, q, today):
     hi_q, lo_q, open_q = (q.get("high"), q.get("low"), q.get("open")) if fresh else (None, None, None)
     m = _MARK.get(t["id"])
     since = str(t.get("fill_time") if t["status"] == "open" else t.get("created") or "")
+    if m is not None and m["day"] == today and _early(m.get("at")) or m is None and since[:10] == today and since[11:16] < "09:15":
+        m, since = None, ""                          # placed or last looked at before the open: the day starts with its opening price
     if m is not None and m["day"] == today:
         lo, hi = min(m["ltp"], px), max(m["ltp"], px)
         if hi_q is not None and m.get("high") is not None and hi_q > m["high"]:
@@ -1134,6 +1143,8 @@ def step(now_ist=None):
             if t["status"] == "pending":
                 p = t["price"]
                 up = t.get("dir") == "up"
+                if gap is None and m is None and _stop_entry(t) and ((up and q["ltp"] >= p) or (not up and q["ltp"] <= p)):
+                    p = q["ltp"]                      # the first price it is checked at is already past it: that is what it costs
                 if gap is not None and ((up and gap >= p) or (not up and gap <= p)):
                     _fill(t, gap, q, "at the open")
                     changed = True
@@ -1257,6 +1268,15 @@ def trade_view(t, q=None):
     return v
 
 
+def free_capital():
+    """Pretend money not in open trades: the capital, plus what closed trades made or lost."""
+    with _LOCK:
+        d = _doc()
+        used = sum(t["fill_price"] * t["qty"] for t in d["trades"] if t["status"] == "open")
+        made = sum(t.get("pnl") or 0 for t in d["trades"] if t["status"] == "closed")
+        return round(float(d["settings"]["capital"]) + made - used, 2)
+
+
 def view():
     """Everything the Paper trading screen shows, asked for every second."""
     _ensure_loop()
@@ -1273,6 +1293,21 @@ def view():
     unreal = sum(t.get("pnl") or 0 for t in open_)
     real = sum(t.get("pnl") or 0 for t in done if t["status"] == "closed")
     costs = sum(t.get("costs") or 0 for t in done if t["status"] == "closed")
+    def day_part(t):
+        """What today added to a trade: from its fill when that was today, else from yesterday's close."""
+        if str(t.get("fill_time") or "").startswith(today):
+            return t.get("pnl") or 0
+        q = quote(t["symbol"]) or {}
+        px = t.get("exit_price") if t["status"] == "closed" else t.get("ltp")
+        prev = q.get("prev")
+        if not prev:
+            d_ = D._load(t["symbol"], "1d")
+            prev = M.prev_close(_now(), d_)
+        if not px or not prev:
+            return 0
+        if t["status"] != "closed" and _qday(q) != today:
+            return 0                                       # no price from today (a weekend, before the open)
+        return (px - prev) * t["qty"] * (1 if t["side"] == "buy" else -1)
     real_today = sum(t.get("pnl") or 0 for t in done if t["status"] == "closed" and str(t.get("exit_time", "")).startswith(today))
     used = sum(t["fill_price"] * t["qty"] for t in open_)
     wins = [t for t in done if t["status"] == "closed" and (t.get("pnl") or 0) > 0]
@@ -1288,7 +1323,7 @@ def view():
                "worst": {"symbol": worst["symbol"], "pnl": worst.get("pnl")} if worst and worst is not best else None}
     return {"open": open_, "pending": pending, "history": done[:200], "today": summary,
             "totals": {"unrealized": round(unreal, 2), "realized": round(real, 2), "realized_today": round(real_today, 2),
-                       "day": round(unreal + real_today, 2), "invested": round(used, 2), "capital": s["capital"],
+                       "day": round(sum(day_part(t) for t in open_) + sum(day_part(t) for t in td), 2), "invested": round(used, 2), "capital": s["capital"],
                        "free": round(s["capital"] + real - used, 2), "closed": closed_n,
                        "win_rate": round(100 * len(wins) / closed_n) if closed_n else None, "costs": round(costs, 2)},
             "costs_as_of": COST.rates().get("as_of"),

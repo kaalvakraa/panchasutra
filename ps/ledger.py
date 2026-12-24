@@ -60,6 +60,8 @@ def _conn():
     with _LOCK:
         if _STATE["conn"] is None or _STATE["db"] != DB:
             DB.parent.mkdir(parents=True, exist_ok=True)
+            from . import store as S
+            S._set_aside(DB, "signals' record")
             c = sqlite3.connect(DB, check_same_thread=False, isolation_level=None)
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript(SCHEMA)

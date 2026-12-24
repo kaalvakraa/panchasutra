@@ -21,20 +21,25 @@ closeChart = function () {
 };
 $("mx").onclick = closeChart;
 $("modal").onclick = null;
-let PINE_OPEN = false;
+let PINE_OPEN = false, FEEDT = 0;
 addEventListener("keydown", e => {             // Escape closes the editor first, and never the window while you type
   if (e.key !== "Escape") return;
   if (SET) { e.stopImmediatePropagation(); return setClose(false); }
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || "");
   if (KC.drawing()) { e.stopImmediatePropagation(); KC.stop(); toolbar(); return; }
   if (MENU_OPEN || IND_OPEN || NOTE_OPEN) { e.stopImmediatePropagation(); pineMenu(false); indMenu(false); noteBox(false); return; }
-  if (PINE_OPEN || typing) { e.stopImmediatePropagation(); if (PINE_OPEN) pineClose(); }
+  if (PINE_OPEN || typing) { e.stopImmediatePropagation(); if (PINE_OPEN) pineLeave(pineClose); }
 }, true);
 
 const _loadChart = loadChart;
 loadChart = async function () {
   planLoad();
-  if (!await _loadChart()) return;              // no candles, or another chart was asked for meanwhile
+  clearTimeout(FEEDT);
+  const asked = MSYM + MTF, ok = await _loadChart();
+  if (!ok) {                                    // no candles, or another chart was asked for meanwhile
+    if (!MD && asked === MSYM + MTF) FEEDT = setTimeout(() => { if (!MD && asked === MSYM + MTF) loadChart(); }, 20000);      // no connection: again by itself
+    return;
+  }
   $("msub").textContent = SQ.get("sub") || "";
   const ch = MD.prev ? MD.ltp / MD.prev - 1 : 0;
   $("mbox").style.borderLeftColor = ch >= 0 ? "var(--up)" : "var(--down)";
@@ -55,7 +60,6 @@ loadChart = async function () {
 
 // The engine had to answer with less than the broker can give (Yahoo's candles while the broker connects or its request
 // limit is full): ask again, and change over in place. The zoom, the drawings and the open boxes stay as they are.
-let FEEDT = 0;
 function feedAgain(src) {
   clearTimeout(FEEDT);
   if (!src || !src.retry) return;
@@ -337,11 +341,25 @@ overDraw = function () {
 };
 
 // ---------------------------------------------------------------------------------------------- the Pine editor
+// Code that was typed and not saved is not thrown away without a question.
+let PINE_WAS = "", PINE_ASK = false;
+const pineDirty = () => PINE_OPEN && $("pcode").value !== PINE_WAS && $("pcode").value.trim() !== "";
+async function pineLeave(then) {
+  if (PINE_ASK) return;
+  if (pineDirty()) {
+    PINE_ASK = true;
+    const go = await __psAsk("This script has changes that are not saved. Leave them?", "Leave without saving");
+    PINE_ASK = false;
+    if (!go) return $("pcode").focus();
+  }
+  then();
+}
 function pineOpen(s, setup) {
   PINE_OPEN = true;
   $("pined").style.display = "flex";
   $("pname").value = s ? s.name : "";
   $("pcode").value = s ? s.code : (setup ? window.SETUP_EXAMPLE : window.PINE_EXAMPLE) || "";
+  PINE_WAS = $("pcode").value;
   $("pcode").dataset.setup = (s ? s.kind === "strategy" : setup) ? "1" : "";
   $("pcode").dataset.id = s ? s.id : "";
   $("pdel").style.display = s ? "" : "none";
@@ -350,12 +368,14 @@ function pineOpen(s, setup) {
   setTimeout(() => $("pcode").focus(), 30);
 }
 function pineClose() { PINE_OPEN = false; $("pined").style.display = "none"; }
-$("pclose").onclick = pineClose;
-$("pined").onclick = e => { if (e.target.id === "pined") pineClose(); };
-$("plist").onclick = e => { const b = e.target.closest("button[data-id]"); if (b) pineOpen(PINE.list.find(x => x.id === +b.dataset.id)); };
-$("pnew").onclick = () => pineOpen(null);
-$("pnews").onclick = () => pineOpen(null, true);
-$("pex").onclick = () => { $("pcode").value = ($("pcode").dataset.setup ? window.SETUP_EXAMPLE : window.PINE_EXAMPLE) || ""; };
+$("pclose").onclick = () => pineLeave(pineClose);
+let PINE_DOWN = null;                          // a selection dragged out of the box and let go there is not a click beside it
+$("pined").addEventListener("mousedown", e => { PINE_DOWN = e.target; });
+$("pined").onclick = e => { if (e.target.id === "pined" && PINE_DOWN && PINE_DOWN.id === "pined") pineLeave(pineClose); };
+$("plist").onclick = e => { const b = e.target.closest("button[data-id]"); if (b) pineLeave(() => pineOpen(PINE.list.find(x => x.id === +b.dataset.id))); };
+$("pnew").onclick = () => pineLeave(() => pineOpen(null));
+$("pnews").onclick = () => pineLeave(() => pineOpen(null, true));
+$("pex").onclick = () => pineLeave(() => { PINE_WAS = $("pcode").value = ($("pcode").dataset.setup ? window.SETUP_EXAMPLE : window.PINE_EXAMPLE) || ""; });
 $("pcode").addEventListener("keydown", e => {
   if (e.key !== "Tab") return;
   e.preventDefault();

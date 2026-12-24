@@ -350,6 +350,9 @@ class MarketLine extends StatelessWidget {
   }
 }
 
+/// A window with little height (a small laptop at 125% or 150%): the lists need it more than the figures above them.
+bool lowWindow(BuildContext context) => MediaQuery.sizeOf(context).height < 600;
+
 class ScreenHeader extends StatelessWidget {
   const ScreenHeader({super.key, required this.title, this.info, this.actions = const [], this.icon, this.signals = false});
   final String title;
@@ -363,8 +366,9 @@ class ScreenHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
+    final low = lowWindow(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.lg + 2, Gap.xl, Gap.md),
+      padding: EdgeInsets.fromLTRB(Gap.xl, low ? Gap.sm : Gap.lg + 2, Gap.xl, low ? Gap.xs : Gap.md),
       child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
         if (icon != null) ...[
           Container(
@@ -378,7 +382,7 @@ class ScreenHeader extends StatelessWidget {
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.textTheme.titleLarge),
-            if (info != null && info!.isNotEmpty)
+            if (info != null && info!.isNotEmpty && !(low && signals))
               Padding(
                 padding: const EdgeInsets.only(top: 2),
                 child: Tooltip(

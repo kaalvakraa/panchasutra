@@ -280,7 +280,17 @@ def candles(sym, tf, now=None, fetch=None, yahoo=None):
         except LookupError:
             pass
     ysym = sym if sym.startswith("^") else sym + ".NS"
-    df, _m = (yahoo or (lambda y, t: TF.yahoo(y, t, M.get_json)))(ysym, tf)
+    try:
+        df, _m = (yahoo or (lambda y, t: TF.yahoo(y, t, M.get_json)))(ysym, tf)
+    except LookupError:
+        raise                                        # there is no such stock
+    except Exception:
+        df = _stored(sym, tf)                        # no internet: the prices on this computer beat an empty chart
+        if df is None:
+            raise LookupError("No connection to the price service. Check the internet; the chart is tried again by itself.") from None
+        t = FR.tag("close")
+        return df, {"tag": t["tag"], "label": "Stored prices · no connection, trying again", "broker": None, "every": int(YAHOO_EVERY),
+                    "history": "stored", "retry": RETRY_S}
     tag = FR.tag("yahoo")
     out = {"tag": tag["tag"], "label": tag["label"], "broker": None, "every": int(YAHOO_EVERY), "history": "Yahoo"}
     why = _why_yahoo(base)
@@ -289,6 +299,20 @@ def candles(sym, tf, now=None, fetch=None, yahoo=None):
         if why[1]:
             out["retry"] = RETRY_S
     return df, out
+
+
+def _stored(sym, tf):
+    """The candles kept for the scans, on the chart's timeframe, or None."""
+    from lab import charttf as TF
+    from ps import data as D
+    base = {"1m": "5m", "3m": "5m"}.get(tf) or BASE[tf]
+    df = D._load(sym, base)
+    if df is None or not len(df) or tf in ("1m", "3m"):
+        return None
+    df = df[["open", "high", "low", "close", "volume"]].tz_convert("UTC")
+    if tf in RULE:
+        return TF.resample(df, RULE[tf])
+    return _by_ist(df, "W-MON", label="left", closed="left") if tf == "1wk" else _by_ist(df, "MS") if tf == "1mo" else df
 
 
 def _why_yahoo(base):

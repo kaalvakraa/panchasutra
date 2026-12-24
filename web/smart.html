@@ -690,7 +690,7 @@ async function load() {
   try {
     const full = Date.now() - LAST_FULL > 30000;
     const nd = await (await fetch(full ? "/api/sm/live" : "/api/sm/live?paths=0")).json();
-    if (!nd.stocks || !nd.stocks.length) { $("live").innerHTML = "loading the tape (about a minute)…"; return; }
+    if (!nd.stocks || !nd.stocks.length) { $("live").innerHTML = performance.now() < 120000 ? "loading the tape (about a minute)…" : '<span class="down">No prices yet. Is the internet connected? Trying again by itself.</span>'; return; }
     if (full) { LAST_FULL = Date.now(); PATHS = Object.fromEntries(nd.stocks.map(s => [s.sym, s.path])); }
     const m = nowMin();
     if (AT_MIN) nd.stocks.forEach(s => { const p = (PATHS[s.sym] || []).filter(([mm]) => mm <= AT_MIN); if (!p.length) return; const fo = p.at(-1)[1], k = (1 + fo / 100) / (1 + s.from_open / 100); s.ltp = +(s.ltp * k).toFixed(2); s.pct = +(((1 + s.pct / 100) * k - 1) * 100).toFixed(2); s.disp = s.from_open ? +(s.disp * fo / s.from_open).toFixed(2) : s.disp; s.from_open = fo; PATHS[s.sym] = p; });

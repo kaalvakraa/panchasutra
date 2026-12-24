@@ -235,7 +235,15 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
     }
   }
 
+  /// A pasted clause that has not been read yet is read first: "Try it" and "Save" are about what you see. True to go on.
+  Future<bool> _readFirst() async {
+    if (!pasteMode || paste.text.trim().isEmpty || paste.text == chartink) return true;
+    await readChartink();
+    return mounted && error == null && !pasteMode;
+  }
+
   Future<void> tryIt() async {
+    if (!await _readFirst()) return;
     setState(() => (busy = true, error = null, result = null));
     try {
       final r = await app.engine.post('/api/ps/screeners/test', {'definition': definition()..['title'] = name.text.trim().isEmpty ? 'Test' : name.text.trim()});
@@ -248,6 +256,7 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
   }
 
   Future<void> save() async {
+    if (!await _readFirst()) return;
     setState(() => (busy = true, error = null));
     try {
       final r = await app.engine.post('/api/ps/screeners/save', {'definition': definition()});
@@ -366,7 +375,7 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
                       children: [
                         Expanded(
                           child: Text(
-                            'A screener with a 5, 15 or 30-minute or 1-hour condition runs in the intraday scan every 5 minutes; '
+                            'A screener with a 5, 15 or 30-minute or 1-hour condition runs in every intraday scan; '
                             'one with only daily, weekly or monthly conditions runs after the close.',
                             style: t.textTheme.bodySmall,
                           ),
