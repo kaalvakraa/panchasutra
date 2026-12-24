@@ -45,6 +45,7 @@ def test_a_first_start_without_internet_gets_its_data_when_the_internet_is_back(
     monkeypatch.setattr(D, "universe", lambda refresh=False: lists[0])
     monkeypatch.setattr(D, "need_bootstrap", lambda u: not u["cash"] or not got)
     monkeypatch.setattr(D, "bootstrap", lambda u, log=print: got.append(u["cash"]))
+    monkeypatch.setattr(D, "have_any", lambda u: bool(got))
     monkeypatch.setattr(S, "scans", lambda *a: [1])
     monkeypatch.setattr(SCH.M, "is_trading_day", lambda d: False)
     monkeypatch.setitem(SCH.STATE, "last_error", None)
