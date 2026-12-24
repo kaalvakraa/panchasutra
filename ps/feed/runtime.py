@@ -119,7 +119,7 @@ def on_429(who):
 
 
 CALL_KIND = {}          # thread id -> (budget kind of the calls it makes, the most seconds one call may wait for its turn)
-PATIENCE = {"poll": 90.0, "backfill": 180.0, "verify": 60.0, "close": 30.0, "eod": 180.0}
+PATIENCE = {"poll": 90.0, "chart": 6.0, "backfill": 180.0, "verify": 60.0, "close": 30.0, "eod": 180.0}
 
 
 class kind:

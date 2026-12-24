@@ -50,7 +50,7 @@ class Window:
 
 
 class Budget:
-    """One broker's REST budget. `take(kind)` says whether a request may go now; kinds: poll, backfill, verify, close, eod."""
+    """One broker's REST budget. `take(kind)` says whether a request may go now; kinds: poll, chart, backfill, verify, close, eod."""
 
     def __init__(self, broker, plan=None, clock=time.time, log=None):
         lim = limit(broker, plan)
@@ -61,7 +61,7 @@ class Budget:
                     "min": Window(max(1, math.floor(self.limits["min"] * USE)), 60),
                     "day": Window(max(1, math.floor(self.limits["day"] * DAY_USE)), 86400)}
         self.reserve = {k: min(v, self.win["day"].cap // 10) for k, v in RESERVE.items()}
-        self.spent = {k: 0 for k in ("poll", "backfill", "verify", "close", "eod")}
+        self.spent = {k: 0 for k in ("poll", "chart", "backfill", "verify", "close", "eod")}
         self.slow_until = 0.0
         self.e429 = []           # times of HTTP 429 answers today
         self.day = None
@@ -93,9 +93,12 @@ class Budget:
         return day_room - self._reserved_left() >= n
 
     def _minute_cap(self, kind, scale):
-        """Backfill and candle checks wait behind polling: they may start only while half the minute is still free."""
+        """Backfill and candle checks wait behind polling: they may start only while half the minute is still free. The
+        chart someone has just opened goes ahead of them (the morning's download of 500 stocks keeps its half full for
+        most of an hour), and leaves a tenth of the minute to polling."""
         w = self.win["min"]
-        return max(1, int(w.cap * scale * 0.5) + 1) if kind in ("backfill", "verify") else w.most(scale)
+        half = max(1, int(w.cap * scale * 0.5) + 1)
+        return half if kind in ("backfill", "verify") else max(half, int(w.cap * scale * 0.9)) if kind == "chart" else w.most(scale)
 
     def take(self, kind="poll", n=1):
         now = self.clock()
