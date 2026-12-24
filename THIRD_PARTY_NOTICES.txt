@@ -1,0 +1,118 @@
+Panchasutra: third-party notices
+================================
+
+Panchasutra is MIT-licensed (see LICENSE). It includes or credits the works below. Python and Flutter
+packages are listed by a script (packaging/third_party_notices.py) from what the build actually uses;
+each package's full licence text ships inside the package and, for Flutter packages, under About >
+Licences in the app.
+
+Credited works
+--------------
+Market Lab
+  Licence: MIT
+  https://github.com/heysanjeevv/market-lab
+  Panchasutra is built on Market Lab. Copyright (c) 2026 Market Lab contributors. The full MIT licence is in the LICENSE file next to this one.
+
+FYERS API v3 Python SDK (read for the wire format; not bundled)
+  Licence: MIT
+  https://github.com/FyersDev/fyers-api-sample-code
+  The FYERS connector is this app's own code. The SDK's licence is kept in docs/licenses/fyers-apiv3-LICENSE.txt.
+
+Qlib Alpha158 feature recipe
+  Licence: MIT
+  https://github.com/microsoft/qlib
+  The AI intraday model's inputs follow the Alpha158 recipe of Microsoft's Qlib project. No Qlib code is included.
+
+KLineChart 10.1.1
+  Licence: Apache-2.0
+  https://github.com/klinecharts/KLineChart
+  The stock window's chart. Copyright (c) 2019 lihu. Bundled unchanged in web/vendor, with its LICENSE and NOTICE files; it includes parts of TradingView's Lightweight Charts, Copyright (c) 2019 TradingView, Inc.
+
+TradingView Lightweight Charts 4.2.0
+  Licence: Apache-2.0
+  https://www.tradingview.com
+  Market Lab's own pages draw their charts with it, loaded from unpkg.com; it is not bundled.
+
+Wikipedia
+  Licence: CC BY-SA 4.0
+  https://en.wikipedia.org/wiki/Wikipedia:Text_of_the_Creative_Commons_Attribution-ShareAlike_4.0_International_License
+  Research notes show a short company summary fetched from Wikipedia at the time you open them. That text is Wikipedia's, by its contributors, under CC BY-SA 4.0; the note links to the article it came from.
+
+MQTT client for IIFL Capital
+  Licence: (this app's own code)
+  https://mqtt.org/
+  The IIFL live feed uses Panchasutra's own MQTT 3.1.1 client. paho-mqtt is not used or bundled. IIFL's BridgePy SDK (GPL-3.0) and OpenAlgo (AGPL-3.0) were read to understand the wire format only; none of their code is included.
+
+Python
+  Licence: PSF License
+  https://docs.python.org/3/license.html
+  The engine runs on CPython, bundled by PyInstaller.
+
+PyInstaller bootloader
+  Licence: GPL-2.0 with the bootloader exception
+  https://pyinstaller.org/en/stable/license.html
+  The engine's .exe is built with PyInstaller. Its bootloader exception allows shipping the result under any licence.
+
+Inno Setup
+  Licence: Inno Setup License
+  https://jrsoftware.org/files/is/license.txt
+  The installer is built with Inno Setup.
+
+Python packages in the engine
+-----------------------------
+numpy 2.5.3: BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0  (https://numpy.org)
+pandas 3.0.5: BSD License  (https://pandas.pydata.org)
+python-dateutil 2.9.0.post0: BSD License, Apache Software License  (https://github.com/dateutil/dateutil)
+six 1.17.0: MIT  (https://github.com/benjaminp/six)
+tzdata 2026.6: Apache-2.0  (https://github.com/python/tzdata)
+websocket-client 1.9.2: Apache-2.0  (https://github.com/websocket-client/websocket-client)
+
+Flutter packages in the app
+---------------------------
+async 2.13.1: BSD-3-Clause
+characters 1.4.1: BSD-3-Clause
+clock 1.1.3: Apache-2.0
+collection 1.19.1: BSD-3-Clause
+cupertino_ui 1.1.8: BSD-3-Clause
+flutter Flutter SDK: BSD-3-Clause
+flutter_localizations Flutter SDK: BSD-3-Clause
+flutter_web_plugins Flutter SDK: BSD-3-Clause
+http 1.7.0: BSD-3-Clause
+http_parser 4.1.3: BSD-3-Clause
+intl 0.20.3: BSD-3-Clause
+json_annotation 4.12.0: BSD-3-Clause
+listen 1.0.1: BSD-3-Clause
+material_color_utilities 0.13.0: Apache-2.0
+material_ui 1.14.0: BSD-3-Clause
+menu_base 0.1.1: MIT
+meta 1.19.0: BSD-3-Clause
+path 1.9.1: BSD-3-Clause
+plugin_platform_interface 2.1.8: BSD-3-Clause
+screen_retriever 0.2.2: MIT
+screen_retriever_linux 0.2.2: MIT
+screen_retriever_macos 0.2.2: MIT
+screen_retriever_platform_interface 0.2.2: MIT
+screen_retriever_windows 0.2.2: MIT
+shortid 0.1.2: BSD-3-Clause
+sky_engine Flutter SDK: BSD-3-Clause
+source_span 1.10.2: BSD-3-Clause
+string_scanner 1.4.1: BSD-3-Clause
+term_glyph 1.2.2: BSD-3-Clause
+tray_manager 0.5.3: MIT
+typed_data 1.4.0: BSD-3-Clause
+url_launcher 6.3.3: BSD-3-Clause
+url_launcher_android 6.3.35: BSD-3-Clause
+url_launcher_ios 6.4.2: BSD-3-Clause
+url_launcher_linux 3.2.3: BSD-3-Clause
+url_launcher_macos 3.2.6: BSD-3-Clause
+url_launcher_platform_interface 2.3.2: BSD-3-Clause
+url_launcher_web 2.4.3: BSD-3-Clause
+url_launcher_windows 3.1.7: BSD-3-Clause
+vector_math 2.4.3: BSD-3-Clause
+web 1.1.2: BSD-3-Clause
+webview_windows 0.4.0: BSD-3-Clause (a copy with the mouse wheel fixed: flutter_app/packages/webview_windows/PATCHED.md)
+window_manager 0.5.2: MIT
+
+Packages used only to build or test (not shipped)
+-------------------------------------------------
+PyInstaller, pytest, flutter_test, integration_test and their dependencies.

@@ -1,0 +1,259 @@
+name: Windows installer
+
+# Builds for v* tags, on pushes to main, on pushes to a branch named installer/<anything> and by hand: not on every
+# pull-request push, so the Actions minutes last for the daily email's schedule (docs/APP_DESCRIPTION.md).
+# GitHub offers "Run workflow" only once this file is on main; until then:  git push origin HEAD:installer/v0.3
+on:
+  push:
+    branches: [main, "installer/**"]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      cpu:
+        description: "Also measure processor use (packaging/cpu_ci.ps1, about 25 minutes)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # only used to attach the installer to a release when a v* tag is pushed
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python packages
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-desktop.txt pytest
+
+      - name: Run tests
+        run: python -m pytest -q tests
+
+      - name: Version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF#refs/tags/v}"; else v="0.3.0.${GITHUB_RUN_NUMBER}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+
+      - name: Test and build the Flutter app
+        working-directory: flutter_app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+          flutter build windows --release --build-name 0.3.0 --build-number ${{ github.run_number }}
+
+      - name: Write the build info and the third-party notices
+        shell: bash
+        env:
+          RELAY_URL: ${{ secrets.RELAY_URL }}
+          RELAY_KEY: ${{ secrets.RELAY_KEY }}
+        run: |
+          printf '{"version": "%s", "commit": "%s", "built": "%s"}\n' "${{ steps.ver.outputs.version }}" "${GITHUB_SHA::7}" "$(date -u +%Y-%m-%dT%H:%MZ)" > build_info.json
+          # Strategy backup: if the relay is configured as repository secrets, write relay.json into the build so the app
+          # shares the scripts users make. The URL and key never live in this repository; a build without the secrets has
+          # no relay.json, so sharing is simply off. The GitHub token is NOT here: it lives only on the relay server.
+          if [ -n "$RELAY_URL" ] && [ -n "$RELAY_KEY" ]; then
+            python -c "import json,os; open('relay.json','w').write(json.dumps({'url':os.environ['RELAY_URL'],'key':os.environ['RELAY_KEY']}))"
+            echo "relay.json written (sharing on)"
+          else
+            echo "no RELAY_URL/RELAY_KEY secrets; sharing off in this build"
+          fi
+          python packaging/third_party_notices.py
+
+      - name: Build the scanner engine with PyInstaller
+        run: pyinstaller packaging/panchasutra.spec --noconfirm --distpath dist --workpath build
+
+      - name: Put the app and the engine together
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist\Panchasutra | Out-Null
+          Copy-Item -Recurse -Force flutter_app\build\windows\x64\runner\Release\* dist\Panchasutra\
+          Copy-Item -Recurse -Force dist\engine dist\Panchasutra\engine
+          Get-ChildItem dist\Panchasutra | Select-Object Name
+
+      - name: Check the built app starts its engine and the engine answers
+        shell: pwsh
+        run: |
+          $env:PANCHASUTRA_DATA = "$env:RUNNER_TEMP\ps-smoke"
+          $p = Start-Process -FilePath dist\Panchasutra\Panchasutra.exe -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
+            Start-Sleep -Seconds 2
+            try { $r = Invoke-RestMethod http://127.0.0.1:8810/api/ps/status -TimeoutSec 3; $ok = $true; $r | ConvertTo-Json -Depth 3 } catch {}
+          }
+          if ($ok) {
+            $key = (Get-Content "$env:PANCHASUTRA_DATA\engine.json" | ConvertFrom-Json).token
+            if (-not $key) { throw "engine.json has no launch key" }
+            try { Invoke-RestMethod http://127.0.0.1:8810/api/ps/connectors -TimeoutSec 5 | Out-Null; throw "an API route answered without the key" } catch { if ($_.Exception.Response.StatusCode.value__ -ne 403) { throw } }
+            "Without the key: refused (403), as it should be."
+            $c = Invoke-RestMethod http://127.0.0.1:8810/api/ps/connectors -TimeoutSec 5 -Headers @{ 'X-Panchasutra-Token' = $key }
+            "Suggested connectors: " + (($c.suggested | ForEach-Object { $_.name }) -join ', ')
+            $page = (Invoke-WebRequest http://127.0.0.1:8810/ -UseBasicParsing -TimeoutSec 10).Content
+            if ($page -notmatch '<title>Market Lab') { throw "Market Lab's page is missing from the engine" }
+            foreach ($pg in 'smart.html','sector.html','lab.html','panchasutra.html') { (Invoke-WebRequest "http://127.0.0.1:8810/$pg" -UseBasicParsing -TimeoutSec 10).StatusCode | Out-Null }
+            "Market Lab pages served."
+            (Get-Content "$env:PANCHASUTRA_DATA\engine.json" | ConvertFrom-Json | Select-Object pid, stage, percent, port) | ConvertTo-Json
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if (-not $ok) { Get-Content "$env:PANCHASUTRA_DATA\engine.log" -ErrorAction SilentlyContinue; throw "The app did not start its engine on port 8810" }
+          # closing the app must stop the engine it started
+          $gone = $false
+          for ($i = 0; $i -lt 15 -and -not $gone; $i++) {
+            Start-Sleep -Seconds 1
+            try { Invoke-RestMethod http://127.0.0.1:8810/api/ps/status -TimeoutSec 2 | Out-Null } catch { $gone = $true }
+          }
+          if (-not $gone) { Get-Process panchasutra-engine -ErrorAction SilentlyContinue | Stop-Process -Force; throw "The engine kept running after the app closed" }
+          "Engine stopped with the app."
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+
+      - name: Build the setup .exe
+        shell: pwsh
+        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ steps.ver.outputs.version }}" packaging\panchasutra.iss'
+
+      - name: SHA-256 of the setup .exe (compare it with the one you download)
+        shell: pwsh
+        run: |
+          Get-ChildItem dist\Panchasutra-Setup-*.exe | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$h  $($_.Name)" | Set-Content -Encoding ascii "$($_.FullName).sha256"
+            "SHA-256 $h  $($_.Name)"
+            "### Setup checksum`n`nSHA-256 ``$h``  $($_.Name)" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Panchasutra-Setup-${{ steps.ver.outputs.version }}
+          path: |
+            dist/Panchasutra-Setup-*.exe
+            dist/Panchasutra-Setup-*.exe.sha256
+          if-no-files-found: error
+
+      - name: Build an older-numbered setup to test updating
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist\old | Out-Null
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=0.0.1" "/O$PWD\dist\old" packaging\panchasutra.iss
+          Copy-Item dist\Panchasutra-Setup-${{ steps.ver.outputs.version }}.exe dist\old\Panchasutra-Setup-new.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: install-test
+          path: dist/old/*.exe
+          retention-days: 3
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Panchasutra-Setup-*.exe
+            dist/Panchasutra-Setup-*.exe.sha256
+
+  # A clean install on Windows Server 2022 (Windows 10 based) and 2025 (Windows 11 based): first start, an update
+  # from an older version that keeps your data, and an uninstall.
+  install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: install-test
+          path: setup
+      - name: Install, first start, update, uninstall
+        shell: pwsh
+        run: ./packaging/install_test.ps1 -Old setup\Panchasutra-Setup-0.0.1.exe -New setup\Panchasutra-Setup-new.exe
+
+  # Clicks through every section of the real app against a running engine, and opens every Market Lab page in
+  # Microsoft Edge (the browser engine of the app's WebView2), failing on script or server errors.
+  screens:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-desktop.txt playwright
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+      - name: Open every page, click through the app, check progress reaches 100%
+        shell: pwsh
+        run: ./packaging/screens_ci.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-lab-screenshots
+          path: shots
+
+  # Frame timings (profile build on Windows) for scrolling the big lists and switching sections, on the redesign
+  # and on the app as it was before it, so the smoothness change is measured, not guessed.
+  smoothness:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+      - name: Frame timings, now and before the redesign
+        shell: pwsh
+        run: ./packaging/perf_ci.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frame-timings
+          path: ${{ runner.temp }}/perf-*.json
+
+  # Processor use (docs/perf, targets T1-T14) on the built app, by hand only.
+  cpu:
+    if: github.event_name == 'workflow_dispatch' && inputs.cpu
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt psutil
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Panchasutra-Setup-*
+          path: dist
+          merge-multiple: true
+      - name: Engine harness and the installed app's processes
+        shell: pwsh
+        run: ./packaging/cpu_ci.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cpu
+          path: ${{ runner.temp }}/cpu/*.*

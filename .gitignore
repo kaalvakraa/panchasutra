@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+data/
+# the committed fallbacks (NSE holidays, stock list) are not your data
+!ps/data/
+*.pyc
+.DS_Store
+# your own API keys never leave your computer
+settings.json
+secrets.json
+.env
+.coverage
+
+# local screenshots from test/shots (SHOTS=1)
+flutter_app/test/shots/out/
+build_info.json
+relay.json

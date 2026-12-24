@@ -1,0 +1,96 @@
+{
+ "ok": true,
+ "definition": {
+  "title": "Above 200 SMA",
+  "all": [
+   {
+    "field": "d.close",
+    "op": ">",
+    "ref": "d.sma_close_200"
+   },
+   {
+    "field": "d.rsi_14",
+    "op": "crosses_above",
+    "ref": 60.0
+   }
+  ],
+  "timeframe": "1d",
+  "name": "my_above_200_sma",
+  "scan": "eod",
+  "bias": "neutral",
+  "universe": "nse_cash",
+  "market": [],
+  "rank_by": "rvol",
+  "in_score": false,
+  "family": "custom",
+  "custom": true,
+  "note": null,
+  "chartink": "( {cash} ( latest close > latest sma( latest close , 200 ) and latest rsi( 14 ) crossed above 60 ) )"
+ },
+ "view": {
+  "id": null,
+  "title": "Above 200 SMA",
+  "bias": "neutral",
+  "universe": "nse_cash",
+  "timeframe": "1d",
+  "scan": "eod",
+  "in_score": false,
+  "note": null,
+  "chartink": "( {cash} ( latest close > latest sma( latest close , 200 ) and latest rsi( 14 ) crossed above 60 ) )",
+  "rows": [
+   {
+    "raw": {
+     "field": "d.close",
+     "op": ">",
+     "ref": "d.sma_close_200"
+    },
+    "any": false,
+    "left": {
+     "tf": "d",
+     "offset": 0,
+     "field": "close",
+     "kind": "close",
+     "source": null,
+     "numbers": [],
+     "label": "daily close"
+    },
+    "op": ">",
+    "mult": null,
+    "right": {
+     "tf": "d",
+     "offset": 0,
+     "field": "sma_close_200",
+     "kind": "sma",
+     "source": "close",
+     "numbers": [
+      200
+     ],
+     "label": "daily SMA(close, 200)"
+    },
+    "text": "daily close > daily SMA(close, 200)"
+   },
+   {
+    "raw": {
+     "field": "d.rsi_14",
+     "op": "crosses_above",
+     "ref": 60.0
+    },
+    "any": false,
+    "left": {
+     "tf": "d",
+     "offset": 0,
+     "field": "rsi_14",
+     "kind": "rsi",
+     "source": null,
+     "numbers": [
+      14
+     ],
+     "label": "daily RSI(14)"
+    },
+    "op": "crosses_above",
+    "mult": null,
+    "text": "daily RSI(14) crossed above 60"
+   }
+  ]
+ }
+}

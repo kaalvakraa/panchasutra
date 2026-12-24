@@ -1,0 +1,23 @@
+{
+ "on": false,
+ "repo": "",
+ "has_token": false,
+ "sent": 0,
+ "waiting": 0,
+ "total": 1,
+ "state": {
+  "last_ok": null,
+  "error": null,
+  "running": false
+ },
+ "changes": [
+  {
+   "n": 1,
+   "time": 1798025915,
+   "kind": "strategy",
+   "action": "added",
+   "name": "My breakout setup",
+   "version": 1
+  }
+ ]
+}

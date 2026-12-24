@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="/polish.css"><script src="/polish.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panchasutra</title>
+<script>try { if (localStorage.getItem("ml-theme") === "dark") document.documentElement.classList.add("dark"); } catch (e) {}</script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,-apple-system,Segoe UI,sans-serif}
+header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 22px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header h1{font-size:18px;margin:0;letter-spacing:.3px}
+header .src{font-size:12.5px;color:var(--mut)}
+header .src b{color:var(--ink)}
+header a.back{margin-left:auto;font-size:12.5px;color:var(--acc);text-decoration:none}
+#disc{background:var(--x-fff7e0);color:var(--x-6b4e00);font-size:12px;padding:6px 22px;text-align:center;border-bottom:1px solid var(--x-f1d58a)}
+nav{display:flex;gap:4px;padding:10px 22px 0;flex-wrap:wrap}
+nav button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px 8px 0 0;padding:8px 14px;font:600 13px inherit;cursor:pointer;font-family:inherit}
+nav button.on{border-bottom-color:var(--card);background:var(--card);color:var(--acc)}
+main{background:var(--card);margin:0 22px 22px;border:1px solid var(--line);border-radius:0 10px 10px 10px;padding:18px;min-height:60vh}
+.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.bar .grow{flex:1}
+.mut{color:var(--mut)}
+.small{font-size:12.5px}
+button.act,select,input[type=text],input[type=password],input[type=time]{font:inherit;border:1px solid var(--line);background:var(--chip);color:var(--ink);border-radius:7px;padding:6px 11px}
+button.act{cursor:pointer;font-weight:600}
+button.act.primary{background:var(--acc);border-color:var(--acc);color:var(--on)}
+button.act:disabled{opacity:.5;cursor:default}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:var(--chip);color:var(--ink);padding:6px 12px;cursor:pointer;font:600 12.5px inherit;font-family:inherit}
+.seg button.on{background:var(--acc);color:var(--on)}
+.card{border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+.rank{display:grid;grid-template-columns:44px 1fr auto;gap:12px;align-items:start}
+.rank .n{font:700 22px/1 "JetBrains Mono",ui-monospace,monospace;color:var(--mut)}
+.rank h3{margin:0 0 3px;font-size:16px}
+.pill{display:inline-block;font-size:11.5px;font-weight:600;border-radius:10px;padding:1px 8px;background:var(--chip);border:1px solid var(--line);margin-right:4px}
+.pill.bull{color:var(--bull);border-color:currentColor}
+.pill.bear{color:var(--bear);border-color:currentColor}
+.pill.new{color:var(--acc);border-color:currentColor}
+.pill.live{color:var(--bull);border-style:dashed}
+.pill.poll{color:var(--mut)}
+.score{text-align:right;font:700 20px "JetBrains Mono",ui-monospace,monospace}
+.score small{display:block;font:500 11.5px Inter,sans-serif;color:var(--mut)}
+details{margin-top:6px}
+summary{cursor:pointer;color:var(--acc);font-size:12.5px}
+ul.conds{margin:6px 0 0;padding-left:18px;font-size:12.5px}
+ul.conds li span{color:var(--mut)}
+.ai{margin-top:8px;padding:10px;border-left:3px solid var(--acc);background:var(--chip);border-radius:6px;white-space:pre-wrap;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;color:var(--mut);font-weight:600}
+td.num{font-family:"JetBrains Mono",ui-monospace,monospace;text-align:right}
+.fgroup h3{font-size:14.5px;margin:0;display:flex;gap:8px;align-items:center}
+.fgroup .count{margin-left:auto;font:600 12.5px "JetBrains Mono",monospace;color:var(--mut)}
+.empty{color:var(--mut);padding:30px;text-align:center}
+.note{font-size:12.5px;color:var(--warn);margin-top:6px}
+.row{display:flex;gap:12px;align-items:center;margin:10px 0;flex-wrap:wrap}
+.row label{min-width:210px;font-weight:600}
+.err{color:var(--bear);font-size:12.5px}
+.prog{font-size:12.5px;color:var(--warn)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Panchasutra</h1>
+  <div class="src" id="src">Loading…</div>
+  <a class="back" href="/">Market Lab dashboard</a>
+</header>
+<div id="disc">Scan and alert only: this app never places orders. Results are for study, not investment advice.</div>
+<nav id="tabs">
+  <button data-tab="score" class="on">Top 10 score</button>
+  <button data-tab="intraday">Intraday (every 5 min)</button>
+  <button data-tab="eod">End of day</button>
+  <button data-tab="filters">The 28 filters</button>
+  <button data-tab="settings">Settings</button>
+</nav>
+<main id="main"><div class="empty">Loading…</div></main>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num = (x, d = 2) => x == null ? "–" : Number(x).toLocaleString("en-IN", {maximumFractionDigits: d, minimumFractionDigits: d});
+const when = t => t ? new Date(t.length > 10 ? t : t + "T00:00:00+05:30").toLocaleString("en-IN", {dateStyle: "medium", timeStyle: t.length > 10 ? "short" : undefined}) : "–";
+let TAB = "score", SCOREKIND = "eod", STATUS = null, FILTERS = null;
+let SHOWN = 0;                      // counts what was opened: an answer for a tab you have left is dropped
+
+async function api(path, body) {
+  const r = await fetch(path, body ? {method: "POST", headers: {"Content-Type": "application/json", "X-Requested-With": "marketlab"}, body: JSON.stringify(body)} : {});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.ok === false) throw new Error(j.error || `Request failed (${r.status})`);
+  return j;
+}
+
+async function refreshStatus() {
+  try { STATUS = await api("/api/ps/status"); } catch (e) { $("#src").textContent = "The app's server is not answering."; return; }
+  const d = STATUS.data, parts = [`Prices: <b>${esc(STATUS.source)}</b>`];
+  if (d.bootstrap === "running") parts.push(`<span class="prog">Downloading history: ${esc(d.progress || `${d.done} of ${d.total}`)}</span>`);
+  const bh = STATUS.broker_history || {};
+  if (bh.running) parts.push(`<span class="prog">Filling in today's earlier candles from ${esc(bh.broker)}: ${bh.filled} of ${bh.wanted} stocks</span>`);
+  else if (bh.error) parts.push(`<span class="prog">${esc(bh.broker || "Broker")} history: ${esc(bh.error)}</span>`);
+  if (STATUS.running.intraday) parts.push(`<span class="prog">Intraday scan running…</span>`);
+  if (STATUS.running.eod) parts.push(`<span class="prog">EOD scan running…</span>`);
+  if (STATUS.next_intraday) parts.push(`next intraday scan ${esc(STATUS.next_intraday)}`);
+  if (STATUS.error) parts.push(`<span class="err">${esc(STATUS.error)}</span>`);
+  $("#src").innerHTML = parts.join(" · ");
+}
+
+function srcPill(sym) {
+  const s = (STATUS?.sources || {})[sym];
+  if (s === "stream") return ` <span class="pill live" title="Price from your broker's live stream, every second">live stream</span>`;
+  if (s === "poll") return ` <span class="pill poll" title="Price asked from your broker every round (about once a minute on FYERS' free plan)">polled</span>`;
+  return "";
+}
+function whyBox(w, pending) {
+  if (pending) return `<div class="small mut" style="margin-top:8px">What the 5-day model sees is being worked out; it shows here in a few seconds.</div>`;
+  if (!w) return `<div class="small mut" style="margin-top:8px">SHAP explanation: the model is not trained yet (it trains on your price history after the first download).</div>`;
+  const rows = w.items.map(i => `<tr><td>${esc(i.label)}</td><td class="num">${esc(i.shown)}</td><td class="num" style="color:${i.points >= 0 ? "var(--bull)" : "var(--bear)"}">${i.points >= 0 ? "+" : ""}${num(i.points, 1)} pts</td></tr>`).join("");
+  return `<div class="ai"><b>Why, by SHAP:</b> ${esc(w.text)}<table style="margin-top:6px">${rows}</table>
+    <div class="small mut">Model trained on ${w.model.rows} past bars of ${w.model.stocks} stocks; test AUC ${w.model.auc ?? "n/a"} (0.5 is a coin toss).</div></div>`;
+}
+function explainerCard() {
+  const x = STATUS?.explainer || {}, ms = x.models || {};
+  const line = (k, l) => { const m = ms[k]; return m ? `<li>${l}: trained ${when(new Date(m.trained * 1000).toISOString())} on ${m.rows} bars, test AUC ${m.auc ?? "n/a"}</li>` : `<li>${l}: not trained yet</li>`; };
+  return `<div class="card"><h3 style="margin-top:0">Explanations (SHAP)</h3>
+    <p class="small">Each top 10 stock is explained with SHAP values from a model trained on your own price history, on this computer. It estimates the chance the stock closes higher 5 trading days later (end of day) or one hour later (intraday), and SHAP shows which indicators push that chance up or down. It retrains every week after the end-of-day scan.</p>
+    <ul class="small">${line("eod", "End of day")}${line("intraday", "Intraday")}</ul>
+    ${x.training ? `<div class="small">Training now: ${esc(x.progress || x.training)}</div>` : `<button class="act" id="retrain">Retrain now</button>`}${x.error ? `<div class="err">${esc(x.error)}</div>` : ""}</div>`;
+}
+function biasPill(b) { return b === "bull" ? `<span class="pill bull">bullish</span>` : b === "bear" ? `<span class="pill bear">bearish</span>` : `<span class="pill">neutral</span>`; }
+function conds(list) { return `<ul class="conds">${list.map(c => `<li>${esc(c.text)}${c.values && c.values.lhs != null ? ` <span>(${num(c.values.lhs)} vs ${num(c.values.rhs)})</span>` : ""}</li>`).join("")}</ul>`; }
+
+async function showScore() {
+  const m = $("#main"), mine = ++SHOWN;
+  const kinds = [["eod", "End of day"], ["intraday", "Today's intraday"], ["combined", "Both together"]];
+  m.innerHTML = `<div class="bar"><div class="seg">${kinds.map(([k, l]) => `<button data-k="${k}" class="${k === SCOREKIND ? "on" : ""}">${l}</button>`).join("")}</div>
+    <span class="grow"></span><span class="mut small" id="scoreinfo"></span></div><div id="scorelist"><div class="empty">Loading…</div></div>`;
+  m.querySelectorAll(".seg button").forEach(b => b.onclick = () => { SCOREKIND = b.dataset.k; showScore(); });
+  let res; try { res = await api(`/api/ps/score?kind=${SCOREKIND}`); } catch (e) { if (mine === SHOWN) $("#scorelist").innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  if (mine !== SHOWN) return;
+  if (res.why_pending) setTimeout(() => { if (mine === SHOWN) showScore(); }, 3000);
+  if (!res.top.length) { $("#scorelist").innerHTML = `<div class="empty">${res.scans.length ? "No stock matched any filter in this scan." : "No scan yet. The first one runs once the price history has downloaded, or run one from the End of day or Intraday tab."}</div>`; return; }
+  $("#scoreinfo").textContent = `From ${res.scans.map(s => `${s.kind === "eod" ? "EOD" : "intraday"} scan of ${when(s.as_of)}`).join(" and ")} · ${res.ranked} stocks matched at least one filter`;
+  $("#scorelist").innerHTML = res.top.map(e => `<div class="card rank">
+      <div class="n">${e.rank}</div>
+      <div><h3>${esc(e.symbol)}${srcPill(e.symbol)} <span class="mut small">${e.close != null ? "₹" + num(e.close) : ""}</span></h3>
+        <div>${e.bull ? `<span class="pill bull">${e.bull} bullish</span>` : ""}${e.bear ? `<span class="pill bear">${e.bear} bearish</span>` : ""}<span class="pill">${esc(e.lean)}</span>${e.rvol != null ? `<span class="pill">volume ${num(e.rvol, 1)}x normal</span>` : ""}</div>
+        <p class="small">${esc(e.explanation)}</p>
+        <details><summary>Matched filters and the conditions behind them</summary>
+          ${e.filters.map(f => `<div style="margin-top:8px"><b>#${f.id} ${esc(f.title)}</b> ${biasPill(f.bias)}${f.is_new ? `<span class="pill new">new today</span>` : ""}${conds(f.conditions)}</div>`).join("")}
+          ${e.near.length ? `<div class="small mut" style="margin-top:8px">One condition short: ${e.near.map(n => `#${n.filter_id} ${esc(n.title)} (failed: ${esc(n.missing)})`).join("; ")}</div>` : ""}
+        </details>
+        ${whyBox(e.why, e.why_pending)}
+      </div>
+      <div class="score">${e.matched}<small>of ${e.of} filters</small>${e.closeness != null ? `<small>${e.closeness}% of conditions</small>` : ""}</div>
+    </div>`).join("");
+}
+
+async function showScan(kind) {
+  const m = $("#main"), mine = ++SHOWN;
+  const label = kind === "eod" ? "End-of-day scan (daily filters, after the close)" : "Intraday scan (15-minute and 1-hour filters, every 5 minutes in market hours)";
+  m.innerHTML = `<div class="bar"><b>${label}</b><span class="grow"></span><span class="mut small" id="scaninfo"></span>
+     <button class="act primary" id="runnow">Run now</button></div><div id="scanbody"><div class="empty">Loading…</div></div>`;
+  $("#runnow").onclick = async () => {
+    $("#runnow").disabled = true; $("#runnow").textContent = "Running…";
+    try { await api("/api/ps/run", {kind}); } catch (e) { $("#scaninfo").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+    const t = setInterval(async () => { await refreshStatus(); if (!STATUS.running[kind]) { clearInterval(t); if (TAB === kind) showScan(kind); } }, 3000);
+  };
+  if (STATUS?.running[kind]) { $("#runnow").disabled = true; $("#runnow").textContent = "Running…"; }
+  let res; try { res = await api(`/api/ps/scan?kind=${kind}`); } catch (e) { if (mine === SHOWN) $("#scanbody").innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  if (mine !== SHOWN) return;
+  if (!res.scan) { $("#scanbody").innerHTML = `<div class="empty">No ${kind === "eod" ? "end-of-day" : "intraday"} scan yet.</div>`; return; }
+  const s = res.scan;
+  $("#scaninfo").textContent = `As of ${when(s.as_of)} · ${s.n_symbols} stocks checked · ${s.n_hits} hits · ${s.source || ""}`;
+  $("#scanbody").innerHTML = res.filters.map(f => `<div class="card fgroup">
+      <h3>#${f.id} ${esc(f.title)} ${biasPill(f.bias)}<span class="mut small">${esc(f.timeframe)}${f.enabled ? "" : " · turned off"}</span><span class="count">${f.hits.length}</span></h3>
+      ${f.hits.length ? `<table style="margin-top:8px"><thead><tr><th>Stock</th><th style="text-align:right">Close</th><th style="text-align:right">${esc(f.rank_by || "rank")}</th><th>Why it matched</th></tr></thead><tbody>
+        ${f.hits.map(h => `<tr><td><b>${esc(h.symbol)}</b>${srcPill(h.symbol)}${h.is_new ? ` <span class="pill new">new</span>` : ""}</td><td class="num">${num(h.close)}</td><td class="num">${num(h.rank_value)}</td>
+          <td><details><summary>${h.conditions.length} conditions</summary>${conds(h.conditions)}</details></td></tr>`).join("")}</tbody></table>` : `<div class="mut small" style="margin-top:6px">No stock matched.</div>`}
+    </div>`).join("");
+}
+
+async function showFilters() {
+  const m = $("#main"), mine = ++SHOWN;
+  try { FILTERS = (await api("/api/ps/filters")).filters; } catch (e) { if (mine === SHOWN) m.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  if (mine !== SHOWN) return;
+  m.innerHTML = `<p class="mut small">These are the 28 Panchasutra screeners from Chartink, turned into rules the app checks itself. Untick a filter to leave it out of the scans and the score.</p>` +
+    FILTERS.map(f => `<div class="card"><div class="bar" style="margin:0"><label><input type="checkbox" data-f="${f.id}" ${f.enabled ? "checked" : ""}> <b>#${f.id} ${esc(f.title)}</b></label>
+      ${biasPill(f.bias)}<span class="mut small">${esc(f.timeframe)} · ${f.scan === "eod" ? "end of day" : "intraday"} · ${esc(f.universe)}${f.in_score ? "" : " · not counted in the score"}${f.fixed ? " · quirk fix on" : ""}</span></div>
+      ${conds(f.conditions.map(t => ({text: t})))}
+      ${f.note ? `<div class="note">${esc(f.note)}</div>` : ""}${f.problems.length ? `<div class="err">${esc(f.problems.join("; "))}</div>` : ""}
+      ${f.source ? `<div class="small" style="margin-top:6px"><a href="${esc(f.source)}" target="_blank" rel="noopener">Original screener on Chartink</a></div>` : ""}</div>`).join("");
+  m.querySelectorAll("[data-f]").forEach(cb => cb.onchange = async () => {
+    const off = [...m.querySelectorAll("[data-f]")].filter(x => !x.checked).map(x => +x.dataset.f);
+    try { await api("/api/ps/settings", {disabled: off}); await refreshStatus(); } catch (e) { alert(e.message); }
+  });
+}
+
+function showSettings() {
+  SHOWN++;
+  const st = STATUS?.settings || {};
+  $("#main").innerHTML = `
+    <div class="card"><h3 style="margin-top:0">Where prices come from</h3>
+      <p class="small">Now: <b>${esc(STATUS?.source || "")}</b>. With free data, the intraday scan uses Yahoo's delayed 5-minute candles. For live prices, connect your broker on the <a href="/">Market Lab dashboard</a> (Live prices button at the top); the scans switch to your broker's feed by themselves.
+      Brokers with a live stream send prices every second. On FYERS the stream carries 100 stocks on the free plan and 5,000 on Prime; the other stocks are asked for about once a minute on the free plan (FYERS allows 5,000 data requests a day). Today's candles from before you opened the app, and where the broker allows it the past hourly and 5-minute candles, are downloaded from your broker; any stocks the daily allowance does not cover use Yahoo's delayed candles for the morning.</p>
+      <div class="row"><label for="fu">Free-data intraday universe</label><select id="fu"><option value="fno_stocks">F&amp;O stocks only (about 200, recommended)</option><option value="nse_cash">Nifty 500 and F&amp;O (slower, may hit Yahoo's limits)</option></select></div>
+      <div class="row"><label for="eodt">End-of-day scan time (IST)</label><input type="time" id="eodt" value="${esc(st.eod_time || "16:15")}"></div>
+    </div>
+    ${streamCard()}
+    <div class="card"><h3 style="margin-top:0">Filters</h3>
+      <div class="row"><label for="fix">Fix known Chartink quirks</label><input type="checkbox" id="fix" ${st.apply_fixes ? "checked" : ""}> <span class="small mut">Off keeps every filter exactly as written on Chartink. On changes filters #15 and #16 to compare 15-minute volume with its own 20-bar average.</span></div>
+    </div>
+    ${explainerCard()}
+    <button class="act primary" id="save">Save settings</button> <span class="small" id="savemsg"></span>`;
+  $("#fu").value = st.free_intraday_universe || "fno_stocks";
+  if ($("#savestream")) $("#savestream").onclick = async () => {
+    try { const r = await api("/api/ps/stream", {list: $("#streamlist").value}); $("#streammsg").textContent = `Saved ${r.list.length} stocks. The stream reconnects with them in a few seconds.`; await refreshStatus(); }
+    catch (e) { $("#streammsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  };
+  $("#save").onclick = async () => {
+    try { await api("/api/ps/settings", {free_intraday_universe: $("#fu").value, eod_time: $("#eodt").value, apply_fixes: $("#fix").checked});
+      $("#savemsg").textContent = "Saved."; await refreshStatus(); } catch (e) { $("#savemsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+  };
+  if ($("#retrain")) $("#retrain").onclick = async () => {
+    try { await api("/api/ps/train-explainer", {}); $("#retrain").disabled = true; $("#retrain").textContent = "Training…"; } catch (e) { alert(e.message); }
+  };
+}
+
+function streamCard() {
+  const s = STATUS?.stream || {};
+  if (!s.can && s.state == null) return `<div class="card"><h3 style="margin-top:0">Live stream</h3><p class="small">Connect your broker on the <a href="/">Market Lab dashboard</a> to get prices every second. Which stocks are streamed is chosen here once it is connected.</p></div>`;
+  const words = {live: "live", subscribing: "connecting", reconnecting: "reconnecting", "market closed": "waiting for the market to open", off: "off", none: "not available for this broker", waiting: "starts after the first round of prices", all: "every stock"}[s.state] || (s.state || "not connected");
+  const limit = s.state === "all" ? "every stock" : (s.limit ? `up to ${s.limit} stocks on your account` : "");
+  return `<div class="card"><h3 style="margin-top:0">Which stocks get the live stream</h3>
+    <p class="small">The stream sends a price every second. ${limit ? `Your broker allows ${esc(limit)}.` : ""} Now: <b>${esc(words)}</b>${s.state === "live" ? `, ${s.streamed} streamed and ${s.polled} polled` : ""}.${s.error ? ` <span class="err">${esc(s.error)}</span>` : ""}</p>
+    <p class="small mut">Order when there are more stocks than the limit: the indices, then the stocks you list below, then the latest top 10 scores and today's intraday hits, then F&amp;O stocks, then the rest. Stocks left out are still updated by polling. The scan results show a <span class="pill live">live stream</span> or <span class="pill poll">polled</span> tag on each stock.</p>
+    <div class="row"><label for="streamlist">Stream these first</label><textarea id="streamlist" rows="3" style="min-width:320px" placeholder="RELIANCE, HDFCBANK, INFY">${esc((s.list || []).join(", "))}</textarea></div>
+    <button class="act" id="savestream">Save stream list</button> <span class="small" id="streammsg"></span></div>`;
+}
+
+function show() {
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === TAB));
+  ({score: showScore, intraday: () => showScan("intraday"), eod: () => showScan("eod"), filters: showFilters, settings: showSettings})[TAB]();
+}
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => { TAB = b.dataset.tab; show(); });
+(async () => {
+  await refreshStatus(); show();
+  let lastIntraday = STATUS?.last?.intraday?.id;
+  setInterval(async () => {
+    await refreshStatus();
+    const id = STATUS?.last?.intraday?.id;
+    if (id && id !== lastIntraday) { lastIntraday = id; if (TAB === "intraday" || (TAB === "score" && SCOREKIND !== "eod")) show(); }
+  }, 15000);
+})();
+</script>
+</body>
+</html>

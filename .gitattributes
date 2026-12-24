@@ -1,0 +1,4 @@
+*.bat -text
+*.cmd -text
+*.sh text eol=lf
+web/vendor/* -text

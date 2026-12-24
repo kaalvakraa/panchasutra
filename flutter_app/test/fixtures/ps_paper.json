@@ -1,0 +1,114 @@
+{
+ "open": [
+  {
+   "id": 1,
+   "symbol": "TCS",
+   "side": "buy",
+   "qty": 10,
+   "product": "intraday",
+   "price": null,
+   "stop": 4050.0,
+   "target": 4200.0,
+   "source": "suggested",
+   "origin": "Intraday #5 Opening range breakout",
+   "created": "2026-12-15 11:00:00",
+   "status": "open",
+   "dir": null,
+   "fill_price": 4100.0,
+   "fill_time": "2026-12-15 11:00:00",
+   "fill_src": "live",
+   "ltp": 4112.5,
+   "src": "live",
+   "price_time": 1797400000.0,
+   "pnl": 125.0,
+   "pnl_pct": 0.3
+  }
+ ],
+ "pending": [
+  {
+   "id": 2,
+   "symbol": "INFY",
+   "side": "buy",
+   "qty": 5,
+   "product": "intraday",
+   "price": 1510.0,
+   "stop": 1495.0,
+   "target": 1540.0,
+   "source": "manual",
+   "origin": "",
+   "created": "2026-12-15 11:00:00",
+   "status": "pending",
+   "dir": "up",
+   "ltp": 1500.0,
+   "src": "polled",
+   "price_time": 1797400000.0,
+   "away_pct": 0.67
+  }
+ ],
+ "history": [
+  {
+   "id": 3,
+   "symbol": "SBIN",
+   "side": "sell",
+   "qty": 20,
+   "product": "intraday",
+   "price": null,
+   "stop": 810.0,
+   "target": 780.0,
+   "source": "manual",
+   "origin": "",
+   "created": "2026-12-15 11:00:00",
+   "status": "closed",
+   "dir": null,
+   "fill_price": 800.0,
+   "fill_time": "2026-12-15 11:00:00",
+   "fill_src": "delayed",
+   "exit_price": 779.0,
+   "exit_time": "2026-12-15 11:00:00",
+   "exit_reason": "target hit",
+   "exit_src": "delayed",
+   "pnl": 420.0,
+   "pnl_pct": 2.62
+  }
+ ],
+ "totals": {
+  "unrealized": 125.0,
+  "realized": 420.0,
+  "realized_today": 420.0,
+  "day": 545.0,
+  "invested": 41000.0,
+  "capital": 100000.0,
+  "free": 59420.0,
+  "closed": 1,
+  "win_rate": 100
+ },
+ "settings": {
+  "capital": 100000.0,
+  "risk_pct": 1.0
+ },
+ "feed": {
+  "broker": "FYERS",
+  "state": "streaming",
+  "streamed": 100,
+  "stream_limit": 100,
+  "polled": 380,
+  "text": "FYERS streams 100 stocks live (your open paper trades first); 380 more are asked every minute."
+ },
+ "market": "open",
+ "time": 1797570321.061521,
+ "today": {
+  "closed": 2,
+  "won": 1,
+  "lost": 1,
+  "costs": 96.2,
+  "pnl": 1240.0,
+  "best": {
+   "symbol": "TCS",
+   "pnl": 1400.0
+  },
+  "worst": {
+   "symbol": "INFY",
+   "pnl": -160.0
+  }
+ }
+}

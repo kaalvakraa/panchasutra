@@ -1,0 +1,423 @@
+diff --git a/ps/heal.py b/ps/heal.py
+index d8ee191..5de8ea7 100644
+--- a/ps/heal.py
++++ b/ps/heal.py
+@@ -354,6 +354,104 @@ def sweep(symbols, bars_fn, now=None, stored_fn=None, fetch=None):
+               source="broker", now=t)
+     return {"gaps": holes, "apart": apart}
+ 
++def gaps_raw(minutes, now, min_gap=3):
++    """gaps() on today's 1-minute bar starts as epoch seconds (sorted), without building a table: [(start epoch, minutes)]."""
++    if not len(minutes):
++        return []
++    m = np.asarray(minutes, dtype=np.int64)
++    day0 = (int(m[-1]) + 19800) // 86400 * 86400 - 19800
++    end = min(int(now) // 60 * 60, day0 + 15 * 3600 + 29 * 60)
++    m = m[m <= end]
++    if not len(m):
++        return []
++    out = []
++    step = np.diff(m) // 60 - 1                  # missing minutes between two bars
++    for i in np.flatnonzero(step >= min_gap):
++        out.append((int(m[i]) + 60, int(step[i])))
++    tail = (end - int(m[-1])) // 60              # minutes missing after the last bar, up to `end`
++    if tail >= min_gap and tail - 1 > min_gap:
++        out.append((int(m[-1]) + 60, int(tail)))
++    return out
++
++
++def _closes5(minutes, closes):
++    """5-minute closes (the last 1-minute close in each 5-minute slot from 09:15) from raw 1-minute bars: {slot start: close}."""
++    out = {}
++    for t, c in zip(minutes, closes):
++        off = (t + 19800) % 86400 - 33300
++        out[t - off % 300] = c
++    return out
++
++
++_STORED5 = {}         # symbol -> (stored table, {slot start epoch: close} for its last day): today's stored closes, cut once
++
++
++def _stored_closes(sym, stored):
++    hit = _STORED5.get(sym)
++    if hit is not None and hit[0] is stored:
++        return hit[1]
++    d = {}
++    if stored is not None and len(stored):
++        idx = stored.index
++        last_day = idx[-1].normalize()
++        part = stored[idx >= last_day]
++        d = dict(zip((int(x.timestamp()) for x in part.index), part["close"].to_numpy(dtype=float).tolist()))
++    _STORED5[sym] = (stored, d)
++    return d
++
++
++def sweep_raw(symbols, raw_fn, now=None, stored_fn=None, fetch=None):
++    """sweep() without tables: raw_fn(sym) -> (sorted minute starts, closes) of today's live 1-minute bars. The same
++    checks (gaps refilled from Yahoo, spot checks, broker against Yahoo closes), about 20 times cheaper."""
++    if not on():
++        return {"gaps": [], "apart": []}
++    from . import data as D
++    t = now if now is not None else time.time()
++    stored_fn = stored_fn or (lambda s: D._load(s, "5m"))
++    holes, apart = [], []
++    for s in symbols:
++        mins, closes = raw_fn(s)
++        if not mins:
++            continue
++        if gaps_raw(mins, t):
++            holes.append(s)
++        try:
++            st = _stored_closes(s, stored_fn(s))
++        except Exception:
++            st = {}
++        lv5 = _closes5(mins, closes)
++        if len(lv5) < 2 or not st:
++            continue
++        slots = sorted(lv5)[:-1]                           # the forming candle is left out
++        both = [k for k in slots if k in st][-12:]
++        if len(both) < 3:
++            continue
++        diff = float(np.median([abs(lv5[k] / st[k] - 1) for k in both]))
++        cur = SUSPECT.get(s, {}).get("why", "")
++        if diff > APART:
++            apart.append(s)
++            if not cur.startswith("broker and Yahoo"):
++                mark_suspect(s, f"broker and Yahoo prices differ by {diff:.1%}", now=t, until=t + 3600)
++                event("sources_apart", f"{s}: the broker's candles differ from Yahoo's by {diff:.1%}",
++                      "marked its signals as suspect until they agree again", symbol=s, source="broker", now=t)
++        elif cur.startswith("broker and Yahoo"):
++            clear_suspect(s)
++            event("sources_agree", f"{s}: the broker's and Yahoo's candles agree again", "cleared the suspect mark",
++                  symbol=s, level="info", now=t)
++    asked = refill(holes, now=t, fetch=fetch)
++    syms = sorted(symbols)
++    if syms:
++        i = _SPOT["i"] % len(syms)
++        spot = (syms[i:] + syms[:i])[:SPOT]
++        _SPOT["i"] = i + SPOT
++        refill([x for x in spot if x not in holes], now=t, fetch=fetch)
++    if asked:
++        event("gaps_found", f"today's live candles have gaps for {len(asked)} stock{'s' if len(asked) > 1 else ''}"
++              f" ({', '.join(asked[:5])}{'…' if len(asked) > 5 else ''})", "asked Yahoo for their candles to fill them",
++              source="broker", now=t)
++    return {"gaps": holes, "apart": apart}
++
++
+ def gaps(live_1m, now, min_gap=3):
+     """Runs of at least `min_gap` missing minutes inside today's live candles, up to `now`: [(start, minutes)]."""
+     if live_1m is None or not len(live_1m):
+diff --git a/ps/live.py b/ps/live.py
+index a925d0a..20efd0a 100644
+--- a/ps/live.py
++++ b/ps/live.py
+@@ -119,6 +119,19 @@ def bars_1m(sym, final_only=False, now=None):
+     return df
+ 
+ 
++def raw_bars(sym, final_only=False, now=None):
++    """(sorted minute starts, closes) of today's bars, without a table (the minute's self-healing sweep reads these)."""
++    with _LOCK:
++        d = BARS.get(sym)
++        if not d:
++            return [], []
++        items = sorted(d.items())
++    if final_only:
++        cut = (now if now is not None else time.time()) - 60 - GRACE
++        items = [kv for kv in items if kv[0] <= cut]
++    return [k for k, _ in items], [v[3] for _, v in items]
++
++
+ def active():
+     """True when your broker feed is connected and sending prices (and, with self-healing on, has not gone silent)."""
+     from . import heal as HEAL
+@@ -192,7 +205,7 @@ def run(log=print, every=0.5):
+                     HEAL.watch(snapshot=AN.snapshot(), market_open=True)
+                 if time.time() - last_sweep > 60:
+                     last_sweep = time.time()
+-                    HEAL.sweep(symbols(), bars_1m)
++                    HEAL.sweep_raw(symbols(), raw_bars)
+                 if time.time() - last_save > 60:
+                     _save()
+                     last_save = time.time()
+diff --git a/ps/paper.py b/ps/paper.py
+index 5bfbf8a..a342664 100644
+--- a/ps/paper.py
++++ b/ps/paper.py
+@@ -322,9 +322,9 @@ def _an():
+         return None
+ 
+ 
+-def broker_quote(sym):
++def broker_quote(sym, _checked=False):
+     AN = _an()
+-    if AN is None or not AN.enabled():
++    if AN is None or not (_checked or AN.enabled()):
+         return None
+     v = AN.HUB.get(sym)
+     if not v or not v.get("ltp"):
+@@ -432,11 +432,25 @@ def watch(sym):
+     _WATCH[sym] = _now()
+ 
+ 
++_CLOSE = {}                  # symbol -> (time, last-close quote): the stored bars change a few times a day at most
++CLOSE_TTL = 60.0
++
++
++def _last_close_cached(sym, now):
++    hit = _CLOSE.get(sym)
++    if hit is None or now - hit[0] > CLOSE_TTL:
++        hit = _CLOSE[sym] = (now, _last_close(sym))
++    return hit[1]
++
++
+ def quotes(symbols):
+-    """Prices for many stocks at once, without asking any website (for the scan screens, every second)."""
+-    out = {}
++    """Prices for many stocks at once, without asking any website (for the scan screens and the push channel, which
++    asks four times a second). Whether a broker is on is checked once per call, and last-close prices (read from the
++    stored bars, a file look-up each) are kept for a minute."""
++    AN, now, out = _an(), _now(), {}
++    live = AN is not None and AN.enabled()
+     for s in symbols[:600]:
+-        q = broker_quote(s) or _QUOTES.get(s) or _last_close(s)
++        q = (broker_quote(s, _checked=True) if live else None) or _QUOTES.get(s) or _last_close_cached(s, now)
+         if q:
+             out[s] = _public_quote(q)
+     return out
+diff --git a/ps/scanner.py b/ps/scanner.py
+index eda0b4b..a68c4ec 100644
+--- a/ps/scanner.py
++++ b/ps/scanner.py
+@@ -53,11 +53,29 @@ def seal_grace(cfg=None):
+     return float(cfg.get("seal_grace", 20))
+ 
+ 
++_SET = {"key": None, "d": None, "looked": 0.0}
++SETTINGS_LOOK_EVERY = 1.0      # seconds between two looks at the file for a change made outside the app
++
++
+ def settings():
+-    try:
+-        return {**DEFAULTS, **json.loads(SETTINGS.read_text())}
+-    except Exception:
+-        return dict(DEFAULTS)
++    """The scan settings. Read from disk only when the file has changed, and looked at no more than once a second:
++    the live feed asks for them with every price (through heal.on()), hundreds of times a second."""
++    now = time.monotonic()
++    d = _SET["d"]
++    if d is None or now - _SET["looked"] >= SETTINGS_LOOK_EVERY or _SET["key"] is None or _SET["key"][0] != str(SETTINGS):
++        try:
++            st = SETTINGS.stat()
++            key = (str(SETTINGS), st.st_mtime_ns, st.st_size)
++        except OSError:
++            key = (str(SETTINGS), None)
++        if d is None or key != _SET["key"]:
++            try:
++                d = {**DEFAULTS, **json.loads(SETTINGS.read_text())} if key[1] is not None else dict(DEFAULTS)
++            except Exception:
++                d = dict(DEFAULTS)
++            _SET.update(key=key, d=d)
++        _SET["looked"] = now
++    return dict(d)                 # a copy: callers may change what they get
+ 
+ 
+ def save_settings(changes):
+@@ -66,6 +84,7 @@ def save_settings(changes):
+         if k in changes:
+             s[k] = changes[k]
+     SETTINGS.write_text(json.dumps(s, indent=1))
++    _SET.update(d=None)            # read again at the next question
+     return s
+ 
+ 
+diff --git a/ps/scheduler.py b/ps/scheduler.py
+index 2e590c8..8d8f88b 100644
+--- a/ps/scheduler.py
++++ b/ps/scheduler.py
+@@ -54,7 +54,35 @@ def priority(u):
+     return fno + [x for x in u["cash"] if x not in set(fno)]
+ 
+ 
++_RANKED = {}       # what -> (latest scan ids, list): the rankings below change only when a new scan is saved
++
++
++def _latest_ids():
++    out = []
++    for k in ("intraday", "eod"):
++        try:
++            x = S.scans(k, 1)
++            out.append(x[0]["id"] if x else None)
++        except Exception:
++            out.append(None)
++    return (M.now_ist().date(), *out)
++
++
++def _ranked(what, fn):
++    key = _latest_ids()
++    hit = _RANKED.get(what)
++    if hit and hit[0] == key:
++        return list(hit[1])
++    v = fn()
++    _RANKED[what] = (key, v)
++    return list(v)
++
++
+ def stream_priority():
++    return _ranked("stream", _stream_priority)
++
++
++def _stream_priority():
+     """Which stocks get your broker's live stream first (after the indices and your own list): the latest top 10
+     of the end-of-day and intraday scores, today's intraday hits, the stocks one condition short of an intraday
+     filter (nearest a trigger), then F&O stocks, then the rest. The broker reads
+@@ -89,7 +117,7 @@ def _start_feed(log):
+     from . import score as SCORE
+     from .feed import runtime as RT
+ 
+-    def top10():
++    def _top10():
+         out = []
+         for kind in ("intraday", "eod"):
+             try:
+@@ -98,6 +126,9 @@ def _start_feed(log):
+                 pass
+         return out
+ 
++    def top10():
++        return _ranked("top10", _top10)
++
+     def hits():
+         try:
+             s = S.latest_scan("intraday", M.now_ist().date().isoformat())
+diff --git a/web/lab.html b/web/lab.html
+index f55b158..3d56985 100644
+--- a/web/lab.html
++++ b/web/lab.html
+@@ -152,7 +152,7 @@ async function load() {
+   const off = c.regime.filter(r => !r[1]).length;
+   $("why").innerHTML = `<b>Why the line goes flat:</b> those are cash periods, not missing data. When Nifty closes under its 200-day average the system stops buying and lets open trades finish, so the account sits in cash (grey bands: ${off} of ${c.regime.length} days, whenever Nifty was under its 200-day average). `
+     + `The ${c.skipped.n} VCP breakouts it skipped in those periods averaged only ${sg(c.skipped.avg)}% each after costs, ${c.nofilter ? `while the filter changed the worst drawdown from ${c.nofilter["maxDD%"]}% (no filter) to ${m["maxDD%"]}%` : `with a worst drawdown of ${m["maxDD%"]}%`}. *2022 = Nov–Dec only.`;
+-  SWC = {lines: [c.curve, c.curve_ew, c.curve_nifty], regime: c.regime, t0: performance.now()};
++  SWC = {lines: [c.curve, c.curve_ew, c.curve_nifty], regime: c.regime, t0: performance.now()}; if (typeof redraw === "function") redraw();
+   profile(); board(); robust(); radar();
+   $("foot").textContent = `Research built ${SWD.built.replace("T", " ")} · Yahoo daily bars (5 years), NSE's Nifty 500 and F&O lists · entry at the next day's open, stop checked before target, gaps through the stop fill at the open · ₹10 lakh, 10 slots of 10% · a research tool, not investment advice.`;
+ }
+@@ -249,16 +249,20 @@ function draw() {
+     if (SWH != null && SWH < k) { x.strokeStyle = "#141a26"; x.lineWidth = 1; x.beginPath(); x.moveTo(X(SWH), T); x.lineTo(X(SWH), H - B); x.stroke(); }
+     draw.g = [Lp, R, W, n];
+   }
+-  requestAnimationFrame(draw);
++  // frames only while the lines draw themselves in (1.5 s); after that, a redraw when the mouse moves or the size changes
++  if (SWC && performance.now() - SWC.t0 < 1600) requestAnimationFrame(draw);
+ }
++let DRAWQ = 0;
++const redraw = () => { if (!DRAWQ) DRAWQ = requestAnimationFrame(() => { DRAWQ = 0; draw(); }); };
++new ResizeObserver(redraw).observe($("swc"));
+ $("swcv").onmousemove = e => {
+   if (!SWC || !draw.g) return;
+   const [Lp, R, W, n] = draw.g, r = $("swcv").getBoundingClientRect(), mx = e.clientX - r.left, i = Math.max(0, Math.min(n - 1, Math.round((mx - Lp) / (W - Lp - R) * (n - 1))));
+-  SWH = i; const t = $("swtip"), v = j => SWC.lines[j][Math.min(i, SWC.lines[j].length - 1)][1], cash = SWC.regime[i] && !SWC.regime[i][1];
++  SWH = i; redraw(); const t = $("swtip"), v = j => SWC.lines[j][Math.min(i, SWC.lines[j].length - 1)][1], cash = SWC.regime[i] && !SWC.regime[i][1];
+   t.style.display = "block"; t.innerHTML = `${SWC.lines[0][i][0]} · system ${v(0).toFixed(0)} · universe ${v(1).toFixed(0)} · Nifty ${v(2).toFixed(0)}${cash ? " · filter off" : ""}`;
+   t.style.left = Math.max(0, Math.min(r.width - t.offsetWidth - 4, mx + 10)) + "px"; t.style.top = "4px";
+ };
+-$("swcv").onmouseleave = () => { SWH = null; $("swtip").style.display = "none"; };
++$("swcv").onmouseleave = () => { SWH = null; $("swtip").style.display = "none"; redraw(); };
+ requestAnimationFrame(draw);
+ load();
+ setInterval(async () => {
+diff --git a/web/stock.html b/web/stock.html
+index 9b01891..dc58c24 100644
+--- a/web/stock.html
++++ b/web/stock.html
+@@ -381,7 +381,7 @@ async function loadChart() {
+   const d = await (await fetch(`/api/sm/chart?sym=${encodeURIComponent(MSYM)}&tf=${MTF}`)).json();
+   if (d.error) { $("mlv").innerHTML = `<div class="down">${esc(d.error)}</div>`; return; }
+   MD = d;
+-  if (!KC.ready) { KC.open($("mc"), C); KC.levels(tlevels); requestAnimationFrame(over); }
++  if (!KC.ready) { KC.open($("mc"), C); KC.levels(tlevels); overWatch(); over(); }
+   TR = null; SMK = []; MARKS = [];
+   KC.load(MSYM, MTF, d.candles);
+   const n = d.candles.length; KC.view(Math.max(0, n - ({"1m": 220, "3m": 200, "5m": 150, "15m": 130, "30m": 130, "60m": 120, "2h": 120, "4h": 120, "1d": 200, "1wk": 160, "1mo": 120}[MTF] || 150)), n + 6);
+@@ -414,7 +414,39 @@ function layers() {
+   const lq = r.liquidity || {};
+   if (LAY.liquidity) [["pdh", "PDH", "#c05621"], ["pdl", "PDL", "#c05621"], ["or_hi", "Opening range", "#6b7385"], ["or_lo", "", "#6b7385"]].forEach(([k, t, c]) => { if (lq[k] != null) PL.push(KC.line(lq[k], {color: c, dash: true, title: t})); });
+ }
++// The overlay (zones, trades, marks) is redrawn only when something it shows has moved: the chart's size, scroll or
++// zoom, the last price, the layers, the trades. A redraw every frame kept the page, WebView2 and the app's window
++// repainting 60 times a second while nothing changed.
++const OV = {key: "", until: 0, raf: 0, watching: false};
++function ovKey() {
++  if (!(MD && KC.ready && $("modal").style.display === "flex")) return "off";
++  const r = KC.range(), last = MD.candles.at(-1) || {};
++  return [$("mcw").clientWidth, $("mcw").clientHeight, devicePixelRatio, KC.width(), KC.height(), r.realFrom, r.realTo, KC.xi(0), KC.y(last.close),
++          last.close, MD.candles.length, JSON.stringify(LAY), TR && TR.sym, TR && TR.trades && TR.trades.length, TR && TR.state && TR.state.state,
++          MARKS.length, SMK.length, typeof PINE === "object" ? [...PINE.on].join() + ":" + Object.keys(PINE.res || {}).length : ""].join("|");
++}
++// One frame is asked for when something may have moved (a drag, the wheel, a resize, new candles, layers, trades);
++// a check once a second catches anything else. While an animation runs (a trade growing in, the AI's pulsing label)
++// frames keep coming until it ends.
+ function over() {
++  if (OV.raf) return;
++  OV.raf = requestAnimationFrame(() => {
++    OV.raf = 0;
++    const k = ovKey(), now = performance.now();
++    if (k !== OV.key || now <= OV.until) { OV.key = k; overDraw(); }
++    if (performance.now() <= OV.until) over();
++  });
++}
++function overWatch() {
++  if (OV.watching) return;
++  OV.watching = true;
++  const box = $("mcw");
++  ["pointerdown", "pointermove", "wheel", "pointerup"].forEach(t => box.addEventListener(t, over, {passive: true, capture: true}));
++  new ResizeObserver(over).observe(box);
++  ["load", "update", "view", "setType", "levels"].forEach(f => { const g = KC[f]; if (typeof g === "function") KC[f] = function () { const r = g.apply(this, arguments); over(); return r; }; });
++  setInterval(() => { if (ovKey() !== OV.key) over(); }, 1000);
++}
++function overDraw() {
+   const cv = $("mo"), w = $("mcw"), dpr = devicePixelRatio || 1, W = w.clientWidth, Hh = w.clientHeight;
+   if (cv.width !== W * dpr || cv.height !== Hh * dpr) { cv.width = W * dpr; cv.height = Hh * dpr; cv.style.width = W + "px"; cv.style.height = Hh + "px"; }
+   const x = cv.getContext("2d"); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, Hh);
+@@ -429,7 +461,6 @@ function over() {
+     markdraw(x, pw);
+     x.restore();
+   }
+-  requestAnimationFrame(over);
+ }
+ function levels() {
+   const r = MD.read; if (!r) { $("mlv").innerHTML = '<div class="muted">Not enough bars for a read.</div>'; $("mev").innerHTML = ""; return; }
+@@ -519,6 +550,7 @@ function tmarks() {
+ function tdraw(x, pw) {
+   if (!LAY.trades || !TR || !TR.trades || !KC.ready || TR.sym !== MSYM) return;
+   const now = performance.now(), grow = Math.min(1, (now - TT0) / 520), ease = 1 - Math.pow(1 - grow, 3);
++  if (grow < 1) { OV.until = Math.max(OV.until, TT0 + 560); over(); }
+   const st = TR.state;
+   if (st && st.state === "FORMING") {          // the setup is ready: show where it would trigger
+     [[st.trigger, "#2563eb", `BUY ABOVE ${st.trigger} · ${st.dist_pct}% away`], [st.stop, "#dc2626", `STOP ${st.stop}`], [st.target, "#16a34a", `TARGET ${st.target} (3R)`]].forEach(([p, col, lab]) => {
+diff --git a/web/stockwin.js b/web/stockwin.js
+index 9c52d64..4790af9 100644
+--- a/web/stockwin.js
++++ b/web/stockwin.js
+@@ -305,9 +305,9 @@ liveCandle = async function (given) {
+ };
+ 
+ // background colours (bgcolor) and the AI's suggested levels, drawn on the chart's overlay
+-const _over = over;
+-over = function () {
+-  _over();
++const _overDraw = overDraw;
++overDraw = function () {
++  _overDraw();
+   if (!MD || !KC.ready) return;
+   const x = $("mo").getContext("2d"), pw = KC.width(), H = KC.height();
+   x.save(); x.beginPath(); x.rect(0, 0, pw, H); x.clip();
+@@ -324,6 +324,7 @@ over = function () {
+       x.setLineDash([6, 4]); x.strokeStyle = col; x.lineWidth = 1.2; x.beginPath(); x.moveTo(pw * .55, y); x.lineTo(pw, y); x.stroke(); x.setLineDash([]);
+       x.font = "700 10px JetBrains Mono, monospace"; const w = x.measureText(lab).width + 10;
+       x.globalAlpha = .6 + .4 * Math.abs(Math.sin(now / 500)); x.fillStyle = col; x.fillRect(pw * .55, y - 15, w, 14); x.globalAlpha = 1;
++      OV.until = Math.max(OV.until, now + 100); over();  // the label pulses while a signal is on
+       x.fillStyle = "#fff"; x.textBaseline = "middle"; x.fillText(lab, pw * .55 + 5, y - 8);
+     });
+   }

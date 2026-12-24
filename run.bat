@@ -1,0 +1,18 @@
+@echo off
+setlocal
+title Market Lab - http://localhost:8810
+rem Starts the dashboard at http://localhost:8810; it opens in the browser by itself. Keep this window open while you use it.
+cd /d "%~dp0"
+set PYTHONUTF8=1
+if not exist ".venv\Scripts\python.exe" (
+  echo.
+  echo  Market Lab is not installed yet. Double-click install.bat first.
+  echo.
+  pause
+  exit /b 1
+)
+".venv\Scripts\python.exe" -u app.py
+echo.
+echo  Market Lab stopped. If you see an error above, run install.bat again, then run.bat.
+echo.
+pause

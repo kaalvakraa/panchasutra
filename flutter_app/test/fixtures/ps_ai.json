@@ -1,0 +1,338 @@
+{
+ "status": {
+  "training": false,
+  "progress": "",
+  "done": 0,
+  "total": 0,
+  "error": null,
+  "model": {
+   "trained": "2026-12-23T17:28:14+05:30",
+   "test_from": "2026-11-30",
+   "stocks": 150,
+   "days": 60,
+   "train_days": 42,
+   "test_days": 18,
+   "version": "ai-intraday-3",
+   "source": "Yahoo 5-minute candles (stored on this computer)",
+   "threshold": {
+    "long": 0.5072,
+    "short": 0.6126
+   },
+   "test": {
+    "long": {
+     "auc": 0.485,
+     "picked": 6490,
+     "win": 43.8,
+     "avg_r": -0.062,
+     "all_avg_r": -0.083,
+     "base_win": 44.1
+    },
+    "short": {
+     "auc": 0.499,
+     "picked": 11216,
+     "win": 39.3,
+     "avg_r": -0.186,
+     "all_avg_r": -0.179,
+     "base_win": 40.4
+    }
+   },
+   "rows_train": 42825,
+   "rows_test": 96942
+  }
+ },
+ "verdict": {
+  "level": "practice",
+  "avg_r": -0.14,
+  "text": "Its picks made -0.14R on average after charges on 18 days it never saw (any candle: -0.14R). It has not earned your money yet."
+ },
+ "paper_only": true,
+ "stop_atr": 3.0,
+ "target_atr": 4.5,
+ "reading": false,
+ "picks": [
+  {
+   "symbol": "MANAPPURAM",
+   "side": "buy",
+   "price": 257.0,
+   "stop": 254.15,
+   "target": 261.27,
+   "chance": 58.2,
+   "need": 50.7,
+   "over": 7.5,
+   "signal": false,
+   "why": [
+    {
+     "feature": "Time of day",
+     "value": 0.99,
+     "push": -0.263
+    },
+    {
+     "feature": "Morning gap %",
+     "value": -0.75,
+     "push": 0.262
+    },
+    {
+     "feature": "Distance from yesterday's high, in ATR",
+     "value": 10.74,
+     "push": 0.254
+    }
+   ],
+   "plan": {
+    "side": "buy",
+    "entry": 257.0,
+    "stop": 254.15,
+    "target1": 261.27,
+    "qty": 77
+   }
+  },
+  {
+   "symbol": "BOSCHLTD",
+   "side": "buy",
+   "price": 3270.0,
+   "stop": 3185.24,
+   "target": 3397.14,
+   "chance": 56.4,
+   "need": 50.7,
+   "over": 5.6,
+   "signal": false,
+   "why": [
+    {
+     "feature": "Time of day",
+     "value": 0.99,
+     "push": -0.261
+    },
+    {
+     "feature": "Distance from yesterday's high, in ATR",
+     "value": 13.91,
+     "push": 0.248
+    },
+    {
+     "feature": "Morning gap %",
+     "value": -1.27,
+     "push": 0.244
+    }
+   ],
+   "plan": {
+    "side": "buy",
+    "entry": 3270.0,
+    "stop": 3185.24,
+    "target1": 3397.14,
+    "qty": 6
+   }
+  },
+  {
+   "symbol": "APOLLOHOSP",
+   "side": "sell",
+   "price": 9494.0,
+   "stop": 9540.54,
+   "target": 9424.19,
+   "chance": 63.4,
+   "need": 61.3,
+   "over": 2.2,
+   "signal": false,
+   "why": [
+    {
+     "feature": "Morning gap %",
+     "value": -0.38,
+     "push": 0.337
+    },
+    {
+     "feature": "Close in the opening range",
+     "value": -1.89,
+     "push": 0.275
+    },
+    {
+     "feature": "Time of day",
+     "value": 0.99,
+     "push": -0.116
+    }
+   ],
+   "plan": {
+    "side": "sell",
+    "entry": 9494.0,
+    "stop": 9540.54,
+    "target1": 9424.19,
+    "qty": 2
+   }
+  },
+  {
+   "symbol": "INOXWIND",
+   "side": "sell",
+   "price": 50.7,
+   "stop": 51.16,
+   "target": 50.01,
+   "chance": 63.4,
+   "need": 61.3,
+   "over": 2.1,
+   "signal": false,
+   "why": [
+    {
+     "feature": "Morning gap %",
+     "value": -0.4,
+     "push": 0.258
+    },
+    {
+     "feature": "Move since the open %",
+     "value": 2.47,
+     "push": 0.23
+    },
+    {
+     "feature": "ATR, % of price",
+     "value": 0.3,
+     "push": 0.079
+    }
+   ],
+   "plan": {
+    "side": "sell",
+    "entry": 50.7,
+    "stop": 51.16,
+    "target1": 50.01,
+    "qty": 394
+   }
+  },
+  {
+   "symbol": "COLPAL",
+   "side": "buy",
+   "price": 1615.0,
+   "stop": 1606.61,
+   "target": 1627.58,
+   "chance": 52.5,
+   "need": 50.7,
+   "over": 1.8,
+   "signal": false,
+   "why": [
+    {
+     "feature": "Distance from yesterday's high, in ATR",
+     "value": -27.33,
+     "push": 0.319
+    },
+    {
+     "feature": "Close in the opening range",
+     "value": 0.92,
+     "push": 0.2
+    },
+    {
+     "feature": "+DI minus -DI",
+     "value": -14.72,
+     "push": 0.051
+    }
+   ],
+   "plan": {
+    "side": "buy",
+    "entry": 1615.0,
+    "stop": 1606.61,
+    "target1": 1627.58,
+    "qty": 12
+   }
+  },
+  {
+   "symbol": "KAYNES",
+   "side": "sell",
+   "price": 2679.6,
+   "stop": 2700.5,
+   "target": 2648.24,
+   "chance": 62.2,
+   "need": 61.3,
+   "over": 0.9,
+   "signal": false,
+   "why": [
+    {
+     "feature": "Move since the open %",
+     "value": 3.26,
+     "push": 0.326
+    },
+    {
+     "feature": "ADX (14)",
+     "value": 18.86,
+     "push": 0.107
+    },
+    {
+     "feature": "Distance from yesterday's high, in ATR",
+     "value": 5.83,
+     "push": -0.087
+    }
+   ],
+   "plan": {
+    "side": "sell",
+    "entry": 2679.6,
+    "stop": 2700.5,
+    "target1": 2648.24,
+    "qty": 7
+   }
+  },
+  {
+   "symbol": "COFORGE",
+   "side": "sell",
+   "price": 2284.0,
+   "stop": 2294.95,
+   "target": 2267.58,
+   "chance": 61.6,
+   "need": 61.3,
+   "over": 0.3,
+   "signal": false,
+   "why": [
+    {
+     "feature": "Close in the opening range",
+     "value": -0.14,
+     "push": 0.279
+    },
+    {
+     "feature": "Time of day",
+     "value": 0.99,
+     "push": -0.169
+    },
+    {
+     "feature": "Morning gap %",
+     "value": 0.26,
+     "push": 0.165
+    }
+   ],
+   "plan": {
+    "side": "sell",
+    "entry": 2284.0,
+    "stop": 2294.95,
+    "target1": 2267.58,
+    "qty": 8
+   }
+  },
+  {
+   "symbol": "MAHABANK",
+   "side": "buy",
+   "price": 89.7,
+   "stop": 89.09,
+   "target": 90.62,
+   "chance": 49.9,
+   "need": 50.7,
+   "over": -0.8,
+   "signal": false,
+   "why": [
+    {
+     "feature": "Move since the open %",
+     "value": 6.03,
+     "push": 0.32
+    },
+    {
+     "feature": "Close in the opening range",
+     "value": 1.21,
+     "push": 0.263
+    },
+    {
+     "feature": "Morning gap %",
+     "value": 0.06,
+     "push": -0.208
+    }
+   ],
+   "plan": {
+    "side": "buy",
+    "entry": 89.7,
+    "stop": 89.09,
+    "target1": 90.62,
+    "qty": 222
+   }
+  }
+ ],
+ "bar": "2026-12-23T15:25:00+05:30",
+ "stocks": 150,
+ "signals": 0,
+ "note": "New intraday trades start from 09:30 to 14:30 on a trading day. This is the last candle's reading."
+}

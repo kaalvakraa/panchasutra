@@ -1,0 +1,89 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pytest pyflakes
+      - name: No undefined names (a route no test calls would only fail in the app)
+        run: |
+          python -m pyflakes app.py engine.py desktop.py ps lab sm sx tools packaging/*.py > flakes.txt || true
+          if grep -E "undefined name|referenced before assignment" flakes.txt; then exit 1; fi
+      - run: python -m pytest -q tests
+
+  flutter:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: flutter_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  replay-and-soak:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt psutil
+      - name: Market replay (a made-up day with faults, checked at every 5-minute mark)
+        env:
+          PANCHASUTRA_DATA: ${{ runner.temp }}/replay
+        run: python -m ps.replay --synthetic 25 --faults
+      - name: Full-day soak test (120 stocks, 09:15 to 15:30)
+        env:
+          PANCHASUTRA_DATA: ${{ runner.temp }}/soak
+        run: python -m ps.soak --stocks 120 --json soak.json
+      - name: Self-healing benchmark (the same faulty day with healing off and on)
+        env:
+          PANCHASUTRA_DATA: ${{ runner.temp }}/heal
+        run: python -m ps.healbench --stocks 40 --every 1 --json heal.json
+      - name: Speed benchmark before (the code as it was at 4570df7, same machine, same made-up stocks)
+        env:
+          PANCHASUTRA_DATA: ${{ runner.temp }}/speed-before
+        run: |
+          git worktree add ../before 4570df7
+          cp ps/speedbench.py ../before/ps/speedbench.py
+          cd ../before && python -m ps.speedbench --stocks 300 --json ../speed-before.json
+      - name: Speed benchmark now (scans, every engine answer, and Yahoo downloads the old and the new way)
+        env:
+          PANCHASUTRA_DATA: ${{ runner.temp }}/speed
+        run: python -m ps.speedbench --stocks 520 --yahoo 40 --json speed.json
+      - name: Live feed soak (520 symbols streaming, a full simulated day)
+        run: python -m ps.feed.soak --symbols 520 --minutes 375 --out feed-soak.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: soak-report
+          path: |
+            soak.json
+            heal.json
+            speed.json
+            feed-soak.json
