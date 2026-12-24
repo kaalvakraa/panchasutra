@@ -29,6 +29,7 @@ message naming the line, never a silent wrong answer.
 
 The interpreter never hands your code to Python: it reads it into a tree and walks the tree, with a cap on the
 work one run may do, so a runaway loop stops with a message instead of freezing the app."""
+import calendar
 import math
 import re
 import time as _time
@@ -642,8 +643,8 @@ class Run:
         self.order = []
         self.shapes = []
         self.hlines = {}
-        self.bg = None
-        self.barc = None
+        self.bg = {}              # each bgcolor() of the script -> [its colour on every candle, its offset]
+        self.barc = {}            # each barcolor(), likewise
         self.warnings = []
         self.local = None         # function scope: dict of names
         self.lhist = {}           # (function call context, name) -> list over bars
@@ -867,6 +868,24 @@ class Run:
             return a >= b
         raise PineError(f"unknown operator {op}", line)
 
+    def close_time(self, i):
+        """When candle i ends (seconds): the market's close at the latest. A week and a month end at the close of their last weekday."""
+        t = self.b["time"][i]
+        day = (t + 19800) // 86400                              # India's date, in days
+        shut = lambda d: d * 86400 - 19800 + (15 * 60 + 30) * 60
+        mins = PS.TF_MINUTES.get(self.tf)
+        if mins:
+            return min(t + mins * 60, shut(day)) if t < shut(day) else t + mins * 60
+        if self.tf in ("1wk", "1mo"):
+            if self.tf == "1mo":
+                d = _time.gmtime(day * 86400)
+                day = calendar.timegm((d.tm_year + d.tm_mon // 12, d.tm_mon % 12 + 1, 1, 0, 0, 0)) // 86400 - 1
+                return shut(day - max(0, _time.gmtime(day * 86400).tm_wday - 4))
+            return shut(day + max(0, 4 - _time.gmtime(day * 86400).tm_wday))
+        if self.tf == "1d":
+            return shut(day)
+        return self.b["time"][i + 1] if i + 1 < self.n else None
+
     def builtin_series(self, name, i):
         b = self.b
         if i < 0:
@@ -881,8 +900,11 @@ class Run:
             return (b["open"][i] + b["high"][i] + b["low"][i] + b["close"][i]) / 4
         if name == "hlcc4":
             return (b["high"][i] + b["low"][i] + 2 * b["close"][i]) / 4
-        if name in ("time", "time_close"):
+        if name == "time":
             return b["time"][i] * 1000
+        if name == "time_close":
+            t = self.close_time(i)
+            return None if t is None else t * 1000
         if name == "bar_index":
             return i
         if name in ("hour", "minute", "dayofweek", "dayofmonth", "month", "year"):
@@ -1262,6 +1284,32 @@ def _given(row, v):
     return v if not row.get("options") or v in row["options"] else None
 
 
+def _offset(v):
+    v = num(v)
+    return int(max(-MAX_BARS, min(MAX_BARS, v))) if v is not None and math.isfinite(v) else 0
+
+
+def _moved(r, xs, by, what):
+    """A list of one value per candle, `by` candles to the right (left when negative). The chart ends at the latest candle."""
+    if not by:
+        return xs
+    if by > 0:
+        if any(v is not None for v in xs[-by:]):
+            r.warn(f"{what} is moved {by} candles to the right: the part after the latest candle is not drawn")
+        return ([None] * by + xs)[:len(xs)]
+    return (xs + [None] * -by)[-len(xs):]
+
+
+def _coloured(r, calls, what):
+    """The candles' colours from every bgcolor() or barcolor() of the script: a later one wins where both colour a candle."""
+    if not calls:
+        return None
+    out = [None] * r.n
+    for xs, by in calls.values():
+        out = [c or was for was, c in zip(out, _moved(r, xs, by, what))]
+    return out
+
+
 @handler("plot")
 def _plot(r, x):
     series, title, color, linewidth, style, trackprice, histbase, offset, join, editable, show_last, display = r.argv(
@@ -1273,6 +1321,7 @@ def _plot(r, x):
                              "linewidth": int(min(max(num(linewidth) or 1, 1), 20)), "data": [None] * r.n, "colors": [None] * r.n, "line": x.line,
                              "hidden": display == "none"}
         r.order.append(x.id)
+    p["offset"] = _offset(offset)                               # as in Pine, the last value counts for every candle
     v = num(series)
     p["data"][r.i] = None if v is None or not math.isfinite(v) else round(float(v), 6)
     p["colors"][r.i] = color.css() if isinstance(color, Color) else None
@@ -1287,11 +1336,11 @@ def _plotshape(r, x):
                                                                         "force_overlay"], 1)[:7]
         style = "circle"
     elif x.fn == "plotarrow":
-        series, title, colorup, colordown = r.argv(x, ["series", "title", "colorup", "colordown", "offset", "minheight", "maxheight", "editable",
-                                                       "show_last", "display", "format", "precision", "force_overlay"], 1)[:4]
-        v = num(series)
-        if v:
-            r.shapes.append({"i": r.i, "position": "belowBar" if v > 0 else "aboveBar", "shape": "arrowUp" if v > 0 else "arrowDown",
+        series, title, colorup, colordown, offset = r.argv(x, ["series", "title", "colorup", "colordown", "offset", "minheight", "maxheight", "editable",
+                                                               "show_last", "display", "format", "precision", "force_overlay"], 1)[:5]
+        v, at = num(series), r.i + _offset(offset)
+        if v and 0 <= at < r.n:
+            r.shapes.append({"i": at, "position": "belowBar" if v > 0 else "aboveBar", "shape": "arrowUp" if v > 0 else "arrowDown",
                              "color": (colorup if v > 0 else colordown).css() if isinstance(colorup if v > 0 else colordown, Color) else
                              ("#089981" if v > 0 else "#F23645"), "text": ""})
         return None
@@ -1299,8 +1348,9 @@ def _plotshape(r, x):
         series, title, style, location, color, offset, text = r.argv(x, ["series", "title", "style", "location", "color", "offset", "text", "textcolor",
                                                                          "editable", "size", "show_last", "display", "format", "precision",
                                                                          "force_overlay"], 1)[:7]
-    if truthy(series) and len(r.shapes) < 5000:
-        r.shapes.append({"i": r.i, "position": location or ("aboveBar" if (style or "") == "arrowDown" else "belowBar"),
+    at = r.i + _offset(offset)
+    if truthy(series) and len(r.shapes) < 5000 and 0 <= at < r.n:
+        r.shapes.append({"i": at, "position": location or ("aboveBar" if (style or "") == "arrowDown" else "belowBar"),
                          "shape": style or "circle", "color": color.css() if isinstance(color, Color) else "#2962FF",
                          "text": str(text) if isinstance(text, str) else ""})
     return None
@@ -1318,19 +1368,17 @@ def _hline(r, x):
 
 @handler("bgcolor")
 def _bgcolor(r, x):
-    color = r.argv(x, ["color", "offset", "editable", "show_last", "title", "display", "force_overlay"], 1)[0]
-    if r.bg is None:
-        r.bg = [None] * r.n
-    r.bg[r.i] = color.css() if isinstance(color, Color) else None
+    color, offset = r.argv(x, ["color", "offset", "editable", "show_last", "title", "display", "force_overlay"], 1)[:2]
+    c = r.bg.setdefault(x.id, [[None] * r.n, 0])
+    c[0][r.i], c[1] = color.css() if isinstance(color, Color) else None, _offset(offset)
     return None
 
 
 @handler("barcolor")
 def _barcolor(r, x):
-    color = r.argv(x, ["color", "offset", "editable", "show_last", "title", "display"], 1)[0]
-    if r.barc is None:
-        r.barc = [None] * r.n
-    r.barc[r.i] = color.css() if isinstance(color, Color) else None
+    color, offset = r.argv(x, ["color", "offset", "editable", "show_last", "title", "display"], 1)[:2]
+    c = r.barc.setdefault(x.id, [[None] * r.n, 0])
+    c[0][r.i], c[1] = color.css() if isinstance(color, Color) else None, _offset(offset)
     return None
 
 
@@ -1974,13 +2022,15 @@ def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None):
     plots = []
     for pid in r.order:
         p = r.plots[pid]
-        cols = p.pop("colors")
+        by, cols = p.pop("offset"), p.pop("colors")
+        what = f'"{p["title"]}"'
+        p["data"], cols = _moved(r, p["data"], by, what), _moved(r, cols, by, what)
         named = [c for c in cols if c]
         p["color"] = named[-1] if named else "rgba(41,98,255,1)"
         p["colors"] = cols if len(set(named)) > 1 else None
         p.pop("line", None)
         plots.append(p)
-    if r.book is None and not plots and not r.shapes and not r.hlines and r.bg is None and r.barc is None:
+    if r.book is None and not plots and not r.shapes and not r.hlines and not r.bg and not r.barc:
         return {"ok": False, "error": "the script ran but drew nothing: add plot(), plotshape(), hline() or bgcolor()"}
     extra = {}
     if r.book is not None:
@@ -1989,7 +2039,7 @@ def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None):
             r.warn("Short trades are left out on a daily chart: shares cannot be sold short overnight on NSE")
     return {**extra, "ok": True, "title": r.meta["title"], "short": r.meta.get("short") or r.meta["title"], "overlay": r.meta["overlay"],
             "inputs": list(r.inputs.values()), "plots": plots, "shapes": r.shapes, "hlines": list(r.hlines.values()),
-            "bgcolors": r.bg, "barcolors": r.barc, "times": bars["time"], "warnings": r.warnings, "bars": r.n, "version": version(src)}
+            "bgcolors": _coloured(r, r.bg, "bgcolor()"), "barcolors": _coloured(r, r.barc, "barcolor()"), "times": bars["time"], "warnings": r.warnings, "bars": r.n, "version": version(src)}
 
 
 EXAMPLE = """//@version=5

@@ -13,7 +13,6 @@ from . import events as EV
 from . import scanner as SC
 from . import store as S
 
-CUTOFF = (15, 15)            # after the paper cutoff a hit is still shown, labelled "info only"
 SCHEMA = """CREATE TABLE IF NOT EXISTS alerts (day TEXT, t REAL, scan_id INTEGER, filter_id INTEGER, symbol TEXT, bias TEXT,
   title TEXT, line TEXT, info_only INTEGER, UNIQUE(day, filter_id, symbol))"""
 # notify_filters: the filters to be told about; [] is all of them (what every install starts with), [0] none (no filter has number 0)
@@ -92,7 +91,8 @@ def on_scan(scan_id, hits, filters, now=None, plan=None):
     if not SC.settings().get("intraday_on", True) or not st["notify_on"] or st["notify_mute_day"] == day:
         return None
     titles = {f["id"]: f.get("title") or f.get("name") for f in filters}
-    late = now.hour * 60 + now.minute >= CUTOFF[0] * 60 + CUTOFF[1]
+    from . import paper as PAPER
+    late = now.hour * 60 + now.minute >= PAPER.cutoff_minutes()            # no paper trade opens any more: still shown, labelled "info only"
     fresh = []
     fams = family_counts(hits, filters) if st["notify_min_families"] else {}
     with S.conn() as c:

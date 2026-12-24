@@ -77,3 +77,44 @@ def test_the_ranking_explains_itself(small, monkeypatch):
 def test_without_a_model_it_says_so(small):
     got = FO.picks()
     assert got["picks"] == [] and "not been trained" in got["note"] and FO.explain("S1") is None and FO.due()
+
+
+def test_the_top_10_does_not_wait_for_the_table_and_it_is_made_once(small, monkeypatch):
+    import threading
+    import time
+    d = prices(drift=0.006)
+    FO.train(d, d.get, log=lambda *_: None, blocks=1, block=60)
+    p, go, made = FO.panel(d, d.get), threading.Event(), []
+
+    def slow(*a):
+        made.append(1)
+        assert go.wait(20)
+        return p
+    monkeypatch.setattr(FO, "panel", slow)
+    monkeypatch.setattr(FO, "_WARM", {"on": False, "failed": None, "until": 0.0})
+    t = time.monotonic()
+    for s in ("S1", "S2", "S3"):
+        with pytest.raises(X.NotYet):
+            X.explain(s, "eod", wait=False)
+    assert time.monotonic() - t < 2
+    got = []
+    waiting = [threading.Thread(target=lambda: got.append(FO.picks(1)["ranked"])) for _ in range(3)]          # other screens asking meanwhile
+    [w.start() for w in waiting]
+    go.set()
+    [w.join(20) for w in waiting]
+    assert got == [60, 60, 60] and made == [1]
+    assert X.explain("S1", "eod", wait=False)["of"] == 60
+
+
+def test_a_table_that_cannot_be_made_is_not_waited_for_again_and_again(small, monkeypatch):
+    import time
+    d = prices(drift=0.006)
+    FO.train(d, d.get, log=lambda *_: None, blocks=1, block=60)
+    monkeypatch.setattr(FO, "panel", lambda *a: 1 / 0)
+    monkeypatch.setattr(FO, "_WARM", {"on": False, "failed": None, "until": 0.0})
+    with pytest.raises(X.NotYet):
+        FO.explain("S1", wait=False)
+    end = time.monotonic() + 10
+    while FO._WARM["on"] and time.monotonic() < end:
+        time.sleep(0.01)
+    assert FO.explain("S1", wait=False) is None                # the older model's reasons are shown instead

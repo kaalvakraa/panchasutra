@@ -1,5 +1,7 @@
 // Top 10 score: stocks ranked by how many filter families agree (long and short counted apart, conflicts shown, not
 // netted), each with how it can be traded, warnings, the conditions behind it and its SHAP explanation.
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -43,6 +45,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
   @override
   void dispose() {
     app.scansDone.removeListener(load);
+    _again?.cancel();
     listFocus.dispose();
     live.dispose();
     super.dispose();
@@ -59,8 +62,12 @@ class _ScoreScreenState extends State<ScoreScreen> {
 
   int _run = 0;            // counts what was asked for: a late answer for a list you have left is dropped
 
+  /// Asks again while the engine still works out why each stock is here (the list itself does not wait for that).
+  Timer? _again;
+
   Future<void> load() async {
     if (!mounted) return;
+    _again?.cancel();
     final run = ++_run;
     setState(() => loading = true);
     try {
@@ -71,6 +78,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
           error = null;
         });
         live.symbols = [for (final e in (d['top'] as List?) ?? const []) '${(e as Map)['symbol']}'];
+        if (d['why_pending'] == true) _again = Timer(const Duration(seconds: 3), load);
       }
     } catch (e) {
       if (mounted && run == _run) setState(() => error = e.toString());
@@ -445,12 +453,14 @@ class _Detail extends StatelessWidget {
           ]),
           subtitle: Text(
               why == null
-                  ? (e['why_error'] != null ? 'Not available: ${e['why_error']}' : 'Not available: the model is not trained yet')
+                  ? e['why_pending'] == true
+                      ? 'Being worked out; it shows here in a few seconds'
+                      : (e['why_error'] != null ? 'Not available: ${e['why_error']}' : 'Not available: the model is not trained yet')
                   : '${why['note'] ?? 'This model is only slightly better than chance; it does not decide the Top 10.'}',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: t.textTheme.bodySmall),
-          children: [WhyPanel(why, error: e['why_error'] as String?)],
+          children: [if (e['why_pending'] != true) WhyPanel(why, error: e['why_error'] as String?)],
         ),
       ),
     ]);

@@ -96,3 +96,10 @@ def test_the_installer_shortcut_carries_the_app_user_model_id():
     assert 'AppUserModelID: "Kaalvakra.Panchasutra"' in iss
     assert "Kaalvakra.Panchasutra" in (root / "flutter_app" / "windows" / "runner" / "main.cpp").read_text(encoding="utf-8")
     assert "Kaalvakra.Panchasutra" in (root / "flutter_app" / "lib" / "alerts.dart").read_text(encoding="utf-8")
+
+
+def test_info_only_follows_your_own_paper_cutoff(env, monkeypatch):
+    from ps import paper as PAPER
+    monkeypatch.setattr(PAPER, "settings", lambda: {"intraday_cutoff": "14:30"})
+    assert AL.on_scan(1, [h("A")], FL, now=at(14, 25))["info_only"] is False
+    assert AL.on_scan(2, [h("B")], FL, now=at(14, 35))["info_only"] is True

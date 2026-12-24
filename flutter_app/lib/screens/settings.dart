@@ -1165,7 +1165,7 @@ class _NotificationsCardState extends State<NotificationsCard> with ReadsOnShow 
               ),
           ]),
           const SizedBox(height: 4),
-          Text('Hits after the 15:15 paper cutoff still show, marked "info only". Nothing is shown while intraday scanning is off.',
+          Text('Hits after your last intraday paper trade time (Paper trading money, 15:15 unless you change it) still show, marked "info only". Nothing is shown while intraday scanning is off.',
               style: t.textTheme.bodySmall),
         ]),
       ),

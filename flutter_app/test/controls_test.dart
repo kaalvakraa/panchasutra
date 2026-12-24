@@ -373,6 +373,32 @@ void main() {
     expect(find.textContaining('Filters: all of them'), findsOneWidget);
   });
 
+  testWidgets('the Top 10 shows at once and its reasons fill in when the engine has them', (t) async {
+    var asked = 0;
+    await pump(t, (r) async {
+      if (r.url.path != '/api/ps/score') return null;
+      asked++;
+      final d = jsonDecode(jsonEncode(score('eod'))) as Map<String, dynamic>;
+      if (asked > 1) return answer(d);
+      for (final e in d['top'] as List) {
+        (e as Map)
+          ..['why'] = null
+          ..['why_pending'] = true;
+      }
+      return answer({...d, 'why_pending': true});
+    });
+    await go(t, 'Top 10');
+    final first = asked;
+    expect(first, 1);
+    expect(find.textContaining('Being worked out'), findsWidgets);
+    await t.pump(const Duration(seconds: 4));
+    await t.pumpAndSettle();
+    expect(asked, 2);
+    expect(find.textContaining('Being worked out'), findsNothing);
+    await t.pump(const Duration(seconds: 10));
+    expect(asked, 2);                                          // not asked for ever
+  });
+
   test('Market Lab opens next time on the page it was left on, the dashboard included', () {
     String? of(String u) => labPage(Uri.parse('http://127.0.0.1:8810$u'));
     expect(of('/'), '/');

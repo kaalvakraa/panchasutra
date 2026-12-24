@@ -41,6 +41,8 @@ STATE = {"training": False, "progress": "", "done": 0, "total": 0, "error": None
 _LOCK = threading.Lock()
 _MODEL = {"m": None, "mtime": None}
 _TODAY = {"key": None, "d": None}
+_TABLE = threading.Lock()              # one thread works the table out; the others wait for it
+_WARM = {"on": False, "failed": None, "until": 0.0}
 
 P0, P1 = "{:+.1f}%", "{:.0%}"
 FEATURES = (
@@ -260,20 +262,54 @@ def due(days=7):
 
 
 # ----------------------------------------------------------------------------------------------- today's list
-def _today():
-    """Every stock's place at the last finished day (kept in memory until a newer day or a newer model)."""
-    m = load()
-    if m is None:
-        return None
+def _today_key(m):
     try:
         # while the market trades, the last finished day stays the same however often today's candle is written
         stamp = M.now_ist().date().isoformat() if M.market_status() == "open" else D.B.path("RELIANCE", "1d").stat().st_mtime_ns
     except OSError:
         stamp = M.now_ist().date().isoformat()
-    key = (m["trained"], stamp)
+    return m["trained"], stamp
+
+
+def _kept(key):
     with _LOCK:
-        if _TODAY["key"] == key:
-            return _TODAY["d"]
+        return _TODAY["d"] if _TODAY["key"] == key else None
+
+
+def _today():
+    """Every stock's place at the last finished day (kept in memory until a newer day or a newer model). The first time
+    it reads every stock's daily candles: about ten seconds, more on a busy PC."""
+    m = load()
+    if m is None:
+        return None
+    key = _today_key(m)
+    d = _kept(key)
+    if d is None:
+        with _TABLE:
+            d = _kept(key) or _table(m, key)
+    return d
+
+
+def _warm(key):
+    """Work the table out in the background, once at a time. A failure is not tried again for ten minutes."""
+    with _LOCK:
+        if _WARM["on"]:
+            return
+        _WARM["on"] = True
+
+    def go():
+        from . import cpu
+        try:
+            with cpu.job("model.five_day_table", "interactive"):          # the screen is waiting for it
+                _today()
+        except Exception:
+            _WARM.update(failed=key, until=time.monotonic() + 600)
+        finally:
+            _WARM["on"] = False
+    threading.Thread(target=go, daemon=True).start()
+
+
+def _table(m, key):
     p = panel()
     now = M.now_ist()
     if p["close"].index[-1].date() == now.date() and now.hour * 60 + now.minute < 15 * 60 + 35:
@@ -333,9 +369,16 @@ def edge():
                       else f"No reliable edge: {r['edge']:+.2f}% per 5 days against the average stock")}
 
 
-def explain(sym, top=6):
-    """One stock's place and what put it there, in the same shape as ps/xai.explain."""
+def explain(sym, top=6, wait=True):
+    """One stock's place and what put it there, in the same shape as ps/xai.explain (`wait` as there)."""
     m = load()
+    if m and not wait:
+        key = _today_key(m)
+        if _kept(key) is None:
+            if _WARM["failed"] == key and time.monotonic() < _WARM["until"]:
+                return None
+            _warm(key)
+            raise X.NotYet
     d = _today() if m else None
     if not d or sym not in d["syms"]:
         return None

@@ -249,7 +249,9 @@ def top(kind="eod", n=10, scan_id=None, why=False):
         a["explanation"] = explain(a)
         if why:
             try:
-                a["why"] = XAI.explain(a["symbol"], kind)
+                a["why"] = XAI.explain(a["symbol"], kind, wait=False)
+            except XAI.NotYet:                       # the list does not wait for it: the screens ask again in a moment
+                a["why"], a["why_pending"] = None, True
             except Exception as e:
                 a["why"] = None
                 a["why_error"] = str(e)[:120]
@@ -262,5 +264,6 @@ def top(kind="eod", n=10, scan_id=None, why=False):
     scans = [{**s, "universe": uni if s["kind"] == "eod" else None} for s in scans]
     res = {"kind": kind, "scans": scans, "top": out, "ranked": len(rows)}
     if why:
+        res["why_pending"] = any(a.get("why_pending") for a in out)
         res["model"] = XAI.summary("eod" if kind == "combined" else kind)
     return res

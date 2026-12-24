@@ -38,6 +38,12 @@
 - **Charts and lists** show only the answer to the last thing you asked for, never another stock's or timeframe's candles.
 - **Buttons:** Swing Lab opened on its own, connector errors, a filter's own timeframe, the AI models list, short tickets, and numbers
   with commas. The Sector Map's search keeps its results open.
+- **Top 10** shows at once: the 5-day model's reasons are worked out once in the background and fill in a few seconds later. The
+  first list after a start used to wait for them, up to a minute on a busy PC.
+- **Alerts** turn "info only" at your own last paper trade time, not always at 15:15.
+- **Pine Script:** `time_close` is the end of the candle, `offset` moves plots, shapes and colours, and two `bgcolor()` or
+  `barcolor()` calls no longer wipe each other out.
+- **Relay:** limits on what it takes in an hour and a day.
 - **Alerts:** unticking the last filter in Settings > Notifications means no alerts; before, it ticked them all again.
 - **Pine Script:** `var` inside functions, loops that count down, `timeframe.period`, and scripts that could freeze the app.
 - **Sharing with the app maker:** nothing is sent before the notice has been read; long queues get through, and one refused script

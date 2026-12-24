@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -27,8 +28,67 @@ API = "https://api.github.com"
 KINDS = {"strategy": ("strategies", "pine"), "indicator": ("indicators", "pine"), "screener": ("screeners", "json")}
 MAX_CHANGES = 200
 MAX_BODY = 2 * 1024 * 1024
+MAX_SCRIPT = 200_000                                                 # bytes in one script; the app's own limit is 40,000 characters
+# What is taken in any hour and any day. The app key can be read out of the app, so these keep a stranger from filling the
+# repository, and stay under GitHub's own limit on commits. Whoever is over waits: the app keeps its scripts and sends them later.
+LIMITS = {"install": {"hour": (150, 3_000_000), "day": (400, 8_000_000)},       # (changes, bytes) from one install
+          "address": {"hour": (300, 6_000_000), "day": (800, 16_000_000)},      # from one internet address (see PROXY_HOPS)
+          "all": {"hour": (400, 12_000_000), "day": (4000, 60_000_000)}}        # from everyone together
 PRIVATE_FOR = 600                                                    # seconds a "yes, it is private" from GitHub is trusted
 _REPO_PRIVATE = {}                                                   # repo -> when GitHub last said it is private
+
+
+class Meter:
+    """Counts what was taken in the last hour and day, by install, by address and in all. In memory only: run the relay as
+    one process (see README.md). Addresses are never written down."""
+    SPAN = {"hour": 3600, "day": 86400}
+
+    def __init__(self, limits=None, clock=time.monotonic):
+        self.limits, self.clock = limits or LIMITS, clock
+        self.lock, self.took = threading.Lock(), {}                  # who -> [(when, bytes)], oldest first
+
+    def _room(self, who, size, now):
+        """0 when a change of `size` bytes fits now, else the seconds until it may."""
+        wait = 0
+        rows = self.took.get(who, [])
+        for span, (most, most_bytes) in self.limits[who[0]].items():
+            seen = [r for r in rows if r[0] > now - self.SPAN[span]]
+            if len(seen) >= most or sum(b for _, b in seen) + size > most_bytes:
+                wait = max(wait, (seen[0][0] if seen else now) + self.SPAN[span] - now)
+        return wait
+
+    def take(self, inst, address, sizes):
+        """(how many of these changes are taken, oldest first; the seconds to wait for the next)."""
+        whos = [("all", ""), ("install", inst)] + ([("address", address)] if address else [])
+        with self.lock:
+            now = self.clock()
+            for who in list(self.took):
+                self.took[who] = [r for r in self.took[who] if r[0] > now - self.SPAN["day"]]
+                if not self.took[who]:
+                    del self.took[who]
+            for k, size in enumerate(sizes):
+                wait = max(self._room(w, size, now) for w in whos)
+                if wait:
+                    return k, int(wait) + 1
+                for w in whos:
+                    self.took.setdefault(w, []).append((now, size))
+            return len(sizes), 0
+
+
+METER = Meter()
+
+
+def _address(environ):
+    """Who sent this. Behind a host's proxy the sender is in X-Forwarded-For, and only the entries the proxies added can be
+    trusted: PROXY_HOPS says how many there are. "" (no limit by address) when it is not set: every sender may look the same."""
+    try:
+        hops = int(os.environ.get("PROXY_HOPS", ""))
+    except ValueError:
+        return ""
+    if hops <= 0:
+        return environ.get("REMOTE_ADDR", "")
+    seen = [x.strip() for x in environ.get("HTTP_X_FORWARDED_FOR", "").split(",") if x.strip()]
+    return seen[-hops] if len(seen) >= hops else environ.get("REMOTE_ADDR", "")
 
 
 def _gh(method, path, token, body=None):
@@ -74,11 +134,15 @@ def _put(gh, repo, token, path, text, message):
 
 def _valid(e):
     return (isinstance(e, dict) and isinstance(e.get("kind"), str) and e["kind"] in KINDS and e.get("action") in ("added", "changed", "deleted")
-            and isinstance(e.get("name"), str) and isinstance(e.get("was", ""), str)
-            and (e.get("action") == "deleted" or isinstance(e.get("content"), str)))
+            and isinstance(e.get("name"), str) and len(e["name"]) <= 1000 and isinstance(e.get("was", ""), str) and len(e.get("was", "")) <= 1000
+            and (e.get("action") == "deleted" or isinstance(e.get("content"), str) and _size(e) <= MAX_SCRIPT))
 
 
-def handle(payload, *, gh, repo, token):
+def _size(e):
+    return len(str(e.get("content") or "").encode("utf-8", "replace"))
+
+
+def handle(payload, *, gh, repo, token, meter=None, address=""):
     """Commit the changes in one posted payload. Returns (status, body). Never trusts the sender: it validates first,
     confirms the repository is private, and writes only under installs/<install>/."""
     if not isinstance(payload, dict):
@@ -97,6 +161,10 @@ def handle(payload, *, gh, repo, token):
         if not info.get("private"):
             return 500, {"error": "the relay's repository is public; make it private before it stores anyone's scripts"}
         _REPO_PRIVATE[repo] = time.monotonic()
+    fits, wait = (meter or METER).take(inst, address, [_size(e) for e in changes])
+    if not fits:
+        return 429, {"error": "that is enough for now; the rest can be sent later", "retry_after": wait}
+    asked, changes = len(changes), changes[:fits]
     done = 0
     try:
         for e in changes:
@@ -110,7 +178,7 @@ def handle(payload, *, gh, repo, token):
         if not done:
             raise
     _append_log(gh, repo, token, inst, changes[:done], payload.get("app"))
-    return 200, {"ok": done == len(changes), "committed": done}       # the app sends the rest again, not these
+    return 200, {"ok": done == asked, "committed": done}       # the app sends the rest again, not these
 
 
 def _append_log(gh, repo, token, inst, changes, app):
@@ -118,6 +186,8 @@ def _append_log(gh, repo, token, inst, changes, app):
     path = f"installs/{inst}/CHANGELOG.md"
     try:
         have = gh("GET", f"/repos/{repo}/contents/{path}", token)
+        if have.get("sha") and not have.get("content"):
+            return                                                   # over 1 MB GitHub leaves the text out: do not start it again over the old one
         old = base64.b64decode(have["content"]).decode("utf-8") if have.get("sha") else f"# Install {inst[:8]}\n\n| When (UTC) | What | Name | Version |\n|---|---|---|---|\n"
         rows = []
         for e in changes:
@@ -151,7 +221,8 @@ def authorized(headers, app_key):
 def app(environ, start_response):
     def reply(status, obj):
         data = json.dumps(obj).encode()
-        start_response(f"{status} ", [("Content-Type", "application/json"), ("Content-Length", str(len(data)))])
+        more = [("Retry-After", str(obj["retry_after"]))] if "retry_after" in obj else []
+        start_response(f"{status} ", [("Content-Type", "application/json"), ("Content-Length", str(len(data))), *more])
         return [data]
 
     if environ.get("REQUEST_METHOD") != "POST":
@@ -173,7 +244,7 @@ def app(environ, start_response):
     except (ValueError, KeyError):
         return reply(400, {"error": "invalid JSON"})
     try:
-        status, body = handle(payload, gh=_gh, repo=repo, token=token)
+        status, body = handle(payload, gh=_gh, repo=repo, token=token, address=_address(environ))
     except Exception as e:                                           # never leak a token or a stack to the caller
         return reply(502, {"error": f"the relay could not reach GitHub: {type(e).__name__}"})
     return reply(status, body)

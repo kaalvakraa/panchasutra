@@ -42,7 +42,7 @@ in Settings). Keep the repository private; the relay refuses to write to a publi
    Example with gunicorn:
    ```
    pip install gunicorn
-   GITHUB_TOKEN=... GITHUB_REPO=your-name/panchasutra-strategies APP_KEY=... gunicorn relay:app --bind 0.0.0.0:8000
+   GITHUB_TOKEN=... GITHUB_REPO=your-name/panchasutra-strategies APP_KEY=... gunicorn relay:app --bind 0.0.0.0:8000 --workers 1 --threads 4
    ```
    For a local try without a host: `python relay.py` serves it on `127.0.0.1:8000`.
 
@@ -50,6 +50,21 @@ in Settings). Keep the repository private; the relay refuses to write to a publi
    `.github/workflows/windows-installer.yml` reads them (`RELAY_URL`, `RELAY_KEY`): GitHub repo → Settings → Secrets and
    variables → Actions. The installer build writes them into `relay.json` inside the app; a source build has none, so
    sharing is simply off while you develop.
+
+## Limits
+
+The app key ships inside the app, so assume someone will read it out and try to post junk. The relay therefore takes only so
+much in any hour and any day: per install, and from everyone together (`LIMITS` at the top of `relay.py`: 150 changes an hour
+from one install, 400 an hour in all, 200 KB a script). Whoever is over gets "429, later"; the app keeps the scripts and sends
+the rest another time, so nothing is lost.
+
+- **Run one process** (`--workers 1`; threads are fine). The counts are kept in its memory: several processes would each allow
+  the full amount, and a serverless function would forget them. A restart starts the counts again.
+- **Set `PROXY_HOPS`** to also limit each internet address, which stops someone who makes up a new install id for every post.
+  Use `1` on a host that puts one proxy in front of your app (most do), `0` when the relay is reached directly. Leave it out
+  if you are not sure: with a wrong number all users could share one limit. Addresses are kept in memory only.
+- A flood can still use up the hour for everyone. If that happens, set a new `APP_KEY` here and `RELAY_KEY` in the build
+  secrets, and release a new build.
 
 ## Rotating the token
 

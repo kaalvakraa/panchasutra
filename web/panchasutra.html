@@ -116,7 +116,8 @@ function srcPill(sym) {
   if (s === "poll") return ` <span class="pill poll" title="Price asked from your broker every round (about once a minute on FYERS' free plan)">polled</span>`;
   return "";
 }
-function whyBox(w) {
+function whyBox(w, pending) {
+  if (pending) return `<div class="small mut" style="margin-top:8px">What the 5-day model sees is being worked out; it shows here in a few seconds.</div>`;
   if (!w) return `<div class="small mut" style="margin-top:8px">SHAP explanation: the model is not trained yet (it trains on your price history after the first download).</div>`;
   const rows = w.items.map(i => `<tr><td>${esc(i.label)}</td><td class="num">${esc(i.shown)}</td><td class="num" style="color:${i.points >= 0 ? "var(--bull)" : "var(--bear)"}">${i.points >= 0 ? "+" : ""}${num(i.points, 1)} pts</td></tr>`).join("");
   return `<div class="ai"><b>Why, by SHAP:</b> ${esc(w.text)}<table style="margin-top:6px">${rows}</table>
@@ -141,6 +142,7 @@ async function showScore() {
   m.querySelectorAll(".seg button").forEach(b => b.onclick = () => { SCOREKIND = b.dataset.k; showScore(); });
   let res; try { res = await api(`/api/ps/score?kind=${SCOREKIND}`); } catch (e) { if (mine === SHOWN) $("#scorelist").innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   if (mine !== SHOWN) return;
+  if (res.why_pending) setTimeout(() => { if (mine === SHOWN) showScore(); }, 3000);
   if (!res.top.length) { $("#scorelist").innerHTML = `<div class="empty">${res.scans.length ? "No stock matched any filter in this scan." : "No scan yet. The first one runs once the price history has downloaded, or run one from the End of day or Intraday tab."}</div>`; return; }
   $("#scoreinfo").textContent = `From ${res.scans.map(s => `${s.kind === "eod" ? "EOD" : "intraday"} scan of ${when(s.as_of)}`).join(" and ")} · ${res.ranked} stocks matched at least one filter`;
   $("#scorelist").innerHTML = res.top.map(e => `<div class="card rank">
@@ -152,7 +154,7 @@ async function showScore() {
           ${e.filters.map(f => `<div style="margin-top:8px"><b>#${f.id} ${esc(f.title)}</b> ${biasPill(f.bias)}${f.is_new ? `<span class="pill new">new today</span>` : ""}${conds(f.conditions)}</div>`).join("")}
           ${e.near.length ? `<div class="small mut" style="margin-top:8px">One condition short: ${e.near.map(n => `#${n.filter_id} ${esc(n.title)} (failed: ${esc(n.missing)})`).join("; ")}</div>` : ""}
         </details>
-        ${whyBox(e.why)}
+        ${whyBox(e.why, e.why_pending)}
       </div>
       <div class="score">${e.matched}<small>of ${e.of} filters</small>${e.closeness != null ? `<small>${e.closeness}% of conditions</small>` : ""}</div>
     </div>`).join("");

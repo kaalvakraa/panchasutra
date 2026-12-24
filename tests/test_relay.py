@@ -14,6 +14,11 @@ relay = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(relay)
 
 
+@pytest.fixture(autouse=True)
+def _own_meter(monkeypatch):
+    monkeypatch.setattr(relay, "METER", relay.Meter())
+
+
 class GitHub:
     """A stand-in for GitHub's REST API: remembers files and the commits made, and can pretend the repo is public."""
 
@@ -119,3 +124,65 @@ def test_the_token_is_only_read_from_the_environment():
 def test_relay_json_is_never_committed():
     ignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     assert "relay.json" in ignore
+
+
+# ----------------------------------------------------------------------------- how much is taken
+def _meter(now, **limits):
+    wide = {"hour": (1000, 10**9), "day": (1000, 10**9)}
+    return relay.Meter({k: limits.get(k, wide) for k in ("install", "address", "all")}, clock=lambda: now[0])
+
+
+def _send(meter, inst="a1", n=1, address="", **kw):
+    gh = GitHub()
+    status, body = relay.handle({"install": inst, "changes": [change(id=str(i), **kw) for i in range(n)]}, gh=gh, repo="me/s", token="test-token", meter=meter, address=address)
+    return status, body.get("committed"), len([f for f in gh.files if "CHANGELOG" not in f])
+
+
+def test_an_install_over_its_limit_waits_and_the_rest_goes_later():
+    now = [0.0]
+    m = _meter(now, install={"hour": (5, 10**9), "day": (8, 10**9)})
+    assert _send(m, n=7) == (200, 5, 5)                               # the first five are kept, the app sends the others again
+    assert _send(m, n=2)[0] == 429 and _send(m, "b2", n=2)[0] == 200      # another install is not held up
+    now[0] = 3601
+    assert _send(m, n=5) == (200, 3, 3)                               # the day's limit now
+    now[0] = 86402
+    assert _send(m, n=2) == (200, 2, 2)
+
+
+def test_made_up_install_ids_run_into_the_limit_for_everyone_and_for_the_address():
+    now = [0.0]
+    m = _meter(now, all={"hour": (6, 10**9), "day": (100, 10**9)})
+    assert [_send(m, f"{i:x}")[0] for i in range(10, 18)] == [200] * 6 + [429] * 2
+    assert len(m.took) == 7                                           # those turned away are not remembered
+    m = _meter(now, address={"hour": (3, 10**9), "day": (100, 10**9)})
+    assert [_send(m, f"{i:x}", address="1.2.3.4")[0] for i in range(10, 15)] == [200] * 3 + [429] * 2
+    assert _send(m, "ff", address="5.6.7.8")[0] == 200
+
+
+def test_bytes_count_too_and_a_huge_script_is_refused_for_good():
+    m = _meter([0.0], install={"hour": (100, 2500), "day": (100, 10**9)})
+    assert _send(m, n=3, content="x" * 1000) == (200, 2, 2)
+    status, body = relay.handle({"install": "a1", "changes": [change(content="x" * (relay.MAX_SCRIPT + 1))]}, gh=GitHub(), repo="me/s", token="test-token")
+    assert status == 400 and body["refused"] is True
+
+
+def test_the_address_is_taken_from_the_hosts_proxy_only_when_told_so(monkeypatch):
+    env = {"REMOTE_ADDR": "10.0.0.1", "HTTP_X_FORWARDED_FOR": "6.6.6.6, 1.2.3.4"}          # the first one is whatever the sender wrote
+    assert relay._address(env) == ""
+    monkeypatch.setenv("PROXY_HOPS", "1")
+    assert relay._address(env) == "1.2.3.4"
+    monkeypatch.setenv("PROXY_HOPS", "0")
+    assert relay._address(env) == "10.0.0.1"
+
+
+def test_too_much_answers_429_with_when_to_come_back(monkeypatch):
+    monkeypatch.setattr(relay, "METER", _meter([0.0], all={"hour": (0, 10**9), "day": (10, 10**9)}))
+    status, body = _wsgi(monkeypatch, GitHub(), body=json.dumps({"install": "a1", "changes": [change()]}).encode())
+    assert status == 429 and 0 < body["retry_after"] <= 3601 and "refused" not in body
+
+
+def test_a_change_log_too_large_to_read_is_not_started_again():
+    gh = GitHub()
+    big = lambda method, path, token, body=None: {"sha": "s", "content": "", "encoding": "none"} if method == "GET" and path.endswith("CHANGELOG.md") else gh(method, path, token, body)
+    status, body = relay.handle({"install": "a1", "changes": [change()]}, gh=big, repo="me/s", token="test-token")
+    assert status == 200 and not [f for f in gh.files if "CHANGELOG" in f]

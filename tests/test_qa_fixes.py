@@ -820,3 +820,59 @@ def test_a_stock_without_prices_is_said_in_plain_words():
 def test_a_setup_deleted_while_it_is_tested_leaves_no_result(scripts):
     SU._save(7, {"time": 1})
     assert SU.results() == {}
+
+
+def test_what_the_relay_could_not_take_is_tried_again_by_itself(scripts, monkeypatch):
+    _on(monkeypatch)
+    timers = []
+
+    class Timer:
+        daemon = False
+
+        def __init__(self, secs, fn):
+            timers.append((secs, fn))
+
+        def start(self):
+            pass
+
+        def is_alive(self):
+            return True
+    monkeypatch.setattr(CL.threading, "Timer", Timer)
+    monkeypatch.setattr(CL, "_LATER", {"timer": None})
+    CL.note("strategy", "saved", 1, "A", "x")
+
+    def busy(p):
+        raise OSError("429")
+    CL.relay_push(post=busy)
+    CL.relay_push(post=busy)
+    assert timers == [(CL.TRY_AGAIN, CL.relay_push)]                 # one, however often it fails
+
+
+# ----------------------------------------------------------------------------- Pine: when a candle ends, and offsets
+def _pine(body, tf="5m", rows=None, head='indicator("t", overlay=true)'):
+    rows = rows or [{"time": int(ist("2026-12-23 09:15").timestamp()) + 300 * i, "open": 10 + i, "high": 11 + i, "low": 9 + i, "close": 10 + i, "volume": 1} for i in range(6)]
+    r = P.run(f"//@version=5\n{head}\n{body}\n", rows, tf, "X")
+    assert r["ok"], r
+    return r
+
+
+@pytest.mark.parametrize("tf, start, end", [("5m", "2026-12-23 09:15", "2026-12-23 09:20"), ("60m", "2026-12-23 15:15", "2026-12-23 15:30"), ("4h", "2026-12-23 13:15", "2026-12-23 15:30"),
+                                            ("1d", "2026-12-23 09:15", "2026-12-23 15:30"), ("1d", "2026-12-23 00:00", "2026-12-23 15:30"), ("1wk", "2026-12-21 00:00", "2026-12-25 15:30"),
+                                            ("1mo", "2026-12-01 00:00", "2026-12-31 15:30"), ("1mo", "2026-10-01 00:00", "2026-10-30 15:30"), ("1mo", "2027-01-01 00:00", "2027-01-29 15:30")])
+def test_time_close_is_when_the_candle_ends(tf, start, end):
+    row = {"time": int(ist(start).timestamp()), "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1}
+    got = _pine("plot((time_close - time) / 60000)", tf, [row])["plots"][0]["data"][0]
+    assert got == (ist(end) - ist(start)).total_seconds() / 60
+
+
+def test_offsets_move_plots_shapes_and_colours():
+    r = _pine("plot(close, 'A', offset=2)\nplot(close, 'B', offset=-2)\nplot(close, 'C')\nplotshape(bar_index == 1, offset=3)\nplotshape(bar_index == 5, offset=3)\nplotarrow(bar_index == 4 ? 1 : 0, offset=-1)")
+    assert [p["data"] for p in r["plots"]] == [[None, None, 10, 11, 12, 13], [12, 13, 14, 15, None, None], [10, 11, 12, 13, 14, 15]]
+    assert sorted(s["i"] for s in r["shapes"]) == [3, 4]
+    assert [w for w in r["warnings"] if "after the latest candle" in w] == ['"A" is moved 2 candles to the right: the part after the latest candle is not drawn']
+
+
+def test_two_background_colours_do_not_wipe_each_other_out():
+    r = _pine("bgcolor(bar_index == 1 ? color.red : na)\nbgcolor(bar_index == 3 ? color.green : na, offset=1)")
+    assert [bool(c) for c in r["bgcolors"]] == [False, True, False, False, True, False]
+    assert _pine("plot(close)")["bgcolors"] is None

@@ -471,13 +471,20 @@ def status():
 
 
 # ----------------------------------------------------------------------------- one stock's explanation
-def explain(sym, kind, top=6):
-    """SHAP explanation of the model's chance for `sym` now, or None when there is no model or no data."""
+class NotYet(Exception):
+    """The explanation is being worked out in the background."""
+
+
+def explain(sym, kind, top=6, wait=True):
+    """SHAP explanation of the model's chance for `sym` now, or None when there is no model or no data. Without `wait`,
+    NotYet when it needs work that takes a while; that work is then started."""
     kind = "eod" if kind == "combined" else kind
     if kind == "eod":                              # the 5-day model that ranks all stocks, once it is trained
         try:
             from . import forecast as FO
-            better = FO.explain(sym, top)
+            better = FO.explain(sym, top, wait)
+        except NotYet:
+            raise
         except Exception:
             better = None
         if better:

@@ -39,6 +39,8 @@ RSENT = D.DIR / "relay_sync.json"
 _RLOCK = threading.Lock()
 _RELAY_RUNNING = {"on": False, "again": False}   # again: something was made while a push was running
 _PUSH = {"again": False}
+_LATER = {"timer": None}
+TRY_AGAIN = 1800                                  # seconds until what could not be sent is tried again
 BATCH, BATCH_BYTES = 10, 500_000                  # changes in one post: the relay needs a second or two for each
 
 
@@ -401,6 +403,21 @@ def relay_push(post=None):
             _RELAY_RUNNING["again"] = False
 
 
+def _try_later():
+    """The relay was out of reach, or had taken enough for now: once more in a while, without waiting for the next save."""
+    with _RLOCK:
+        old = _LATER["timer"]
+        if old is not None and old.is_alive():
+            return
+        try:
+            t = threading.Timer(TRY_AGAIN, relay_push)
+            t.daemon = True
+            t.start()
+            _LATER["timer"] = t
+        except Exception:                             # no timer: the next save or start sends it
+            pass
+
+
 def _relay_push(post):
     done, alone = 0, False
     try:
@@ -436,4 +453,5 @@ def _relay_push(post):
         RELAY_STATE.update(shared_ok=int(time.time()), shared_error=None)
     except Exception as e:
         RELAY_STATE["shared_error"] = f"not shared yet: {type(e).__name__}"
+        _try_later()
     return done
