@@ -860,6 +860,9 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json(out)
         except ValueError as e:
             return self.send_json({"ok": False, "error": str(e)}, 400)
+        except (TypeError, AttributeError, KeyError, IndexError, OverflowError) as e:      # a value of the wrong kind
+            print(f"{u.path}: {type(e).__name__}: {str(e)[:160]}", flush=True)
+            return self.send_json({"ok": False, "error": "One of the values sent is not of the right kind. Nothing was changed."}, 400)
         except Exception as e:
             return self.send_json({"ok": False, "error": f"Something went wrong: {str(e)[:120]}"}, 500)
         return self.send_json({"error": "not found"}, 404)

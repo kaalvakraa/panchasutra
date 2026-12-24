@@ -377,7 +377,7 @@ class _PaperTicketState extends State<PaperTicket> {
     price.text = _f(p['entry']);
     stop.text = _f(p['stop']);
     target.text = _f(p['target1']);
-    qty.text = '${p['qty'] ?? ''}';
+    if (p['qty'] != null || qty.text.isEmpty) qty.text = '${p['qty'] ?? ''}';          // no capital set: what is there stays
     atMarket = false;
   }
 
@@ -391,6 +391,12 @@ class _PaperTicketState extends State<PaperTicket> {
         quote = Map<String, dynamic>.from(d['quote'] as Map);
         feedText = (d['feed'] as Map?)?['text'] as String?;
         trailDefault = d['trail'] != false;
+        free = d['free'] as num?;
+        if (_planFor != side && d['plan'] is Map && '${(d['plan'] as Map)['side']}' == side) {
+          plan = Map<String, dynamic>.from(d['plan'] as Map);       // the other side was chosen: its own levels
+          _planFor = side;
+          if (suggested) _usePlan();
+        }
         if (first && plan == null && d['plan'] != null) {
           plan = Map<String, dynamic>.from(d['plan'] as Map);
           if (suggested || !_touched) {
@@ -408,6 +414,9 @@ class _PaperTicketState extends State<PaperTicket> {
       _asking = false;
     }
   }
+
+  num? free;                       // pretend money not in open trades
+  late String? _planFor = '${widget.plan?['side'] ?? 'buy'}';      // the side the plan in the boxes is for
 
   int? get _qty => int.tryParse(qty.text.replaceAll(',', '').trim());
 
@@ -432,7 +441,11 @@ class _PaperTicketState extends State<PaperTicket> {
 
   /// What is wrong with the ticket as typed, in plain words; null when it can be placed.
   String? _problem(double? entry, double? s, double? tg, int q) {
+    for (final (c, what) in [if (!atMarket) (price, 'entry price'), (stop, 'stop loss'), (target, 'target')]) {
+      if (c.text.trim().isNotEmpty && _n(c) == null) return 'The $what "${c.text.trim()}" is not a number.';       // never dropped silently
+    }
     if (q <= 0) return 'Enter a quantity of at least 1 share.';
+    if (q > 10000000) return 'The largest quantity is 1,00,00,000 shares.';
     if (entry == null) return atMarket ? 'Waiting for a price.' : 'Enter an entry price.';
     final buy = side == 'buy';
     if (s != null && (buy ? s >= entry : s <= entry)) return 'The stop loss must be ${buy ? 'below' : 'above'} the entry for a ${buy ? 'buy' : 'sell'}.';
@@ -532,6 +545,13 @@ class _PaperTicketState extends State<PaperTicket> {
                 if (suggested) _usePlan();
               }),
             ),
+            if (plan?['bar_note'] != null)
+              Padding(padding: const EdgeInsets.only(top: Gap.sm), child: Text('${plan!['bar_note']}', style: t.textTheme.bodySmall?.copyWith(color: Palette.warn))),
+            if (cost != null && free != null && cost > free!)
+              Padding(
+                padding: const EdgeInsets.only(top: Gap.sm),
+                child: Text('This costs ₹${fmtNum(cost, 0)}, more than the ₹${fmtNum(free, 0)} of pretend money you have free.', style: t.textTheme.bodySmall?.copyWith(color: Palette.warn)),
+              ),
             if (plan != null && suggested)
               Padding(padding: const EdgeInsets.only(top: Gap.sm), child: Text([plan!['basis'] ?? '', if (plan!['market_note'] != null) '${plan!['market_note']}.'].join(' '), style: t.textTheme.bodySmall)),
             const SizedBox(height: Gap.md),
@@ -546,9 +566,17 @@ class _PaperTicketState extends State<PaperTicket> {
                   showSelectedIcon: false,
                   onSelectionChanged: (v) => setState(() {
                     side = v.first;
-                    _touched = true;
-                    suggested = false;
                     if (side == 'sell') product = 'intraday';
+                    if (suggested && plan != null && '${plan!['side']}' != side) {
+                      for (final c in [price, stop, target]) {
+                        c.clear();                       // the other side's levels are wrong here; the engine's own follow at once
+                      }
+                      _planFor = null;
+                      _quote();
+                    } else {
+                      _touched = true;
+                      suggested = false;
+                    }
                   }),
                 ),
               ),
@@ -647,6 +675,28 @@ void tradePlaced(BuildContext context, Map<String, dynamic>? tr) {
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
 }
 
+/// Where the price stands against a plan: still before the entry, past it, or no longer a setup at all.
+enum PlanStage { waiting, entered, late, off }
+
+/// [short] is for a list's row, [long] for the plan's own card.
+({PlanStage stage, String short, String long})? planStage(Map<String, dynamic>? plan, num? ltp) {
+  final e = plan?['entry'], s = plan?['stop'], t1 = plan?['target1'];
+  if (e is! num || s is! num || ltp == null || ltp <= 0) return null;
+  final sell = plan!['side'] == 'sell';
+  if (sell ? ltp >= s : ltp <= s) {
+    return (stage: PlanStage.off, short: 'past the stop', long: 'Setup off: the price is already ${sell ? 'at or above' : 'at or below'} the stop');
+  }
+  if (sell ? ltp > e : ltp < e) {
+    final away = ((e - ltp).abs() / ltp * 100).toStringAsFixed(2);
+    return (stage: PlanStage.waiting, short: '$away% to entry', long: '$away% to go');
+  }
+  if (t1 is num && (sell ? ltp <= t1 : ltp >= t1)) {
+    return (stage: PlanStage.late, short: 'target 1 reached', long: 'Too late: the price has already reached target 1');
+  }
+  final left = t1 is num && ltp != s ? ' · from here target 1 is ${((t1 - ltp).abs() / (ltp - s).abs()).toStringAsFixed(1)} : 1' : '';
+  return (stage: PlanStage.entered, short: sell ? 'below entry' : 'above entry', long: 'Price is past the entry$left');
+}
+
 /// Entry, stop and two targets in one compact block, for Top 10 and the scan rows' details.
 class PlanCard extends StatelessWidget {
   const PlanCard(this.plan, {super.key, this.ltp, this.onTrade});
@@ -659,13 +709,11 @@ class PlanCard extends StatelessWidget {
     final t = Theme.of(context);
     final sell = plan['side'] == 'sell';
     final c = sell ? Palette.bear : Palette.bull;
-    final entry = plan['entry'] as num?;
-    String status = '';
-    if (ltp != null && entry != null) {
-      final away = (entry - ltp!) / ltp! * 100;
-      final triggered = sell ? ltp! <= entry : ltp! >= entry;
-      status = triggered ? 'Price is past the entry' : '${away.abs().toStringAsFixed(2)}% to go';
-    }
+    final at = planStage(plan, ltp);
+    final gone = at?.stage == PlanStage.off || at?.stage == PlanStage.late;
+    // what a target pays for each rupee at risk, before and after a round trip's charges and slippage
+    String pays(String gross, Object? net) => net is num ? '$gross · ${net.toStringAsFixed(1)} after costs' : gross;
+    final net = plan['rr_net'];
     Widget cell(String label, Object? v, {Color? color, String? sub, bool rupees = true}) => Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(label, style: t.textTheme.labelSmall),
@@ -688,7 +736,8 @@ class PlanCard extends StatelessWidget {
             child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: Gap.sm, runSpacing: Gap.xs, children: [
               Pill(sell ? 'Sell setup' : 'Buy setup', color: c),
               Text('Trade plan on ${plan['timeframe'] == '15m' ? '15-minute' : 'daily'} bars', style: t.textTheme.titleSmall),
-              if (status.isNotEmpty) Text(status, style: t.textTheme.bodySmall),
+              if (plan['bar'] != null) Text('candle of ${fmtWhen(plan['timeframe'] == '15m' ? plan['bar'] : '${plan['bar']}'.split(' ').first)}', style: t.textTheme.bodySmall),
+              if (at != null) Text(at.long, style: t.textTheme.bodySmall?.copyWith(color: gone ? Palette.warn : null, fontWeight: gone ? FontWeight.w600 : null)),
             ]),
           ),
           if (onTrade != null) ...[
@@ -700,8 +749,8 @@ class PlanCard extends StatelessWidget {
         Row(children: [
           cell(sell ? 'Sell below' : 'Buy above', plan['entry'], color: c),
           cell('Stop loss', plan['stop'], color: Palette.bear, sub: plan['risk_pct'] != null ? '${plan['risk_pct']}% risk' : null),
-          cell('Target 1', plan['target1'], color: Palette.bull, sub: '1.5 : 1'),
-          cell('Target 2', plan['target2'], color: Palette.bull, sub: '3 : 1'),
+          cell('Target 1', plan['target1'], color: Palette.bull, sub: pays('1.5 : 1', net)),
+          cell('Target 2', plan['target2'], color: Palette.bull, sub: pays('3 : 1', plan['rr2_net'])),
           if (plan['qty'] == null && plan['qty_note'] != null)
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -717,6 +766,10 @@ class PlanCard extends StatelessWidget {
                     : '₹${fmtNum(plan['risk_rupees'], 0)} at risk'),
         ]),
         const SizedBox(height: Gap.sm),
+        if (plan['bar_note'] != null) Text('${plan['bar_note']}', style: t.textTheme.bodySmall?.copyWith(color: Palette.warn)),
+        if (net is num && net < 1)
+          Text('Costs are large next to this narrow stop: after charges and slippage, target 1 pays ₹${net.toStringAsFixed(2)} for each ₹1 at risk.',
+              style: t.textTheme.bodySmall?.copyWith(color: Palette.warn)),
         if (plan['market_note'] != null) Text('${plan['market_note']}', style: t.textTheme.bodySmall?.copyWith(color: Palette.warn)),
         Text('${plan['basis'] ?? ''} Not advice; for paper trading.', style: t.textTheme.bodySmall),
       ]),

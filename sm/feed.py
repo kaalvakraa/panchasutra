@@ -401,6 +401,8 @@ def chart(sym, tf="5m"):
     ltp = meta.get("regularMarketPrice")
     from lab import bars as B
     prev = M.prev_close(meta.get("regularMarketTime") or (df.index[-1] if len(df) else None), df if tf == "1d" else daily, B.load(sym, "1d"))
+    if ltp is None and len(df):
+        ltp = float(df["close"].iloc[-1])                # stored prices (no connection): the last of them
     if src.get("broker"):
         try:
             from lab import prices as AN

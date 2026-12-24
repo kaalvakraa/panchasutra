@@ -126,7 +126,7 @@ class _StockWindowState extends State<StockWindow> {
     } catch (e) {
       if (up) _drop(c);
       if (mounted) {
-        setState(() => error = 'The chart window needs Microsoft Edge WebView2, which is part of Windows 10 and 11. ($e)');
+        setState(() => error = 'Charts need Microsoft Edge WebView2. Windows 11 has it; some Windows 10 PCs do not. Install "WebView2 Runtime" from Microsoft, then restart Panchasutra. ($e)');
       }
     }
   }

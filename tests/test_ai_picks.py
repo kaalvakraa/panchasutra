@@ -30,7 +30,7 @@ def picks(monkeypatch):
     data = {f"S{k}": candles(k) for k in range(6)} | {"LATE": candles(9, cut=5)}
     monkeypatch.setattr(AI, "load", lambda: model(-0.14))
     monkeypatch.setattr(AI, "_symbols", lambda: list(data))
-    monkeypatch.setattr(AI.D, "intraday_5m", lambda s: data[s])
+    monkeypatch.setattr(AI.D, "intraday_5m", lambda s, live=None: data[s])
     monkeypatch.setattr(AI, "_PICKS", {"key": None, "d": None, "busy": False})
     return lambda now: AI.picks(now=pd.Timestamp(now, tz="Asia/Kolkata"), wait=True)
 

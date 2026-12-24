@@ -225,6 +225,8 @@ class _ShellState extends State<Shell> {
     if (UiState.file != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted) return;
+        await showBeforeYouStart(context);
+        if (!mounted) return;
         await tellAboutSharing(context, AppScope.read(context).engine);
         if (mounted && UiState.get<bool>('setup_done') != true) {
           showFirstRun(context, openBroker: () => _go(8));

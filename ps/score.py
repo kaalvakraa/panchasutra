@@ -244,6 +244,7 @@ def top(kind="eod", n=10, scan_id=None, why=False):
         a["kind_label"] = label
         a["closeness"] = round(100 * a["cond_passed"] / a["cond_total"]) if a["cond_total"] else None
         ks = a.pop("kinds")
+        a["intraday"] = any(f["timeframe"] in ("5m", "15m", "30m", "1h", "1m", "3m", "10m") for f in a["filters"])
         a["trade"] = TR.tag(a["symbol"], a["direction"], "intraday" if ks == {"intraday"} else "eod", fno, a["extra"],
                             ADJ.recent(a["symbol"]))
         a["explanation"] = explain(a)

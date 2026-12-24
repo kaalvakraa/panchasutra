@@ -7,6 +7,8 @@ the broker's candles as soon as they come.
 
 Broker history comes in the sizes the broker offers (1m, 5m, 60m, 1d); the other timeframes are built from them
 (3m from 1m; 15m and 30m from 5m; 2h and 4h from 60m; weekly and monthly from daily), anchored at 09:15."""
+import functools
+import re
 import sqlite3
 import threading
 import time
@@ -14,6 +16,8 @@ import time
 import pandas as pd
 
 from sm import market as M
+
+from ps import files
 
 from . import freshness as FR
 
@@ -27,6 +31,7 @@ REFETCH_S = {"1m": 60, "5m": 120, "60m": 600, "1d": 3600}     # ask the broker a
 YAHOO_EVERY = 30.0
 _LAST = {}               # (sym, base) -> time the broker was last asked
 _GOT = {}                # (sym, base) -> time up to which the broker's candles are in
+_CHECKED = set()
 _FAILED = {}             # (sym, base) -> why the broker's last answer was not candles
 _FULL = set()            # (sym, base) whose older candles are all in, as far back as the broker goes
 _BUSY = {}               # (sym, base) -> the lock of the request under way
@@ -37,12 +42,38 @@ MINUTES = {"1m": 1, "5m": 5, "60m": 60}
 
 def _db():
     DB.parent.mkdir(parents=True, exist_ok=True)
+    if str(DB) not in _CHECKED:                      # once per run: a damaged cache is thrown away, it can be fetched again
+        files.sound_db(DB)
+        _CHECKED.add(str(DB))
     c = sqlite3.connect(DB, timeout=30, check_same_thread=False)
-    c.execute("CREATE TABLE IF NOT EXISTS c (sym TEXT, tf TEXT, t INTEGER, o REAL, h REAL, l REAL, cl REAL, v REAL, src TEXT, "
-              "PRIMARY KEY (sym, tf, t))")
+    try:
+        c.execute("CREATE TABLE IF NOT EXISTS c (sym TEXT, tf TEXT, t INTEGER, o REAL, h REAL, l REAL, cl REAL, v REAL, src TEXT, "
+                  "PRIMARY KEY (sym, tf, t))")
+    except sqlite3.DatabaseError:
+        c.close()                                    # Windows moves no file that is still open
+        raise
     return c
 
 
+def _again(fn):
+    """A cache that turns out damaged is thrown away and the question asked once more: every candle can be fetched again."""
+    @functools.wraps(fn)
+    def run(*a, **k):
+        try:
+            return fn(*a, **k)
+        except sqlite3.DatabaseError as e:
+            if isinstance(e, sqlite3.OperationalError) and "malformed" not in str(e):
+                raise
+            with _LOCK:
+                files.sound_db(DB)
+                for m in (_LAST, _GOT, _FAILED):
+                    m.clear()
+                _FULL.clear()
+            return fn(*a, **k)
+    return run
+
+
+@_again
 def cached(sym, tf, since=0):
     with _LOCK:
         c = _db()
@@ -52,6 +83,7 @@ def cached(sym, tf, since=0):
             c.close()
 
 
+@_again
 def store(sym, tf, rows, src):
     if not rows:
         return
@@ -92,6 +124,31 @@ def _newest_first(ask, lo, hi, span):
     return out, None
 
 
+PASSING = re.compile(r"could not reach|slow down|could not be read|timed out|HTTP 5\d\d|try(ing)? again", re.I)
+
+
+def _new_scale(rows, got):
+    """The broker's finished candles that are also in the cache have moved by a split's ratio, all by the same."""
+    from ps.adjust import split_like
+    new = {int(r[0]): float(r[4]) for r in got or [] if r[4]}
+    fs = [new[r[0]] / r[4] for r in rows[-4:-1] if r[0] in new and r[4]]
+    return bool(fs) and all(split_like(f) and not 1 / 1.2 < f < 1.2 and abs(f / fs[0] - 1) < 0.02 for f in fs)
+
+
+def forget(sym):
+    """Drop every cached candle of a stock: they are on an old scale."""
+    with _LOCK:
+        c = _db()
+        try:
+            c.execute("DELETE FROM c WHERE sym=?", (sym,))
+            c.commit()
+        finally:
+            c.close()
+    for k in [k for k in _LAST if k[0] == sym]:
+        _LAST.pop(k, None)
+    _FULL.difference_update([k for k in _FULL if k[0] == sym])
+
+
 def broker_history(sym, base, now=None, fetch=None):
     """Cached candles of one base size, topped up from the broker when the cache is behind (inside the budget)."""
     key = (sym, base)
@@ -117,7 +174,13 @@ def _broker_history(sym, base, now, fetch):
     def ask(a, z):
         return (fetch or AN.history)(sym, base, a, z)
     with RT.kind("chart"):                           # ahead of the bulk downloads, and never waiting for long
-        got, err = _newest_first(ask, rows[-1][0] if rows else since, now, span)
+        # three finished candles again with the new ones: their prices tell whether the broker has put its history on
+        # another scale since (a split or bonus)
+        got, err = _newest_first(ask, rows[-4:][0][0] if rows else since, now, span)
+        if err is None and rows and _new_scale(rows, got):
+            forget(sym)
+            rows = []
+            got, err = _newest_first(ask, since, now, span)
         if err is None:
             _GOT[key] = now
             if not rows:
@@ -139,8 +202,11 @@ def _broker_history(sym, base, now, fetch):
         _FAILED.pop(key, None)
     else:
         _FAILED[key] = str(err)
-        if isinstance(err, Later):                   # no free request just now (the broker was not asked): soon again
-            _LAST[key] = now - REFETCH_S[base] + SOON
+        # no free request just now (the broker was not asked): soon again. Out of reach or "slow down": in half a minute.
+        # A refusal ("invalid symbol") will be the same next time: at the usual pace.
+        soon = SOON if isinstance(err, Later) else RETRY_S - 5 if PASSING.search(str(err)) else None
+        if soon is not None:
+            _LAST[key] = now - REFETCH_S[base] + soon
     return rows
 
 
@@ -214,26 +280,55 @@ def candles(sym, tf, now=None, fetch=None, yahoo=None):
         except LookupError:
             pass
     ysym = sym if sym.startswith("^") else sym + ".NS"
-    df, _m = (yahoo or (lambda y, t: TF.yahoo(y, t, M.get_json)))(ysym, tf)
+    try:
+        df, _m = (yahoo or (lambda y, t: TF.yahoo(y, t, M.get_json)))(ysym, tf)
+    except LookupError:
+        raise                                        # there is no such stock
+    except Exception:
+        df = _stored(sym, tf)                        # no internet: the prices on this computer beat an empty chart
+        if df is None:
+            raise LookupError("No connection to the price service. Check the internet; the chart is tried again by itself.") from None
+        t = FR.tag("close")
+        return df, {"tag": t["tag"], "label": "Stored prices · no connection, trying again", "broker": None, "every": int(YAHOO_EVERY),
+                    "history": "stored", "retry": RETRY_S}
     tag = FR.tag("yahoo")
     out = {"tag": tag["tag"], "label": tag["label"], "broker": None, "every": int(YAHOO_EVERY), "history": "Yahoo"}
     why = _why_yahoo(base)
     if why:                                          # a broker is set up: say why this is not its chart, and look again
-        out.update(label=f"{tag['label']} · {why}", retry=RETRY_S)
+        out["label"] = f"{tag['label']} · {why[0]}"
+        if why[1]:
+            out["retry"] = RETRY_S
     return df, out
 
 
+def _stored(sym, tf):
+    """The candles kept for the scans, on the chart's timeframe, or None."""
+    from lab import charttf as TF
+    from ps import data as D
+    base = {"1m": "5m", "3m": "5m"}.get(tf) or BASE[tf]
+    df = D._load(sym, base)
+    if df is None or not len(df) or tf in ("1m", "3m"):
+        return None
+    df = df[["open", "high", "low", "close", "volume"]].tz_convert("UTC")
+    if tf in RULE:
+        return TF.resample(df, RULE[tf])
+    return _by_ist(df, "W-MON", label="left", closed="left") if tf == "1wk" else _by_ist(df, "MS") if tf == "1mo" else df
+
+
 def _why_yahoo(base):
-    """Why a chart is Yahoo's although a broker is chosen; None when none is (or it has no candles of this size)."""
+    """Why a chart is Yahoo's although a broker is chosen -> (words, worth asking again); None when none is chosen."""
     from lab import brokers as B
     from lab import prices as AN
     if not AN.enabled():
         return None
     b, state = B.ALL.get(AN.mode()), AN.STATUS.get("state")
-    if b is None or base not in b.history_tfs:
+    if b is None:
         return None
+    if base not in b.history_tfs:                    # it never will: say so, and do not keep asking
+        size = {"1d": "daily", "60m": "hourly", "5m": "5-minute", "1m": "1-minute"}[base]
+        return f"{b.name} gives apps no past {size + ' ' if b.history_tfs else ''}candles", False
     return {"login": f"log in to {b.name} for live candles", "live": f"waiting for {b.name} candles",
-            "error": f"{b.name} is not answering"}.get(state, f"connecting to {b.name}")
+            "error": f"{b.name} is not answering"}.get(state, f"connecting to {b.name}"), True
 
 
 _AGG = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}

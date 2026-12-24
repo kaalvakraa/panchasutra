@@ -5,8 +5,7 @@
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="/polish.css"><script src="/polish.js"></script>
+<link rel="stylesheet" href="/vendor/fonts/fonts.css"><link rel="stylesheet" href="/polish.css"><script src="/polish.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Panchasutra</title>
 <script>try { if (localStorage.getItem("ml-theme") === "dark") document.documentElement.classList.add("dark"); } catch (e) {}</script>
@@ -74,7 +73,7 @@ td.num{font-family:"JetBrains Mono",ui-monospace,monospace;text-align:right}
 <div id="disc">Scan and alert only: this app never places orders. Results are for study, not investment advice.</div>
 <nav id="tabs">
   <button data-tab="score" class="on">Top 10 score</button>
-  <button data-tab="intraday">Intraday (every 5 min)</button>
+  <button data-tab="intraday">Intraday</button>
   <button data-tab="eod">End of day</button>
   <button data-tab="filters">The 28 filters</button>
   <button data-tab="settings">Settings</button>
@@ -162,7 +161,7 @@ async function showScore() {
 
 async function showScan(kind) {
   const m = $("#main"), mine = ++SHOWN;
-  const label = kind === "eod" ? "End-of-day scan (daily filters, after the close)" : "Intraday scan (15-minute and 1-hour filters, every 5 minutes in market hours)";
+  const label = kind === "eod" ? "End-of-day scan (daily filters, after the close)" : "Intraday scan (15-minute and 1-hour filters, in market hours)";
   m.innerHTML = `<div class="bar"><b>${label}</b><span class="grow"></span><span class="mut small" id="scaninfo"></span>
      <button class="act primary" id="runnow">Run now</button></div><div id="scanbody"><div class="empty">Loading…</div></div>`;
   $("#runnow").onclick = async () => {

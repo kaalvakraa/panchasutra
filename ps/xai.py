@@ -497,7 +497,8 @@ def explain(sym, kind, top=6, wait=True):
     if hit and time.time() - hit[0] < 120:
         return hit[1]
     k = KINDS[kind]
-    fr = D.frames(sym, {k["frame"]}).get(k["frame"])
+    from . import live as LIVE
+    fr = D.frames(sym, {k["frame"]}, live_1m=LIVE.bars_1m(sym, final_only=True)).get(k["frame"])
     ft = feature_table(fr)
     if not len(ft):
         return None

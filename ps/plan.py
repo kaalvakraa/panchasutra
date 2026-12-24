@@ -7,14 +7,16 @@ intraday scan, daily bars for the end-of-day scan):
   short (bearish filters): sell below the signal bar's low; stop over its high; the same targets downwards
 
 The distance from entry to stop is kept between half and one and a half ATR(14), so a tiny bar does not give a stop
-that any noise hits, and a huge bar does not give a stop far away. Prices are rounded to the NSE tick (5 paise; 1 paisa
-under Rs 250). The quantity risks a set share of the paper-trading capital (1% of Rs 1,00,000 unless changed) and
+that any noise hits, and a huge bar does not give a stop far away. Prices are rounded to the NSE's price steps. A bar
+counts as finished only when prices up to its end are in: the stored candles and, with a broker, the live ones on top (the
+scan's own). The rewards are also given after a round trip's charges and slippage (ps/costs.py). The quantity risks a set share of the paper-trading capital (1% of Rs 1,00,000 unless changed) and
 never costs more than the capital. It is a starting point for paper trading, not advice."""
 import math
 import threading
 from collections import OrderedDict
 
 import numpy as np
+import pandas as pd
 
 from sm import market as M
 
@@ -25,8 +27,14 @@ _CACHE_MAX = 3000
 _LOCK = threading.Lock()
 
 
+# NSE circular NSE/CMTR/67133 (13 March 2025, in force since 15 April 2025): the step by the stock's price
+TICKS = ((1000, 0.05), (5000, 0.10), (10000, 0.50), (20000, 1.0))
+
+
 def tick(price):
-    return 0.01 if price < 250 else 0.05
+    if price < 250:
+        return 0.01
+    return next((step for top, step in TICKS if price <= top), 5.0)
 
 
 def _round(price, step, up):
@@ -57,23 +65,86 @@ def _stamp(sym, tf):
         return None
 
 
+def _with_live(stored, live_1m):
+    """Stored 5-minute candles with today's live ones. Where both have a candle, each may have seen only part of it (the
+    download came in the middle of it, the app opened late, a stock asked for once a minute): its high and low are the
+    widest of the two, and its close is the later one's."""
+    lv = D._resample(live_1m, "5min")
+    if stored is None or not len(stored):
+        return lv
+    both = stored.index.intersection(lv.index)
+    out = stored.copy()
+    if len(both):
+        out.loc[both, "high"] = np.maximum(stored.loc[both, "high"], lv.loc[both, "high"])
+        out.loc[both, "low"] = np.minimum(stored.loc[both, "low"], lv.loc[both, "low"])
+        if both[-1] == stored.index[-1]:                 # the newest stored candle may have been downloaded half-way
+            out.loc[both[-1], "close"] = lv.loc[both[-1], "close"]
+    return pd.concat([out, lv.loc[lv.index.difference(stored.index)]]).sort_index()
+
+
+def _seen_from_start(start, m5, live_from, stored):
+    """The first prices of a bar are in: the app was already open when it began, or the stored candles cover what came
+    before the first live price."""
+    if live_from is None or live_from <= start or live_from >= start + pd.Timedelta(minutes=15):
+        return True
+    need = pd.date_range(start, live_from.floor("5min"), freq="5min")      # the slot the app was opened in included
+    return stored is not None and all(t in stored[2] for t in need)
+
+
+def _whole(m15, m5, live_until, stored, live_from=None):
+    """The 15-minute bars without a last one whose prices are not all in. The clock alone does not tell: at 15:31 a file
+    downloaded at 15:20 holds five of the last bar's fifteen minutes."""
+    while len(m15):
+        end = D.bar_end(m15.index[-1], 15)
+        if not _seen_from_start(m15.index[-1], m5, live_from, stored):
+            m15 = m15.iloc[:-1]                         # the app was opened in the middle of it
+            continue
+        if m5.index[-1] >= end or (live_until is not None and live_until >= end):
+            break
+        # from the file alone: its last candle is there, downloaded late enough to be whole (Yahoo is 15 minutes behind)
+        if stored and stored[0] >= end - pd.Timedelta(minutes=5) and stored[1] >= end + pd.Timedelta(minutes=15):
+            break
+        m15 = m15.iloc[:-1]
+    return m15
+
+
+def _live(sym, today):
+    """(today's finished live 1-minute bars of a stock or None, the time up to which the live feed's prices are in)"""
+    from . import live as LIVE
+    t = LIVE.sealed_until()                              # first: the clock may move on before the candles are read
+    lv = LIVE.bars_1m(sym, final_only=True)
+    if lv is None or not len(lv) or lv.index[-1].date() != today:
+        return None, None
+    return lv, pd.Timestamp(t, unit="s", tz="UTC").tz_convert(M.IST) if t else None
+
+
 def _bars(sym, tf):
     """(high, low, close, ATR, bar time) of the latest finished bar: tf 'm15' or 'd'."""
     src = "5m" if tf == "m15" else "1d"
     now = M.now_ist()
-    key = (sym, tf, _stamp(sym, src), now.date(), (now.hour * 60 + now.minute) // 15)        # a candle finishes at each 15 minutes
+    lv, until = _live(sym, now.date()) if tf == "m15" else (None, None)
+    stamp = _stamp(sym, src)
+    key = (sym, tf, stamp, now.date(), (now.hour * 60 + now.minute) // 15,        # a candle finishes at each 15 minutes
+           until and until.floor("15min"), len(lv) and lv.index[-1].floor("5min") if lv is not None else None)
     with _LOCK:
         hit = _CACHE.get(key)
         if hit is not None:
             _CACHE.move_to_end(key)
             return hit
     df = D._load(sym, src)
+    try:                                     # the newest stored candle, and when the file was written
+        stored = (df.index[-1], pd.Timestamp(int(stamp[0]), unit="ns", tz="UTC").tz_convert(M.IST), df.index)
+    except (TypeError, ValueError, AttributeError, IndexError):
+        stored = None
+    if lv is not None:
+        df = _with_live(df.iloc[-1500:] if df is not None else None, lv)
     if df is None or len(df) < 3:
         return None
     if tf == "m15":
-        df = D.sealed(D._resample(df.iloc[-1500:], "15min"), 15, now)
-    elif now.hour * 60 + now.minute < 15 * 60 + 30 and df.index[-1].date() == now.date():
-        df = df.iloc[:-1]                      # today's candle is still forming
+        df = _whole(D.sealed(D._resample(df.iloc[-1500:], "15min"), 15, now), df, until, stored, lv.index[0] if lv is not None else None)
+    elif df.index[-1].date() == now.date() and (now.hour * 60 + now.minute < 15 * 60 + 30 or (
+            stored and stored[1].date() == now.date() and stored[1].hour * 60 + stored[1].minute < 15 * 60 + 30)):
+        df = df.iloc[:-1]                      # today's candle is still forming, or was when it was downloaded
     df = df.dropna(subset=["high", "low", "close"])
     if len(df) < 3:
         return None
@@ -131,6 +202,19 @@ def make(side, high, low, close, atr, capital=100000.0, risk_pct=1.0, max_positi
             "risk_budget": round(budget, 2), "capital": capital, "risk_of_capital_pct": risk_pct}
 
 
+def _costs(p, sym, tf):
+    """What the two targets are worth against the stop once a round trip's charges and slippage are paid."""
+    from . import costs as C
+    entry, risk = p["entry"], p["risk"]
+    qty = p.get("qty") or max(1, int(100000 // entry))
+    product = "delivery" if tf == "d" and p["side"] == "buy" else "intraday"
+    fees = C.charges(product, qty * entry, qty * entry)["total"] / qty
+    slip = entry * C.slippage_pct(sym)[0] / 100                 # on the entry and on a stop; a target fills at its price
+    loss = risk + fees + 2 * slip
+    net = [round((k * risk - fees - slip) / loss, 2) for k in (1.5, 3.0)]
+    return {"cost_per_share": round(fees + slip, 2), "rr_net": net[0], "rr2_net": net[1]}
+
+
 def basis(p, tf):
     bar = "15-minute bar" if tf == "m15" else "day"
     if p["side"] == "buy":
@@ -138,6 +222,18 @@ def basis(p, tf):
                 f"targets at 1.5 and 3 times the risk.")
     return (f"Sell below the last {bar}'s low; stop above its high (kept within 0.5 to 1.5 ATR); "
             f"targets at 1.5 and 3 times the risk.")
+
+
+def _age_note(bar, now):
+    """What to know about an intraday plan's candle when it is not the one that has just closed, or None."""
+    start = pd.Timestamp(bar).tz_localize(M.IST)
+    end, mins = D.bar_end(start, 15), now.hour * 60 + now.minute
+    if M.is_trading_day(now.date()) and 9 * 60 + 32 <= mins < 15 * 60 + 20:
+        if now - end > pd.Timedelta(minutes=20):
+            when = f"{end:%H:%M}" if end.date() == now.date() else f"{end.day} {end:%b}, {end:%H:%M}"
+            return f"Old levels: from the candle that closed at {when}. Newer prices for this stock are not in yet."
+        return None
+    return f"The session of {end.day} {end:%b} is over: these levels are for study, not for the next day."
 
 
 def for_symbol(sym, kind, bias, settings=None):
@@ -158,7 +254,13 @@ def for_symbol(sym, kind, bias, settings=None):
         p["qty_note"] = "Set your capital in Settings"
         p["risk_rupees"] = p["capital_needed"] = None
     if p:
+        try:
+            p.update(_costs(p, sym, tf))
+        except Exception:
+            pass                              # the plan stands without them
         p["bar"] = b["bar"]
         p["timeframe"] = "15m" if tf == "m15" else "1d"
         p["basis"] = basis(p, tf)
+        if tf == "m15":
+            p["bar_note"] = _age_note(b["bar"], M.now_ist())
     return p

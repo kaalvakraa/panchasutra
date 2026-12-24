@@ -6,6 +6,7 @@ scanner. That lasts a few milliseconds, so it is tried again for up to two secon
 import json
 import os
 import shutil
+import sqlite3
 import time
 
 WAIT = 2.0
@@ -44,6 +45,35 @@ def load(path, default):
             except OSError:
                 pass
             return default
+
+
+def _db_good(path):
+    c = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
+    try:
+        return c.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok"
+    except sqlite3.OperationalError as e:           # busy, or a write-ahead log to finish first: not damage
+        return "malformed" not in str(e) and "not a database" not in str(e)
+    except sqlite3.DatabaseError:
+        return False
+    finally:
+        c.close()
+
+
+def sound_db(path, backups=()):
+    """Before a SQLite file is opened for the first time: None when it is there and sound (or not there at all). A damaged one
+    is moved to <name>.damaged, and the newest sound one of `backups` takes its place; without one it starts empty.
+    Returns what was done, in words."""
+    if not path.exists() or not path.stat().st_size or _db_good(path):
+        return None
+    for end in ("", "-wal", "-shm"):
+        f = path.with_name(path.name + end)
+        if f.exists():
+            replace(f, path.with_name(path.name + ".damaged" + end))
+    for b in sorted(backups, key=lambda b: b.name, reverse=True):
+        if _db_good(b):
+            shutil.copy2(b, path)
+            return f"restored the copy {b.name}; the damaged file is kept as {path.name}.damaged"
+    return f"started a new one; the damaged file is kept as {path.name}.damaged"
 
 
 def write(path, text):

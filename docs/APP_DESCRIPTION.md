@@ -1,7 +1,7 @@
 # Panchasutra: complete application description
 
 Version: 0.3.0 (Setup 0.3.0.&lt;build&gt;, December 2026)
-Code: github.com/kaalvakraa/panchasutra, branch `panchasutra-v0.3`, pull request #3
+Code: github.com/kaalvakraa/panchasutra, branch `main`
 
 ## 1. What it is
 
@@ -75,8 +75,8 @@ Every broker's limits are in `ps/feed/limits.py`, each with its source address a
 
 | Broker | Stream | History | Run on a real account |
 |---|---|---|---|
-| Angel One | yes, up to 1,000 tokens per session | 1m, 5m, 1h, daily | stream: yes |
-| FYERS Standard (free) | 100 symbols, one connection; the app uses 95 | 1m, 5m, 1h, daily | no |
+| Angel One | yes, up to 1,000 tokens per session | 1m, 5m, 1h, daily | stream, in Market Lab only |
+| FYERS Standard (free) | 100 symbols, one connection; the app uses 95 | 1m, 5m, 1h, daily | yes |
 | FYERS Prime | 5,000 symbols | 1m, 5m, 1h, daily | no |
 | Upstox | 2 connections; 5,000 keys in LTPC mode | 1m, 5m, 1h, daily | no |
 | Zerodha Kite | 3 connections × 3,000 (paid Kite Connect plan) | 1m, 5m, 1h, daily | no |
@@ -87,7 +87,7 @@ Every broker's limits are in `ps/feed/limits.py`, each with its source address a
 | Groww | no (the feed's protocol is not published); polled only | 1m, 5m, 1h, daily | no |
 | Paytm Money | no; polled only | none | no |
 
-Only Angel One's stream has run on a real account; no other broker has. Every capability that has not is shown
+Only FYERS has run on a real account in Panchasutra (Angel One's stream did in Market Lab). Every capability that has not is shown
 with an "untested" badge in the app.
 
 **Stream pool.** Subscriptions are spread across all connected brokers, each connection filled to 95% of its cap
@@ -300,7 +300,7 @@ On made-up data (`docs/reports/performance_520.md`, `docs/reports/feed_soak.md`)
 
 ## 10. Testing
 
-- 705 engine tests and 44 app tests, analyzer clean. Tests never reach the network; a test that tries fails the run.
+- About 1,000 engine tests and 70 app tests, analyzer clean. Tests never reach the network; a test that tries fails the run.
 - Market replay, Chartink match (both directions), full-day soak, simulated live feed soak, look-ahead check, fault
   injection, self-healing benchmark, paper-only guard, clean install (Windows Server 2022 and 2025: install, first
   start, update, uninstall), automated clicks through every screen and the in-app stock window.
@@ -309,7 +309,7 @@ On made-up data (`docs/reports/performance_520.md`, `docs/reports/feed_soak.md`)
 
 **Not yet tested:**
 
-- Every broker's stream except Angel One's, IIFL included, on a real account; FYERS login, expiry and reconnects
+- Brokers other than FYERS (free plan) on a real account, IIFL included; FYERS login expiry and reconnects
   over a full live day; the stream pool's failover and the request budgets against real limits.
 - Smooth screens with 520 stocks ticking every second from a real broker (measured in the engine only).
 - Paper fills, the 15:15 cutoff and the 15:20 close on a live day with a broker.
@@ -323,7 +323,8 @@ On made-up data (`docs/reports/performance_520.md`, `docs/reports/feed_soak.md`)
 - Pine Script: no request.security, no drawings; unsupported lines are listed together.
 - Chartink paste reader: no Parabolic SAR, no fundamentals, no sums between indicators.
 - The 5-day model's edge is small: 0.37% per five days over the average stock on 755 unseen days (t 2.1).
-- The intraday model had no edge on unseen days (AUC 0.49) and is labelled Practice only.
+- The intraday model had no edge on unseen days (AUC 0.49) and is labelled Practice only. Most of the few intraday setups
+  recorded so far hit their stop.
 - Over four years of stored daily prices, the end-of-day filters' suggested plans lost about 0.09R a trade on average
   after charges, about 0.03R before them (`docs/reports/market_check.md`). The intraday filters have too
   little history to say.
@@ -361,7 +362,7 @@ distributed app; checking whether the "Panchasutra" screener author agrees to th
 **GitHub Actions minutes for the daily email:** most days the 17:47 run finds a trading day, scans in about 5 to 8
 minutes (the first run, which downloads two years of daily bars, about 15) and sends; the later three runs see that
 it went out and stop in under a minute. About 8 to 10 minutes a trading day, 2 to 3 a holiday or weekend: roughly
-200 to 260 minutes a month, inside a private repository's free 2,000. The installer and the tests no longer run on
+200 to 260 minutes a month, free for a public repository. The installer and the tests no longer run on
 every pull-request push.
 
 ## 12. New in v0.3

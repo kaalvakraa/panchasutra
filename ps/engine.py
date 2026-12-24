@@ -111,7 +111,8 @@ def check(frames, cond):
         rhs = rhs_raw * mult
         ok = OPS[op](lhs, rhs)
         m = f"{mult:g} x " if mult != 1 else ""
-        return {"ok": ok, "text": f"{describe(cond['field'])} {_num(lhs)} {op} {m}{rhs_txt} {_num(rhs)}",
+        shown = f"{rhs_txt} {_num(rhs)}" if isinstance(ref, str) or mult != 1 else rhs_txt          # "> 50", not "> 50 50.0"
+        return {"ok": ok, "text": f"{describe(cond['field'])} {_num(lhs)} {op} {m}{shown}",
                 "values": {"lhs": _num(lhs), "rhs": _num(rhs)}}
     except MissingData as e:
         return {"ok": None, "text": f"not enough data for {e}", "values": {}}

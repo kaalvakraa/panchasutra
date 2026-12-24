@@ -10,7 +10,7 @@ DOC = (ROOT / "docs" / "APP_DESCRIPTION.md").read_text(encoding="utf-8")
 def test_version_matches_the_installer_build():
     wf = (ROOT / ".github" / "workflows" / "windows-installer.yml").read_text()
     assert "Version: 0.3.0" in DOC
-    assert "--build-name 0.3.0" in wf and 'v="0.3.0.' in wf
+    assert "--build-name ${{ steps.ver.outputs.name }}" in wf and 'v="0.3.0.' in wf
 
 
 def test_the_installer_can_be_built_before_the_workflow_is_on_main():
@@ -28,8 +28,8 @@ def test_chartink_figures_match_the_measured_file():
 
 def test_f7_wording():
     assert "Every broker except" not in DOC
-    assert "Only Angel One's stream has run on a real account; no other broker has." in DOC
-    assert "only Angel One's stream has run on a real account; no other broker has" in (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "Only FYERS has run on a real account in Panchasutra" in DOC
+    assert "Only FYERS has run on a real account in Panchasutra" in (ROOT / "README.md").read_text(encoding="utf-8")
 
 
 def test_broker_limits_in_the_doc_match_the_limits_file():

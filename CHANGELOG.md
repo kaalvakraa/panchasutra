@@ -22,6 +22,44 @@
   scan ran; "Client is already closed" fixed (the app reconnects by itself).
 - The reasons behind a model's pick are worked out about 150 times faster, with the same numbers.
 
+### Checked for other people's computers
+- **Installer:** carries Microsoft's C++ runtime (the app could not start on a new PC without it), asks at uninstall whether your
+  data should go too, and needs 64-bit Windows 10 or 11.
+- **Nothing in the pages comes from other websites any more** (the chart library and the fonts did).
+- **A notice before first use,** a privacy page, "Report a problem" and "Look for a new version" in Settings > About.
+- **AI intraday picks read the live candles.** With a broker connected they showed the prices of when the app was opened as
+  signals. A reading older than ten minutes is no longer a signal.
+- **Paper trading:** no false profit when a stock opens past an order's stop; splits and bonuses change the trade instead of closing
+  it at a loss; the 15:20 close never uses an old price after the app was closed or the PC slept; a stop "at the cost of the trade"
+  covers all of its costs; a full disk leaves no trade on screen that was not saved.
+- **Unfinished days:** a daily candle stored before the close is never taken for the closing price, by the evening scan, the swing list,
+  the market condition or the signals' record. A missed evening scan is made up for the next morning.
+- **The day a split or bonus takes effect,** stored candles are put on the new scale before anything reads them, charts included.
+- **Damaged files** are set aside (paper trades come back from the day's copy) instead of stopping the app; a settings file another program
+  holds open is never written over with the defaults.
+- **A first start without internet** says so and downloads everything as soon as the connection is there; a scan of no stocks is never saved.
+  A chart without a connection shows the stored prices and tries again by itself.
+- **An end-of-day scan is filed under the day of its candles:** a weekend or morning scan no longer says "26 Dec close", counts the same
+  signals again, or keeps that day's own scan from running. An earlier scan shows the levels it had.
+- **Orders placed before the open fill at the opening price,** "Today" counts only what today added, and nothing is closed while the market is shut.
+- **Forms:** a mistyped stop is said, not dropped; a refused value keeps the box and what you typed; changing the target leaves a trailed stop
+  alone; a pasted Chartink clause is read before it is tried or saved; Enter in a search never opens an earlier result; Sell brings the
+  sell levels; the ticket shows the plan's own warnings.
+- **A plan is never made from a candle the app only partly saw** (opened in the middle of it, before the broker's candles are in).
+- **The Pine editor asks** before it throws away code that is not saved. Small windows keep room for the lists.
+- **Brokers:** a lost connection is retried in half a minute, not an hour; scans no longer wait minutes for the morning download; a login
+  works after "too many requests"; Upstox's half-hour and Angel One's hourly limits are kept; FYERS prices start before the open; 5paisa
+  uses its own limits; a wrong PC clock no longer stops live candles, and you are told about it.
+
+### Trade plans: the right candle, valid prices and the reward after costs
+- **The plan uses the last whole 15-minute candle.** With a broker connected it read only the candles saved when the app
+  opened, and it took a candle for finished by the clock alone: after 3:30 PM the levels came from 3:15 to 3:20. It now uses
+  the live candles the scan uses, waits until a candle's prices are all in, and shows which candle it is from.
+- **Reward to risk after costs** is shown next to 1.5 : 1 and 3 : 1, with a warning when the costs are larger than the edge.
+- **A setup that is over says so:** the price is already past the stop, or has already reached target 1. It read "0.06% to go".
+- **Prices on the NSE's price steps** (10 paise above ₹1,000, 50 paise above ₹5,000, and so on).
+- Signals recorded before this keep the levels they were recorded with.
+
 ### Lists that would not open, and Yahoo on a connected broker
 - **Every list, colour box and question inside the app opens:** trading system, exit, candle type, an indicator's source and
   line style, the trade plan's side, Market Lab's replay lists, "Delete all drawings?". A browser opens these as windows of

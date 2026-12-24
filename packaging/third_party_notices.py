@@ -31,7 +31,11 @@ MANUAL = [
      "The stock window's chart. Copyright (c) 2019 lihu. Bundled unchanged in web/vendor, with its LICENSE and NOTICE "
      "files; it includes parts of TradingView's Lightweight Charts, Copyright (c) 2019 TradingView, Inc."),
     ("TradingView Lightweight Charts 4.2.0", "Apache-2.0", "https://www.tradingview.com",
-     "Market Lab's own pages draw their charts with it, loaded from unpkg.com; it is not bundled."),
+     "Market Lab's own pages draw their charts with it. Copyright (c) 2024 TradingView, Inc. Bundled unchanged in web/vendor, "
+     "with its LICENSE file. Charts by TradingView Lightweight Charts(TM), https://www.tradingview.com/."),
+    ("Inter, JetBrains Mono and Barlow Condensed (fonts)", "OFL-1.1", "https://openfontlicense.org",
+     "The pages' fonts, bundled unchanged in web/vendor/fonts with their licences. Copyright (c) 2016 The Inter Project "
+     "Authors, 2020 The JetBrains Mono Project Authors, 2017 The Barlow Project Authors."),
     ("Wikipedia", "CC BY-SA 4.0", "https://en.wikipedia.org/wiki/Wikipedia:Text_of_the_Creative_Commons_Attribution-ShareAlike_4.0_International_License",
      "Research notes show a short company summary fetched from Wikipedia at the time you open them. That text is "
      "Wikipedia's, by its contributors, under CC BY-SA 4.0; the note links to the article it came from."),
@@ -40,6 +44,12 @@ MANUAL = [
      "SDK (GPL-3.0) and OpenAlgo (AGPL-3.0) were read to understand the wire format only; none of their code is included."),
     ("Python", "PSF License", "https://docs.python.org/3/license.html",
      "The engine runs on CPython, bundled by PyInstaller."),
+    ("Libraries inside Python and the app", "see each", "https://docs.python.org/3/license.html",
+     "OpenSSL 3 (Apache-2.0), SQLite (public domain), libffi (MIT), bzip2 (bzip2 licence), XZ Utils liblzma (0BSD), zlib (zlib "
+     "licence), Expat (MIT). Their notices are part of Python's licence, printed below."),
+    ("Microsoft Visual C++ runtime and WebView2 loader", "Microsoft licence terms", "https://learn.microsoft.com/visualstudio/releases/2022/redistribution",
+     "msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll and WebView2Loader.dll, shipped unchanged as Microsoft allows. "
+     "Copyright (c) Microsoft Corporation."),
     ("PyInstaller bootloader", "GPL-2.0 with the bootloader exception", "https://pyinstaller.org/en/stable/license.html",
      "The engine's .exe is built with PyInstaller. Its bootloader exception allows shipping the result under any licence."),
     ("Inno Setup", "Inno Setup License", "https://jrsoftware.org/files/is/license.txt", "The installer is built with Inno Setup."),
@@ -249,6 +259,29 @@ def flutter_deps():
     return rows
 
 
+def licence_texts():
+    """[(what, text)]: the full licence of Python and of each Python package in the engine (PyInstaller leaves them out)."""
+    out = []
+    for f in (Path(sys.base_prefix) / "LICENSE.txt", Path(sys.base_prefix) / "LICENSE",
+              Path(os.__file__).parent / "LICENSE.txt"):
+        if f.exists():
+            out.append(("Python " + sys.version.split()[0], f.read_text(encoding="utf-8", errors="replace").strip()))
+            break
+    for name, ver, _, _ in python_deps():
+        try:
+            files = metadata.distribution(name).files or []
+        except metadata.PackageNotFoundError:
+            continue
+        for f in sorted((f for f in files if re.match(r"(LICEN[CS]E|COPYING|NOTICE)", f.name, re.I)), key=str):
+            try:
+                t = Path(f.locate()).read_text(encoding="utf-8", errors="replace").strip()
+            except OSError:
+                continue
+            if t and all(t != x for _, x in out):
+                out.append((f"{name} {ver}: {f.name}", t))
+    return out
+
+
 def build():
     py, fl = python_deps(), flutter_deps()
     bad = [r for r in py if re.search(r"\bA?GPL", r[2]) and "LGPL" not in r[2]] + \
@@ -256,8 +289,8 @@ def build():
     lines = ["Panchasutra: third-party notices", "=" * 32, "",
              "Panchasutra is MIT-licensed (see LICENSE). It includes or credits the works below. Python and Flutter",
              "packages are listed by a script (packaging/third_party_notices.py) from what the build actually uses;",
-             "each package's full licence text ships inside the package and, for Flutter packages, under About >",
-             "Licences in the app.", ""]
+             "the Python packages' licences are printed in full at the end; those of the Flutter packages are in the app",
+             "under Settings > About > App licences.", ""]
     lines += ["Credited works", "-" * 14]
     for name, lic, url, note in MANUAL:
         lines += [f"{name}", f"  Licence: {lic}", f"  {url}", f"  {note}", ""]
@@ -269,6 +302,8 @@ def build():
         lines.append(f"{name} {ver}: {lic}")
     lines += ["", "Packages used only to build or test (not shipped)", "-" * 49,
               "PyInstaller, pytest, flutter_test, integration_test and their dependencies.", ""]
+    for what, t in licence_texts():
+        lines += ["=" * 80, what, "=" * 80, t, ""]
     return "\n".join(lines), bad
 
 

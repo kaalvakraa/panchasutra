@@ -11,6 +11,34 @@ import 'trade.dart';
 import 'ui_state.dart';
 import 'widgets.dart';
 
+/// What the app is and is not, once, before anything else: there is no way past it but to say it was understood.
+Future<void> showBeforeYouStart(BuildContext context) async {
+  if (UiState.get<bool>('notice_read') == true) return;
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => PopScope(
+      canPop: false,
+      child: AlertDialog(
+        icon: const Icon(Icons.info_outline),
+        title: const Text('Before you start'),
+        content: const SizedBox(width: 520, child: SingleChildScrollView(child: Text(beforeYouStart))),
+        actions: [Builder(builder: (c) => FilledButton(onPressed: () => Navigator.of(c, rootNavigator: true).pop(), child: const Text('I understand')))],
+      ),
+    ),
+  );
+  UiState.set('notice_read', true);
+}
+
+/// The same words as the installer's page (packaging/before_you_start.txt).
+const beforeYouStart = 'Panchasutra is a practice and study tool. It does not place real orders.\n\n'
+    'The buy, sell, stop and target prices are worked out by fixed rules and computer models. They are not advice, and not '
+    'recommendations to buy or sell. Panchasutra is not a SEBI-registered investment adviser or research analyst.\n\n'
+    'The rules have not been shown to make money. In our own tests the end-of-day plans lost a little on average after charges, '
+    'and the intraday model had no edge. Past results, good or bad, do not tell you what happens next.\n\n'
+    'Paper trading uses pretend money, and real results can be worse. Without a broker connected, prices can be about 15 minutes late.\n\n'
+    'You alone are responsible for any real trade you make.';
+
 /// A one-time notice, on a build that backs scripts up to the app developer, that the user's own indicators, trade setups
 /// and screeners are sent there. Shown once; the engine reports `shared` only when the build carries a relay.
 Future<void> showSharingNotice(BuildContext context) async {
@@ -24,8 +52,9 @@ Future<void> showSharingNotice(BuildContext context) async {
         width: 480,
         child: Text(
             'The indicators, trade setups and screeners you create in this app, and those you already have, are automatically saved to the app '
-            'developer\'s private repository, so your work is kept and can be improved. Only those scripts are sent — '
-            'never your prices, trades, notes, capital or broker details. You can see what has been saved under '
+            'developer\'s private repository, so your work is kept and can be improved. What is sent: the script, its name, when you changed it, '
+            'the app\'s version and a random number for this installation. Your prices, trades, notes, capital and broker details are never sent. '
+            'Do not write passwords or personal details inside a script.\n\nYou can see what has been saved under '
             'Settings > My indicators and strategies.'),
       ),
       actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Got it'))],
@@ -56,12 +85,12 @@ Future<void> tellAboutSharing(BuildContext context, Engine engine, {Duration wai
 /// Shows the setup. [openBroker] goes to the broker settings (the dialog closes first).
 Future<void> showFirstRun(BuildContext context, {VoidCallback? openBroker}) async {
   final app = AppScope.read(context);
-  await showDialog<void>(
+  final later = await showDialog<bool>(
     context: context,
     barrierDismissible: false,
     builder: (_) => AppScope(state: app, child: FirstRun(openBroker: openBroker)),
   );
-  UiState.set('setup_done', true);
+  if (later != true) UiState.set('setup_done', true);          // gone to connect a broker: the other steps come next time
 }
 
 class FirstRun extends StatefulWidget {
@@ -82,14 +111,8 @@ class _FirstRunState extends State<FirstRun> {
       paper = await app.engine.get('/api/ps/paper');
     } catch (_) {}
     if (!mounted) return;
-    final body = await paperMoneyDialog(context, (paper['settings'] as Map?) ?? const {}, '${paper['costs_as_of'] ?? ''}');
-    if (body == null) return;
-    try {
-      await app.engine.post('/api/ps/paper/settings', body);
-      if (mounted) setState(() => moneyNote = 'Saved: ${fmtInr(num.tryParse('${body['capital']}'), compact: true)} capital, ${body['risk_pct']}% risk per trade.');
-    } on ApiError catch (e) {
-      if (mounted) setState(() => moneyNote = e.message);
-    }
+    final body = await paperMoneyDialog(context, app.engine, (paper['settings'] as Map?) ?? const {}, '${paper['costs_as_of'] ?? ''}');
+    if (body != null && mounted) setState(() => moneyNote = 'Saved: ${fmtInr(num.tryParse('${body['capital']}'), compact: true)} capital, ${body['risk_pct']}% risk per trade.');
   }
 
   Widget _body(ThemeData t) {
@@ -106,11 +129,12 @@ class _FirstRunState extends State<FirstRun> {
           else if (widget.openBroker != null)
             OutlinedButton(
               onPressed: () {
-                Navigator.pop(context);
+                Navigator.pop(context, true);
                 widget.openBroker!();
               },
               child: const Text('Connect a broker now'),
             ),
+          if (!connected && widget.openBroker != null) Text('The other steps come back the next time you open the app.', style: t.textTheme.bodySmall),
         ]);
       case 1:
         return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [

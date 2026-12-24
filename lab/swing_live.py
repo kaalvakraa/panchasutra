@@ -2,6 +2,7 @@
 positions, refreshed after each close; plus the research summary for the Lab panel."""
 import json
 import time
+from datetime import datetime
 
 import numpy as np
 import pandas as pd
@@ -28,9 +29,17 @@ EXIT_NAMES = {"smart": "Smart trailing stop", "trail3": "3-ATR trailing stop", "
               "time5": "5 days", "time10": "10 days", "mr5": "close above 5 SMA"}
 
 
+def _whole(p, now):
+    """The file was written after today's closing prices came out, or not today (nothing of today is in it)."""
+    at = datetime.fromtimestamp(p.stat().st_mtime, M.IST)
+    return at.date() != now.date() or at.hour * 60 + at.minute >= 15 * 60 + 45
+
+
 def _load(sym):
     p = B.path(sym, "1d")
-    if not p.exists() or time.time() - p.stat().st_mtime > 18 * 3600:
+    now = M.now_ist()
+    out = now.hour * 60 + now.minute >= 15 * 60 + 45             # today's closing prices are out
+    if not p.exists() or time.time() - p.stat().st_mtime > 18 * 3600 or (out and not _whole(p, now)):
         try:
             B.save(sym, "1d", B.download(sym, "1d"))
         except Exception:
@@ -39,7 +48,10 @@ def _load(sym):
     if d is None:
         return None
     d = d[d.volume > 0]
-    return d[~d.index.duplicated(keep="last")]
+    d = d[~d.index.duplicated(keep="last")]
+    if len(d) and d.index[-1].date() == now.date() and not (out and _whole(p, now)):
+        d = d.iloc[:-1]                      # today's candle is not finished: the rules read closing prices
+    return d
 
 
 def setup_state(f):

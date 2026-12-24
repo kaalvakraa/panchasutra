@@ -106,6 +106,7 @@ class _ModelsScreenState extends State<ModelsScreen> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       ScreenHeader(
           title: 'AI models',
+          signals: true,
           icon: Icons.psychology_outlined,
           info: day
               ? 'Reads the last closed 5-minute candle of the F&O stocks. Paper trades only.'
@@ -194,12 +195,13 @@ class _Record extends StatelessWidget {
           padding: const EdgeInsets.all(Gap.lg),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Wrap(spacing: Gap.sm, runSpacing: Gap.xs, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              Icon(good ? Icons.verified_outlined : Icons.science_outlined, size: 18, color: color),
+              Icon(Icons.science_outlined, size: 18, color: color),
               Text(head, style: t.textTheme.titleMedium?.copyWith(color: color)),
               if (m?['trained'] != null) Text('Trained ${fmtWhen(m!['trained'])}', style: t.textTheme.bodySmall),
             ]),
             const SizedBox(height: Gap.xs),
             Text(body, style: t.textTheme.bodyMedium),
+            if (m != null) Text('Past test results do not predict future returns.', style: t.textTheme.bodySmall),
             if (day && m != null) ...[
               const SizedBox(height: Gap.md),
               Wrap(spacing: Gap.sm, runSpacing: Gap.sm, children: [

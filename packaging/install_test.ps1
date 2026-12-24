@@ -38,7 +38,7 @@ function StopApp($p) {
 Step 'Clean install of the older version'
 if (Test-Path $app) { throw "$app already exists on a clean machine" }
 Install $Old
-foreach ($f in 'Panchasutra.exe', 'engine\panchasutra-engine.exe', 'unins000.exe') { if (-not (Test-Path "$app\$f")) { throw "missing after install: $f" } }
+foreach ($f in 'Panchasutra.exe', 'engine\panchasutra-engine.exe', 'unins000.exe', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') { if (-not (Test-Path "$app\$f")) { throw "missing after install: $f" } }
 if ((Version) -ne '0.0.1') { throw "installed version is $(Version), expected 0.0.1" }
 if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Panchasutra\Panchasutra.lnk")) { throw 'no Start menu shortcut' }
 "installed $(Version) in $app"

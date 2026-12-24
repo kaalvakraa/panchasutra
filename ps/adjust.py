@@ -215,6 +215,7 @@ def save(sym, tf, df, source="yahoo"):
     old, df = B.tidy(B.read(p), tf), B.tidy(df, tf)
     factor = ex = None
     if old is not None and len(old):
+        df = on_scale(sym, old, df)
         old, factor, ex = reconcile(old, df)
         merged = pd.concat([old, df])
         merged = merged[~merged.index.duplicated(keep="last")].sort_index()
@@ -230,3 +231,98 @@ def save(sym, tf, df, source="yahoo"):
     if tf == "1d" and (factor is not None or recent(sym, days=10)):
         align(sym)
     return factor
+
+
+_MORNING = {"day": None, "seen": set()}
+_MORNING_LOCK = threading.Lock()
+
+
+def last_session(today):
+    """The trading day before `today`."""
+    d = today
+    for _ in range(12):
+        d -= pd.Timedelta(days=1).to_pytimedelta()
+        if M.is_trading_day(d):
+            break
+    return d
+
+
+def on_scale(sym, old, new):
+    """A new download that still has the prices of before a split already recorded (the source has not adjusted its history
+    yet, or never does): its days before the ex-date are put on the stored scale, so it cannot undo what was corrected."""
+    if old is None or new is None or not len(old) or not len(new):
+        return new
+    for r in _read():
+        if r["symbol"] != sym:
+            continue
+        n, o = _ist(new), _ist(old)
+        ex = pd.Timestamp(r["ex_date"]).tz_localize(M.IST)
+        f = float(r["factor"])
+        both = o.index[o.index < ex].intersection(n.index)
+        if not len(both) or 1 / 1.2 < f < 1.2:
+            continue
+        x = (n.loc[both, "close"].astype(float) / o.loc[both, "close"].astype(float)).median()
+        if abs(x * f - 1) > 0.035:
+            continue
+        new = new.copy()
+        before = n.index < ex
+        new.loc[before, PRICE] = new.loc[before, PRICE].astype(float) * f
+        if "volume" in new:
+            new.loc[before, "volume"] = new.loc[before, "volume"].astype(float) / f
+    return new
+
+
+def morning(syms=None, log=print, hub=None, today=None):
+    """The morning a split or bonus takes effect. The broker's "previous close" is already on the new scale and the stored
+    candles are not, so every live reading would see a crash. Each stock is checked once a day, when the broker has
+    sent its previous close; the stored candles are then put on the new scale and the change recorded. Only the broker's
+    own figure counts: a price that merely fell is never taken for a split. Returns the stocks changed."""
+    from . import data as D
+    if hub is None:
+        from lab import prices as AN
+        hub = AN.HUB
+    today = today or M.now_ist().date()
+    with _MORNING_LOCK:                              # the scan and the paper trades both ask
+        return _morning(syms, log, hub, today, D)
+
+
+def _morning(syms, log, hub, today, D):
+    if _MORNING["day"] != today:
+        _MORNING.update(day=today, seen=set())
+    changed, before = [], last_session(today)
+    for sym in list(syms if syms is not None else hub):
+        if sym in _MORNING["seen"]:
+            continue
+        k = hub.get(sym) or {}
+        prev, ltp, at = k.get("prev"), k.get("ltp"), k.get("rt")
+        if not prev or not ltp or not at or pd.Timestamp(at, unit="s", tz="UTC").tz_convert(M.IST).date() != today:
+            continue
+        d = D._load(sym, "1d")
+        if d is None or not len(d):
+            continue
+        d = d[[t.date() < today for t in d.index]]
+        # yesterday's finished close or nothing: against an older one, or one stored while the market traded, an ordinary fall
+        # of a fifth looks like a bonus issue
+        if not len(d) or d.index[-1].date() != before or not D.whole_day(sym, "1d", before):
+            continue
+        _MORNING["seen"].add(sym)
+        f = float(prev) / float(d["close"].iloc[-1])
+        if 1 / 1.2 < f < 1.2 or not split_like(f) or not 0.6 < float(ltp) / float(prev) < 1.6:
+            continue
+        x = 1 / f if f < 1 else f
+        r = min(RATIOS, key=lambda q: abs(x / q - 1))
+        f = 1 / r if f < 1 else float(r)
+        done = [tf for tf in ("1d", "60m", "5m") if rescale(sym, tf, today, f)]
+        record(sym, today, f, "broker's previous close", done)
+        changed.append(sym)
+        log(f"panchasutra: {sym} trades on a new scale from today (split or bonus, factor {f:.4g}): its stored candles were rescaled")
+    return changed
+
+
+def factor_since(sym, day, tf="1d", today=None):
+    """What a price of `day` must be multiplied by to compare with the stored `tf` candles now (1.0: no split since)."""
+    f, day = 1.0, str(day)[:10]
+    for r in _read():
+        if r["symbol"] == sym and r["ex_date"] > day and (today is None or r["ex_date"] <= str(today)) and tf in r.get("timeframes", []):
+            f *= float(r["factor"])
+    return f

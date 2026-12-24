@@ -1,5 +1,16 @@
 # Panchasutra: the 28 Panchasutra screeners as a desktop scanner, built on Market Lab
 
+A Windows app for studying NSE stocks and practising with pretend money.
+
+> **Not advice.** Panchasutra never places real orders. Its buy, sell, stop and target prices come from fixed rules and
+> computer models; they are not recommendations, and Panchasutra is not a SEBI-registered investment adviser or research
+> analyst. The rules have **not been shown to make money**: in our tests the end-of-day plans lost a little on average after
+> charges, the intraday model had no edge, and most of the few intraday setups recorded so far hit their stop.
+
+**Start here:** [install](#install-on-windows) · [is the download safe?](#check-the-download) · [connect a broker](#how-to-connect-in-four-steps)
+(optional: without one, prices can be about 15 minutes late) · [what leaves your computer](PRIVACY.md) ·
+[report a problem](https://github.com/kaalvakraa/panchasutra/issues) (never post broker keys or login codes)
+
 Panchasutra checks NSE stocks against the 28 "panchasutra" screeners from Chartink, on your own computer:
 
 - **Intraday scan every 5 minutes** (09:20 to 15:30 IST) for the 15-minute and 1-hour filters. With your broker
@@ -39,22 +50,33 @@ The full description of version 0.3.0 is in [docs/APP_DESCRIPTION.md](docs/APP_D
 Every scan is kept in a local SQLite file (`data/ps/panchasutra.db`), so any result can be looked at again.
 
 ### Check the download
-The installer is not code-signed yet, so Windows SmartScreen may warn "unknown publisher". Each build publishes
-the installer's SHA-256 next to it (`Panchasutra-Setup-<version>.exe.sha256`, and in the workflow summary). To
-check your copy, run in PowerShell: `Get-FileHash .\Panchasutra-Setup-<version>.exe -Algorithm SHA256` and compare.
+The installer is not signed, so Windows shows "Windows protected your PC". Download it only from this repository. First
+compare the checksum: in PowerShell run `Get-FileHash .\Panchasutra-Setup-<version>.exe -Algorithm SHA256` and compare with
+the `.sha256` file (capital or small letters do not matter). If it is the same, click **More info**, then **Run anyway**. If it
+differs, delete the file. If Smart App Control is on in Windows 11, it may block the app with no way to continue; do not switch
+it off just for this app.
 
 ### Install on Windows
-Download `Panchasutra-Setup-<version>.exe` from the repository's **Releases** page (or from the
-**Windows installer** workflow run's artifacts under **Actions**) and run it. It installs for your user only (no
-admin rights) and keeps its data in `%LOCALAPPDATA%\Panchasutra\data`. The first start downloads about five
-years of daily and six months of hourly history, which takes a while; the screen shows the progress.
+You need 64-bit Windows 10 or 11. Download `Panchasutra-Setup-<version>.exe` from the repository's **Releases** page (or from
+the **Windows installer** workflow run's artifacts under **Actions**) and run it. It installs for your user only (no admin
+rights) and keeps its data in `%LOCALAPPDATA%\Panchasutra\data`. The first start downloads about five years of daily and six
+months of hourly history, which takes a while; the screen shows the progress.
+
+The app does not update itself: install a newer version over the old one, and your data is kept. Uninstalling asks whether to
+delete your data as well. To remove only broker keys, use **Delete my keys** in the broker's panel, and delete the API app on
+your broker's website.
+
+### Publish a release (for the maintainer)
+Merge to `main`, wait for its checks, then `git tag v0.3.1` and `git push origin v0.3.1` (use a number above 0.3.0: test builds
+are 0.3.0.N). The workflow builds, installs, updates and clicks through the app, then makes a **draft** release. Read it and
+press Publish.
 
 ### Run from source
 ```
 pip install -r requirements.txt
 python engine.py                         # the scanner on its own (no window), at http://127.0.0.1:8810
 python app.py                            # or the full Market Lab server; open http://localhost:8810/panchasutra.html
-python -m pytest -q tests                # all tests (about 780, a few minutes; none touch the network)
+python -m pytest -q tests                # all tests (about 1,000, a few minutes; none touch the network)
 ```
 
 ### Tests
@@ -239,7 +261,7 @@ the app: Market Lab's own window (`web/stock.html`, the same page in a browser).
   it; the text in the PDF is part of the page picture.
 
 ### Pine Script indicators
-Your indicators are written in **Pine Script version 5**, the language of TradingView, and run by the engine's own
+The app runs many **Pine Script version 5** scripts (Pine Script and TradingView are trademarks of TradingView, Inc.; this app is independent of them). They are run by the engine's own
 interpreter (`ps/pine.py`, written for this app; no TradingView code or service is used), bar by bar as Pine does:
 `indicator()`, `input.*`, `var`, `if` / `for` / `while`, your own functions, history `x[1]`, `plot`, `plotshape`,
 `plotchar`, `hline`, `bgcolor`, `barcolor`, and `ta.sma ema rma wma vwma hma rsi atr stdev highest lowest change roc
@@ -370,11 +392,11 @@ screen says so. Each stock in the results carries a **live stream** or **polled*
 
 | Broker | Live stream (the app fills 95% of a cap) | History download (past days, and today's earlier candles) | Run with a real account |
 |---|---|---|---|
-| Angel One | Up to 1,000 stocks a session | 1, 5, 60-minute and daily | Stream yes; history not yet |
+| Angel One | Up to 1,000 stocks a session | 1, 5, 60-minute and daily | Stream, in Market Lab only |
 | Zerodha | 3 connections × 3,000 (paid Kite Connect plan) | 1, 5, 60-minute and daily (same plan) | Not yet |
 | Upstox | 2 connections, 5,000 keys in last-price mode | 1, 5, 60-minute and daily | Not yet |
 | Dhan | 5 × 5,000 (paid Data API plan); not tick-by-tick | 1, 5, 60-minute and daily (same plan) | Not yet |
-| FYERS | 100 stocks on the free plan (the app uses 95), 5,000 on Prime; the rest polled inside the request budget | 1, 5, 60-minute and daily | Not yet |
+| FYERS | 100 stocks on the free plan (the app uses 95), 5,000 on Prime; the rest polled inside the request budget | 1, 5, 60-minute and daily | Yes, on the free plan |
 | IIFL Capital | Yes, over MQTT (needs a static IP registered with IIFL) | 1, 5, 60-minute and daily | Not yet |
 | Kotak Neo | 200 per request; total not published, so 200 | None in Kotak's API | Not yet |
 | 5paisa, mStock | Caps not published, so 500 | 1, 5, 60-minute and daily | Not yet |
@@ -382,7 +404,7 @@ screen says so. Each stock in the results carries a **live stream** or **polled*
 | Groww | None (the feed's protocol is not published): polled | 1, 5, 60-minute and daily | Not yet |
 | Paytm Money | None: polled | None | Not yet |
 
-Only Angel One's stream has run on a real account; no other broker has. Each untested capability carries an
+Only FYERS has run on a real account in Panchasutra (Angel One's stream did in Market Lab). Each untested capability carries an
 "untested" badge in the app. Every limit, with its source and the date it was checked, is in `ps/feed/limits.py`.
 
 **Which stocks stream.** The stream pool spreads stocks across every connected broker: first stocks with open
@@ -493,12 +515,12 @@ At the very top of the dashboard you choose where prices come from: **Free data*
 
 | Broker | API cost | Price speed | Login | Tested with a real account |
 |---|---|---|---|---|
-| **Angel One** | Free | Every tick, live | Automatic | Yes |
+| **Angel One** | Free | Every tick, live | Automatic | In Market Lab only |
 | **Zerodha** | ₹500 a month (Kite Connect plan; the free Personal plan has no market data) | Every tick, live | Once a day, on the broker’s own page | Not yet |
 | **Upstox** | Free | About every 2 seconds | Automatic | Not yet |
 | **Dhan** | ₹499 a month (Data APIs plan; the trading API alone has no prices) | Every tick, live | Automatic | Not yet |
 | **Groww** | ₹499 a month + tax | About every 3 to 5 seconds | Automatic | Not yet |
-| **FYERS** | Free (Prime is faster) | About once a minute on the free plan, every second or two on Prime | Once a day, on the broker’s own page | Not yet |
+| **FYERS** | Free (Prime is faster) | About once a minute on the free plan, every second or two on Prime | Once a day, on the broker’s own page | Yes (free plan) |
 | **Kotak Neo** | Free | About every 8 to 12 seconds | Automatic | Not yet |
 | **5paisa** | Free | Live, pushed by the broker | Automatic | Not yet |
 | **mStock (Mirae Asset)** | Free | Every tick, live | Automatic | Not yet |
@@ -509,7 +531,7 @@ At the very top of the dashboard you choose where prices come from: **Free data*
 
 Costs were checked in December 2026; brokers change them, so look at your broker's page before you pay for anything.
 
-**About "Tested":** only Angel One's stream has run on a real account; no other broker has. The other connections are built from each broker's official documentation and checked with recorded or made-up data. If yours works, or does not, please [open an issue](https://github.com/heysanjeevv/market-lab/issues) with the message shown in the app. **Never paste your keys in an issue.**
+**About "Tested":** only FYERS (free plan) has run on a real account in Panchasutra: login, live stream and past candles. Angel One's stream ran on one in Market Lab, which this app is built on. The other connections are built from each broker's official documentation and checked with recorded or made-up data: expect problems. If yours works, or does not, please [tell us](https://github.com/kaalvakraa/panchasutra/issues) with the message shown in the app. **Never paste your keys or login codes there.**
 
 **Brokers that ask for a login every day:** Zerodha, FYERS, Shoonya, Flattrade and Paytm Money end the session each day; that is their rule. Press the blue **Log in** button at the top, log in on the broker's own page, and you come back to Market Lab. If the browser does not come back by itself, copy the address it shows and paste it in the box in the panel.
 

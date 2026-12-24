@@ -27,17 +27,17 @@ LIMITS = {
     "angel": {
         # The SmartAPI team's forum answer: "maximum 3 parallel sessions are allowed and 1000 token as well". It does not say
         # whether 1000 is per session or per client code, so the app opens one session and streams at most 1000.
-        "default": dict(stream_symbols=1000, connections=1, per_connection=1000, rest_per_s=3, rest_per_min=180, rest_per_day=100000,
+        "default": dict(stream_symbols=1000, connections=1, per_connection=1000, rest_per_s=3, rest_per_min=180, rest_per_day=100000, rest_long=(5000, 3600),
                         quote_batch=50, verified=False,
                         source="https://smartapi.angelone.in/smartapi/forum/post/16121",
                         note="1000 tokens; up to 3 sessions per client code. Per-session or per-user is not stated, so one session is used."),
     },
     "upstox": {
         "default": dict(stream_symbols=5000, connections=2, per_connection=5000, mode_caps={"ltpc": 5000, "full": 2000,
-                        "ltpc+full": (2000, 1500)}, rest_per_s=25, rest_per_min=250, rest_per_day=100000, quote_batch=500, verified=True,
+                        "ltpc+full": (2000, 1500)}, rest_per_s=25, rest_per_min=250, rest_per_day=100000, rest_long=(2000, 1800), quote_batch=500, verified=True,
                         source="https://upstox.com/developer/api-documentation/v3/get-market-data-feed",
                         note="LTPC alone 5,000 keys; combined with other modes 2,000. Full alone 2,000, combined 1,500. Plus: 5 connections."),
-        "plus": dict(stream_symbols=5000, connections=5, per_connection=5000, rest_per_s=25, rest_per_min=250, rest_per_day=100000,
+        "plus": dict(stream_symbols=5000, connections=5, per_connection=5000, rest_per_s=25, rest_per_min=250, rest_per_day=100000, rest_long=(2000, 1800),
                      quote_batch=500, verified=True, source="https://upstox.com/developer/api-documentation/v3/get-market-data-feed"),
     },
     "zerodha": {
@@ -73,7 +73,7 @@ LIMITS = {
                         note="About 6,000 topics per client and at most 1,024 per SUBSCRIBE (sent in batches of 150). Quotes and history "
                              "reported at about 10 requests a second each; paced at 8. Calls from an IP that is not registered are refused."),
     },
-    "5paisa": {"default": dict(stream_symbols=500, connections=1, per_connection=500, rest_per_s=1, rest_per_min=60, rest_per_day=20000,
+    "fivepaisa": {"default": dict(stream_symbols=500, connections=1, per_connection=500, rest_per_s=1, rest_per_min=60, rest_per_day=20000,
                                quote_batch=50, verified=False, source="https://www.5paisa.com/developerapi", note="Stream cap not published; 500 used.")},
     "mstock": {"default": dict(stream_symbols=500, connections=1, per_connection=500, rest_per_s=1, rest_per_min=60, rest_per_day=20000,
                                quote_batch=50, verified=False, source="https://tradingapi.mstock.com/", note="Stream cap not published; 500 used.")},

@@ -1,8 +1,14 @@
 // About: version, build fingerprints and licences (F18).
+import 'dart:io' show Platform;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../first_run.dart' show beforeYouStart;
+import '../widgets.dart' show openLink;
+
+const projectPage = 'https://github.com/kaalvakraa/panchasutra';
 
 class AboutCard extends StatefulWidget {
   const AboutCard({super.key, required this.engine, required this.dataDir});
@@ -40,18 +46,43 @@ class _AboutCardState extends State<AboutCard> {
     return c.isEmpty ? v : '$v ($c)';
   }
 
-  Future<void> _notices() async {
+  Future<void> _notices({bool privacy = false}) async {
     String text;
     try {
-      text = '${(await widget.engine.get('/api/ps/notices'))['text']}';
+      text = '${(await widget.engine.get(privacy ? '/api/ps/privacy' : '/api/ps/notices'))['text']}';
     } catch (e) {
-      text = 'Could not read the notices: $e';
+      text = 'Could not read it: $e';
     }
     if (!mounted) return;
+    await _show(privacy ? 'Privacy' : 'Third-party notices', text);
+  }
+
+  Future<void> _report() async {
+    final details = 'Panchasutra $_version\nWindows: ${Platform.operatingSystemVersion}';
     await showDialog<void>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Third-party notices'),
+        title: const Text('Report a problem'),
+        content: SizedBox(
+          width: 520,
+          child: SelectableText('Say what you did, what you expected and what happened; a picture helps.\n\n'
+              'Reports are public. If you add engine.log (in ${widget.dataDir}), read it first: it can hold stock names and your Windows user name. '
+              'Never send settings.json, broker keys or login codes.\n\n$details'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Clipboard.setData(ClipboardData(text: details)), child: const Text('Copy version details')),
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Close')),
+          FilledButton(onPressed: () => openLink('$projectPage/issues'), child: const Text('Open the report page')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _show(String title, String text) async {
+    await showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(title),
         content: SizedBox(
           width: 640,
           height: 480,
@@ -100,6 +131,10 @@ class _AboutCardState extends State<AboutCard> {
               style: t.textTheme.bodySmall),
           Text('Paper trading only: nothing in this app places, changes or cancels real orders. Not investment advice.',
               style: t.textTheme.bodySmall),
+          Text('Panchasutra does not update itself. Install a newer version over this one: your data is kept.', style: t.textTheme.bodySmall),
+          Text('Pine Script and TradingView are trademarks of TradingView, Inc. Chartink, NSE, Yahoo and the broker names belong to their owners. '
+              'Panchasutra is independent: none of them approves it or is connected with it.',
+              style: t.textTheme.bodySmall),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 8, children: [
             OutlinedButton(
@@ -112,6 +147,10 @@ class _AboutCardState extends State<AboutCard> {
               child: const Text('App licences'),
             ),
             OutlinedButton(onPressed: _notices, child: const Text('Third-party notices')),
+            OutlinedButton(onPressed: () => _notices(privacy: true), child: const Text('Privacy')),
+            OutlinedButton(onPressed: () => _show('What Panchasutra is not', beforeYouStart), child: const Text('Not advice')),
+            OutlinedButton(onPressed: () => openLink('$projectPage/releases'), child: const Text('Look for a new version')),
+            OutlinedButton(onPressed: _report, child: const Text('Report a problem')),
           ]),
         ]),
       ),

@@ -15,7 +15,7 @@ on:
         default: false
 
 permissions:
-  contents: write   # only used to attach the installer to a release when a v* tag is pushed
+  contents: read
 
 jobs:
   build:
@@ -41,8 +41,9 @@ jobs:
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF#refs/tags/v}"; else v="0.3.0.${GITHUB_RUN_NUMBER}"; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "name=$(echo "$v" | cut -d. -f1-3)" >> "$GITHUB_OUTPUT"      # the exe's own version: three numbers
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc   # v2
         with:
           channel: stable
           flutter-version: 3.50.3
@@ -54,7 +55,7 @@ jobs:
           flutter pub get
           flutter analyze
           flutter test
-          flutter build windows --release --build-name 0.3.0 --build-number ${{ github.run_number }}
+          flutter build windows --release --build-name ${{ steps.ver.outputs.name }} --build-number ${{ github.run_number }}
 
       - name: Write the build info and the third-party notices
         shell: bash
@@ -83,6 +84,14 @@ jobs:
           New-Item -ItemType Directory -Force dist\Panchasutra | Out-Null
           Copy-Item -Recurse -Force flutter_app\build\windows\x64\runner\Release\* dist\Panchasutra\
           Copy-Item -Recurse -Force dist\engine dist\Panchasutra\engine
+          # The app and its plugins need Microsoft's C++ runtime, which a new PC may not have (this runner does, so a
+          # build without it passes every test here). Flutter's docs say to ship these three next to the exe.
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          foreach ($f in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') { Copy-Item "$($crt.FullName)\$f" dist\Panchasutra\ -ErrorAction Stop }
+          # nothing else may be missing: every library the app names is beside it or part of Windows itself
+          python packaging\check_dlls.py dist\Panchasutra
+          if ($LASTEXITCODE -ne 0) { throw "the app needs a library that is not shipped" }
           Get-ChildItem dist\Panchasutra | Select-Object Name
 
       - name: Check the built app starts its engine and the engine answers
@@ -159,14 +168,6 @@ jobs:
           path: dist/old/*.exe
           retention-days: 3
 
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/Panchasutra-Setup-*.exe
-            dist/Panchasutra-Setup-*.exe.sha256
-
   # A clean install on Windows Server 2022 (Windows 10 based) and 2025 (Windows 11 based): first start, an update
   # from an older version that keeps your data, and an uninstall.
   install:
@@ -196,7 +197,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements-desktop.txt playwright
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc   # v2
         with:
           channel: stable
           flutter-version: 3.50.3
@@ -210,6 +211,29 @@ jobs:
           name: market-lab-screenshots
           path: shots
 
+  # A v* tag (v0.3.1 or higher: the untagged builds are 0.3.0.N) makes a release, only once the installer has installed,
+  # updated and uninstalled cleanly and the app was clicked through. It is a draft: you read it and press Publish.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, install, screens]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Panchasutra-Setup-*
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65   # v2
+        with:
+          draft: true
+          body_path: docs/RELEASE_NOTES.md
+          files: |
+            dist/Panchasutra-Setup-*.exe
+            dist/Panchasutra-Setup-*.exe.sha256
+
   # Frame timings (profile build on Windows) for scrolling the big lists and switching sections, on the redesign
   # and on the app as it was before it, so the smoothness change is measured, not guessed.
   smoothness:
@@ -218,7 +242,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc   # v2
         with:
           channel: stable
           flutter-version: 3.50.3

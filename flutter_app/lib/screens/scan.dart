@@ -27,9 +27,9 @@ class _ScanScreenState extends State<ScanScreen> {
   late final AppState app = AppScope.read(context);
   late final LiveQuotes live = LiveQuotes(app.engine);
 
-  String get title => widget.kind == 'eod' ? 'End-of-day scan' : 'Intraday scan (every 5 minutes)';
+  String get title => widget.kind == 'eod' ? 'End-of-day scan' : 'Intraday scan';
   String get about =>
-      widget.kind == 'eod' ? 'Daily filters, after the close' : '15-minute and 1-hour filters, every 5 minutes from 09:20 to 15:30';
+      widget.kind == 'eod' ? 'Daily filters, after the close' : '15-minute and 1-hour filters, from 09:20 to 15:30';
 
   @override
   void initState() {
@@ -66,8 +66,7 @@ class _ScanScreenState extends State<ScanScreen> {
   }
 
   void _latest() {
-    scanId = null;
-    load();
+    load();                      // an earlier scan you are reading stays on screen; its list of scans gets the new one
   }
 
   int _run = 0;            // counts what was asked for: a late answer for a list you have left is dropped
@@ -98,6 +97,7 @@ class _ScanScreenState extends State<ScanScreen> {
   Future<void> runNow() async {
     try {
       await app.engine.post('/api/ps/run', {'kind': widget.kind});
+      scanId = null;                                  // its result is what you asked to see
       await app.refresh();
     } on ApiError catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
@@ -164,6 +164,7 @@ class _ScanScreenState extends State<ScanScreen> {
       children: [
         ScreenHeader(
           title: title,
+          signals: true,
           info: info,
           icon: widget.kind == 'eod' ? Icons.nights_stay : Icons.bolt,
           actions: [
@@ -189,7 +190,7 @@ class _ScanScreenState extends State<ScanScreen> {
                         DropdownMenuItem(value: h['id'] as int, child: Text('${fmtScan(h as Map)} · ${h['n_hits']} hits', maxLines: 1, overflow: TextOverflow.ellipsis)),
                     ],
                     onChanged: (v) {
-                      scanId = v;
+                      scanId = v == history.first['id'] ? null : v;        // the newest one: follow the scans again
                       load();
                     },
                   ),
@@ -215,6 +216,7 @@ class _ScanScreenState extends State<ScanScreen> {
               runSpacing: Gap.sm,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                if (!lowWindow(context)) ...[
                 Stat('Stocks checked', '${s['n_symbols'] ?? 0}'),
                 Stat('Hits', '${s['n_hits'] ?? 0}', color: Palette.accent),
                 Stat('Filters with hits', '$withHits of ${groups.length}'),
@@ -242,6 +244,7 @@ class _ScanScreenState extends State<ScanScreen> {
                   },
                 ),
                 const SizedBox(width: Gap.lg),
+                ],
                 SizedBox(
                   width: 220,
                   child: TextField(
@@ -289,6 +292,8 @@ class _ScanScreenState extends State<ScanScreen> {
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text('This scan: ${s['note']}',
+                            maxLines: lowWindow(context) ? 1 : null,
+                            overflow: lowWindow(context) ? TextOverflow.ellipsis : null,
                             style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Palette.warn)),
                       ),
                     ]),
@@ -557,20 +562,15 @@ class _HitRow extends StatelessWidget {
     const figs = TextStyle(fontFeatures: tabular);
     String status = '';
     Color statusColor = Palette.text2;
-    if (plan != null && ltp != null) {
-      final e = plan['entry'] as num;
-      final past = sell ? ltp <= e : ltp >= e;
-      if (past) {
-        status = sell ? 'below entry' : 'above entry';
-        statusColor = Palette.bull;
-        final s = plan['stop'] as num;
-        if (sell ? ltp >= s : ltp <= s) {
-          status = 'past the stop';
-          statusColor = Palette.bear;
-        }
-      } else {
-        status = '${((e - ltp).abs() / ltp * 100).toStringAsFixed(2)}% to entry';
-      }
+    final at = planStage(plan, ltp);
+    if (at != null) {
+      status = at.short;
+      statusColor = switch (at.stage) {
+        PlanStage.waiting => Palette.text2,
+        PlanStage.entered => Palette.bull,
+        PlanStage.late => Palette.warn,
+        PlanStage.off => Palette.bear,
+      };
     }
     return InkWell(
       onTap: onTap,

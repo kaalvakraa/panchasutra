@@ -124,6 +124,10 @@ def run(source="cloud", last=False, now=None, rel="env", log=print):
             SC.run_now("eod", log=log, refresh=False)       # the last attempt scans what is there
         have, total, _ = D.eod_coverage(sorted(set(u["cash"])), day)
         from . import report as REP
+        from . import store as S
+        newest = str((S.scans("eod", 1) or [{}])[0].get("as_of") or "")[:10]
+        if newest and newest < str(day)[:10]:                       # it could only scan an earlier day: not "nothing found today"
+            raise SC.NotOutYet(f"today's closing prices did not arrive ({have} of {total} stocks have them)")
         partial = not (total and 100.0 * have / total >= pct)
         rep = REP.build(REP.gather(day, source, (have, total), prices, partial=partial))
         if rel is None:
@@ -169,10 +173,9 @@ def save_pc(url=None, token=None, on=None):
     """Keep the relay URL and token sealed with Windows DPAPI (lab/secure.py), like the broker keys. Empty on a
     fresh install, so a client's copy never emails the owner and no build contains the token."""
     from lab import secure as SEC
-    try:
-        d = json.loads(_file().read_text(encoding="utf-8"))
-    except Exception:
-        d = {}
+    from . import files
+    d = files.load(_file(), {})
+    d = d if isinstance(d, dict) else {}
     if url is not None:
         url = str(url)
         if url and not url.startswith("https://script.google.com/"):
@@ -181,8 +184,10 @@ def save_pc(url=None, token=None, on=None):
     if token is not None:
         d["token"] = SEC.seal(str(token)) if token else ""
     if on is not None:
+        if on and not (d.get("url") and d.get("token")):
+            raise ValueError("Enter the relay's address and token first, then switch it on.")
         d["on"] = bool(on)
-    _file().write_text(json.dumps(d), encoding="utf-8")
+    files.write(_file(), json.dumps(d))
     return pc_settings()
 
 

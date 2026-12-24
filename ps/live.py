@@ -184,6 +184,17 @@ def bars_1m(sym, final_only=False, now=None):
     return df
 
 
+def sealed_until(now=None):
+    """The time up to which `bars_1m(final_only=True)` holds every price, or None before the first one. A feed that has
+    been silent for more than a minute vouches for nothing after that."""
+    t = now if now is not None else time.time()
+    with _LOCK:
+        feed, wm = _FEED["t"], _WM["t"]
+    if not feed:
+        return None
+    return min((min(t, max(wm, t - WATERMARK_LIMIT)) if wm and now is None else t) - GRACE, feed + 60)
+
+
 def raw_bars(sym, final_only=False, now=None):
     """(sorted minute starts, closes) of today's bars, without a table (the minute's self-healing sweep reads these)."""
     with _LOCK:
@@ -263,7 +274,7 @@ def run(log=print, every=0.5):
             for _ in range(n):
                 k = _Q.popleft()
                 t = k.ts
-                if abs((k.recv_ts or time.time()) - t) >= 120:
+                if abs((k.recv_ts or time.time()) - t - HUB.clock_off()) >= 120:
                     continue                  # an old trade's snapshot (measured when it reached us, not now)
                 newest = max(newest, t)
                 RP.RECORDER.add(now.date(), k.symbol, t, k.ltp, k.cum_volume)     # as received

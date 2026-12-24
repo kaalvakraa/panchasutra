@@ -54,6 +54,13 @@ void main() {
     expect(find.byKey(const Key('brand-mark')), findsOneWidget, reason: 'the sidebar does not show the logo');
     await saveShot(tester, find.byType(NavigationRail), 'sidebar.png');
     await pumpFor(tester, const Duration(seconds: 1));
+    for (var i = 0; i < 20 && find.text('I understand').evaluate().isEmpty && find.text('Skip setup').evaluate().isEmpty; i++) {
+      await pumpFor(tester, const Duration(milliseconds: 500));
+    }
+    if (find.text('I understand').evaluate().isNotEmpty) {        // what the app is not: read before anything else
+      await tester.tap(find.text('I understand'));
+      await pumpFor(tester, const Duration(seconds: 3));
+    }
     if (find.text('Skip setup').evaluate().isNotEmpty) {          // the first run's setup covers the window
       await tester.tap(find.text('Skip setup'));
       await pumpFor(tester, const Duration(seconds: 1));

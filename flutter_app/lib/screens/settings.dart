@@ -368,7 +368,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             Pill(((b['history'] as List?) ?? const []).isNotEmpty ? 'History${b['history_tested'] == true ? '' : ' · untested'}' : 'No history'),
             if (((b['history'] as List?) ?? const []).contains('1d')) const Pill('Daily prices'),
-            if (b['tested'] != true) const Tooltip(message: 'Nobody has run a full live market day with this broker yet', child: Pill('untested on a real account')),
+            if (b['tested'] != true) const Tooltip(message: 'This broker has not been used with a real account yet: expect problems', child: Pill('untested on a real account')),
           ]),
           if ((live['logins'] as Map?)?[pick] != null) ...[
             const SizedBox(height: 6),
@@ -745,10 +745,9 @@ class _MoneyCardState extends State<_MoneyCard> with ReadsOnShow {
 
   Future<void> _edit() async {
     final app = AppScope.read(context);
-    final body = await paperMoneyDialog(context, (paper?['settings'] as Map?) ?? const {}, '${paper?['costs_as_of'] ?? ''}');
+    final body = await paperMoneyDialog(context, app.engine, (paper?['settings'] as Map?) ?? const {}, '${paper?['costs_as_of'] ?? ''}');
     if (body == null) return;
     try {
-      await app.engine.post('/api/ps/paper/settings', body);
       await _load();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Saved. Suggested quantities now use these numbers.')));
     } on ApiError catch (e) {
@@ -918,7 +917,7 @@ class _ChangesCardState extends State<ChangesCard> with ReadsOnShow {
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Back up to GitHub'),
-            subtitle: Text(on ? '${st['sent']} saved to ${st['repo']}${(st['waiting'] as num? ?? 0) > 0 ? ', ${st['waiting']} waiting' : ''}' : 'Off: nothing leaves this computer'),
+            subtitle: Text(on ? '${st['sent']} saved to ${st['repo']}${(st['waiting'] as num? ?? 0) > 0 ? ', ${st['waiting']} waiting' : ''}' : 'Off: nothing is sent to a GitHub repository of yours'),
             value: on,
             onChanged: busy || (!on && st['has_token'] != true) ? null : (v) => post('/api/ps/changes/backup', {'on': v}, v ? 'On.' : 'Off.'),
           ),
@@ -997,12 +996,17 @@ class _EmailCardState extends State<EmailCard> with ReadsOnShow {
     } catch (_) {}
   }
 
+  Map<String, dynamic> get typed => {
+        if (relayUrl.text.trim().isNotEmpty) 'relay_url': relayUrl.text.trim(),
+        if (relaySecret.text.trim().isNotEmpty) 'relay_secret': relaySecret.text.trim(),
+      };
+
   Future<void> post(String path, Map<String, dynamic> body, String done) async {
     try {
       await AppScope.read(context).engine.post(path, body);
       if (mounted) setState(() => msg = done);
-      relayUrl.clear();
-      relaySecret.clear();
+      if (body.containsKey('relay_url')) relayUrl.clear();
+      if (body.containsKey('relay_secret')) relaySecret.clear();
       await load();
     } on ApiError catch (e) {
       if (mounted) setState(() => msg = e.message);
@@ -1027,7 +1031,7 @@ class _EmailCardState extends State<EmailCard> with ReadsOnShow {
             contentPadding: EdgeInsets.zero,
             title: const Text('Send the daily summary from this PC'),
             value: st['on'] == true,
-            onChanged: (v) => post('/api/ps/email', {'on': v}, v ? 'On.' : 'Off.'),
+            onChanged: (v) => post('/api/ps/email', {'on': v, if (v) ...typed}, v ? 'On.' : 'Off.'),       // with what is in the boxes
           ),
           TextField(controller: relayUrl, decoration: InputDecoration(isDense: true, labelText: st['url_set'] == true ? 'Relay URL (saved; type to replace)' : 'Relay URL')),
           const SizedBox(height: 6),
@@ -1035,10 +1039,7 @@ class _EmailCardState extends State<EmailCard> with ReadsOnShow {
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 8, children: [
             FilledButton(
-              onPressed: () => post('/api/ps/email', {
-                if (relayUrl.text.trim().isNotEmpty) 'relay_url': relayUrl.text.trim(),
-                if (relaySecret.text.trim().isNotEmpty) 'relay_secret': relaySecret.text.trim(),
-              }, 'Saved (encrypted on this PC).'),
+              onPressed: () => post('/api/ps/email', typed, 'Saved (encrypted on this PC).'),
               child: const Text('Save'),
             ),
             OutlinedButton(onPressed: () => post('/api/ps/email/test', {}, 'Test email sent: check your inbox.'), child: const Text('Send a test email')),

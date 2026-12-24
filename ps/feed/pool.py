@@ -14,7 +14,7 @@ FILL = 0.95
 HYSTERESIS = 30.0
 DOUBLE = (1, 2, 3)
 NAMES = {"fyers": "FYERS", "angel": "Angel One", "upstox": "Upstox", "zerodha": "Zerodha", "dhan": "Dhan", "kotak": "Kotak Neo",
-         "iifl": "IIFL Capital", "groww": "Groww", "5paisa": "5paisa", "mstock": "mStock", "shoonya": "Shoonya", "flattrade": "Flattrade"}
+         "iifl": "IIFL Capital", "groww": "Groww", "fivepaisa": "5paisa", "mstock": "mStock", "shoonya": "Shoonya", "flattrade": "Flattrade", "paytm": "Paytm Money"}
 
 
 @dataclass

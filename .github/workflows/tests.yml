@@ -34,7 +34,7 @@ jobs:
         working-directory: flutter_app
     steps:
       - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc   # v2
         with:
           channel: stable
           flutter-version: 3.50.3

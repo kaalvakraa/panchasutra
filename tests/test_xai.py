@@ -70,7 +70,7 @@ def test_train_and_explain_on_saved_history(tmp_path, monkeypatch):
                                 index=pd.date_range("2023-01-02", periods=700, freq="B", tz="Asia/Kolkata"))
     monkeypatch.setattr(X, "DIR", tmp_path)
     monkeypatch.setattr(X.D, "_load", lambda sym, tf: store.get(sym))
-    monkeypatch.setattr(X.D, "frames", lambda sym, tfs: {"d": I.build(store[sym], False)})
+    monkeypatch.setattr(X.D, "frames", lambda sym, tfs, **k: {"d": I.build(store[sym], False)})
     X._MODELS.clear()
     X._CACHE.clear()
     s = X.train("eod", symbols=list(store))

@@ -29,6 +29,7 @@ class _PaperScreenState extends State<PaperScreen> {
   final searchFocus = FocusNode(debugLabel: 'paper search');
   List<Map<String, dynamic>> results = [];
   int _searchRun = 0;
+  String _found = '';                 // the text the results belong to
   bool showAllHistory = false;
 
   @override
@@ -86,7 +87,10 @@ class _PaperScreenState extends State<PaperScreen> {
     try {
       final d = await app.engine.get('/api/ps/paper/search', {'q': q.trim()});
       if (!mounted || run != _searchRun) return;
-      setState(() => results = [for (final r in (d['results'] as List? ?? const [])) Map<String, dynamic>.from(r as Map)]);
+      setState(() {
+        results = [for (final r in (d['results'] as List? ?? const [])) Map<String, dynamic>.from(r as Map)];
+        _found = q.trim();
+      });
     } catch (_) {}
   }
 
@@ -114,7 +118,10 @@ class _PaperScreenState extends State<PaperScreen> {
   Future<void> editLevels(Map<String, dynamic> tr) async {
     final stop = TextEditingController(text: tr['stop'] is num ? (tr['stop'] as num).toStringAsFixed(2) : '');
     final target = TextEditingController(text: tr['target'] is num ? (tr['target'] as num).toStringAsFixed(2) : '');
+    final stopWas = stop.text, targetWas = target.text;
     var trail = tr['trail'] == true;
+    String? problem;
+    String n(TextEditingController c) => c.text.replaceAll(',', '').trim();
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => Owns([stop, target], child: AlertDialog(
@@ -132,22 +139,42 @@ class _PaperScreenState extends State<PaperScreen> {
               title: const Text('Smart trailing stop'),
               subtitle: Text(tr['trail_note'] is String ? '${tr['trail_note']}' : 'Moves the stop behind the price as the trade gains, never back'),
             ),
+            if (problem != null) Text(problem!, style: TextStyle(color: Palette.warn)),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton(
+                onPressed: () async {
+                  try {
+                    // only what was changed: the box shows the stop of when it was opened, and it may have trailed since
+                    await app.engine.post('/api/ps/paper/modify', {
+                      'id': tr['id'],
+                      if (stop.text != stopWas) 'stop': n(stop),
+                      if (target.text != targetWas) 'target': n(target),
+                      'trail': trail,
+                    });
+                    if (ctx.mounted) Navigator.pop(ctx, true);
+                  } on ApiError catch (e) {
+                    if (ctx.mounted) setDialog(() => problem = e.message);
+                  }
+                },
+                child: const Text('Save'),
+              ),
+            ),
           ])),
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
-        ],
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel'))],
       )),
     );
-    if (ok != true) return;
-    String n(TextEditingController c) => c.text.replaceAll(',', '').trim();
-    await act('/api/ps/paper/modify', {'id': tr['id'], 'stop': n(stop), 'target': n(target), 'trail': trail}, 'Saved the stop and target for ${tr['symbol']}.');
+    if (ok != true || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved the stop and target for ${tr['symbol']}.')));
+    load();
   }
 
   Future<void> editSettings() async {
-    final body = await paperMoneyDialog(context, (data?['settings'] as Map?) ?? const {}, '${data?['costs_as_of'] ?? ''}');
-    if (body != null) await act('/api/ps/paper/settings', body, 'Saved. Suggested quantities now use these numbers.');
+    final body = await paperMoneyDialog(context, app.engine, (data?['settings'] as Map?) ?? const {}, '${data?['costs_as_of'] ?? ''}');
+    if (body == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Saved. Suggested quantities now use these numbers.')));
+    load();
   }
 
   Future<void> exportCsv() async {
@@ -231,6 +258,10 @@ class _PaperScreenState extends State<PaperScreen> {
                     focus: searchFocus,
                     results: results,
                     onChanged: find,
+                    onEnter: () async {
+                      if (_found != search.text.trim()) await find(search.text);         // the list may still be that of an earlier text
+                      if (mounted && results.isNotEmpty && _found == search.text.trim()) trade('${results.first['symbol']}');
+                    },
                     onPick: (r) => trade('${r['symbol']}'),
                   ),
                   const SectionLabel('Open trades'),
@@ -447,7 +478,8 @@ class _Table extends StatelessWidget {
 
 /// Search any NSE stock by symbol or name; each result shows its price and a Trade button.
 class _SearchBox extends StatelessWidget {
-  const _SearchBox({required this.controller, required this.focus, required this.results, required this.onChanged, required this.onPick});
+  const _SearchBox({required this.controller, required this.focus, required this.results, required this.onChanged, required this.onPick, required this.onEnter});
+  final VoidCallback onEnter;
   final TextEditingController controller;
   final FocusNode focus;
   final List<Map<String, dynamic>> results;
@@ -464,7 +496,7 @@ class _SearchBox extends StatelessWidget {
         CallbackShortcuts(
           bindings: {
             const SingleActivator(LogicalKeyboardKey.enter): () {
-              if (results.isNotEmpty) onPick(results.first);
+              onEnter();
             },
           },
           child: TextField(
@@ -503,8 +535,10 @@ class _SearchBox extends StatelessWidget {
 }
 
 /// The capital, risk, position size, intraday cutoff, charges and slippage dialog (Paper trading and Settings).
-/// Returns what to save, or null when cancelled.
-Future<Map<String, dynamic>?> paperMoneyDialog(BuildContext context, Map s, String asOf) async {
+/// Saves them itself, and stays open with what you typed when the engine refuses a value. Returns what was saved, or null
+/// when cancelled.
+Future<Map<String, dynamic>?> paperMoneyDialog(BuildContext context, Engine engine, Map s, String asOf) async {
+  String? problem;
   final cap = TextEditingController(text: '${(s['capital'] as num? ?? 100000).round()}');
   final risk = TextEditingController(text: '${s['risk_pct'] ?? 1}');
   final maxPos = TextEditingController(text: '${s['max_position_pct'] ?? 20}');
@@ -512,14 +546,23 @@ Future<Map<String, dynamic>?> paperMoneyDialog(BuildContext context, Map s, Stri
   var costs = s['costs'] != false;
   var slip = '${s['slippage'] ?? 'auto'}' != 'off';
   var trail = '${s['trail'] ?? 'smart'}' != 'off';
-  final ok = await showDialog<bool>(
+  Map<String, dynamic> body() => {
+        'capital': cap.text.replaceAll(',', '').trim(),
+        'risk_pct': risk.text.trim(),
+        'max_position_pct': maxPos.text.trim(),
+        'intraday_cutoff': cutoff.text.trim(),
+        'costs': costs,
+        'slippage': slip ? 'auto' : 'off',
+        'trail': trail ? 'smart' : 'off',
+      };
+  return showDialog<Map<String, dynamic>>(
     context: context,
-    builder: (ctx) => Owns([cap, risk, maxPos, cutoff], child: AlertDialog(
+    builder: (ctx) => Owns([cap, risk, maxPos, cutoff], child: StatefulBuilder(builder: (ctx, setDialog) => AlertDialog(
       title: const Text('Paper trading money'),
       content: SizedBox(
         width: 440,
-        child: StatefulBuilder(
-          builder: (ctx, setDialog) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        child: SingleChildScrollView(                  // a laptop at 125% or 150% has no room for all of it
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             TextField(controller: cap, decoration: const InputDecoration(labelText: 'Pretend capital', prefixText: '₹ ')),
             const SizedBox(height: Gap.md),
             TextField(
@@ -562,22 +605,23 @@ Future<Map<String, dynamic>?> paperMoneyDialog(BuildContext context, Map s, Stri
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        if (problem != null) SizedBox(width: 260, child: Text(problem!, style: TextStyle(color: Palette.warn))),
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: () async {
+            final b = body();
+            try {
+              await engine.post('/api/ps/paper/settings', b);
+              if (ctx.mounted) Navigator.pop(ctx, b);
+            } on ApiError catch (e) {
+              if (ctx.mounted) setDialog(() => problem = e.message);
+            }
+          },
+          child: const Text('Save'),
+        ),
       ],
-    )),
+    ))),
   );
-  return ok == true
-      ? <String, dynamic>{
-          'capital': cap.text.replaceAll(',', '').trim(),
-          'risk_pct': risk.text.trim(),
-          'max_position_pct': maxPos.text.trim(),
-          'intraday_cutoff': cutoff.text.trim(),
-          'costs': costs,
-          'slippage': slip ? 'auto' : 'off',
-          'trail': trail ? 'smart' : 'off',
-        }
-      : null;
 }
 
 /// A list that builds only the parts on screen (the Paper section refreshes every second while it is shown).

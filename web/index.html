@@ -5,13 +5,10 @@
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="/polish.css"><script src="/polish.js"></script>
+<link rel="stylesheet" href="/vendor/fonts/fonts.css"><link rel="stylesheet" href="/polish.css"><script src="/polish.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Market Lab</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<script src="/vendor/lightweight-charts-4.2.0.js"></script>
 <script>
 // Dark mode: remembered per browser; applied before the first paint so the page never flashes white.
 try { if (localStorage.getItem("ml-theme") === "dark") document.documentElement.classList.add("dark"); } catch (e) {}   // light unless the user chose dark
@@ -143,7 +140,7 @@ html[data-ps-theme] #theme{display:none}      /* in the app, Settings > Appearan
 <script>try { if (localStorage.getItem("ml-api-on") === "1") document.currentScript.parentNode.classList.add("api-on"); } catch (e) {}</script>
  <span class="lbl" id="srclbl">Live prices</span>
  <div class="seg">
-  <button class="ch" id="ch-free" type="button"><span class="tick"></span><span>Free data <span class="bdg g">DELAYED</span><small>Yahoo + NSE · delayed a few seconds to 1 min</small></span></button>
+  <button class="ch" id="ch-free" type="button"><span class="tick"></span><span>Free data <span class="bdg g">DELAYED</span><small>Yahoo + NSE · can be 15 minutes late</small></span></button>
   <button class="ch api" id="ch-api" type="button"><span class="tick"></span><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span>Your own broker API <span class="bdg b">LIVE</span><small id="apisub">Angel One, Zerodha, Dhan, Groww, Upstox and more</small></span></button>
  </div>
  <button class="day" id="srclogin" type="button" hidden></button>
@@ -266,7 +263,7 @@ window.RT = {};
       ${used ? '<button class="btn" data-do="free" type="button">Use free data instead</button>' : ""}${has ? '<button class="btn" data-do="forget" type="button">Delete my keys</button>' : ""}</div>
       ${b.daily ? `<details><summary>The page after login did not open?</summary><p>Copy the whole address from the browser's address bar (it contains a one-time code) and paste it here.</p><input id="lppaste" type="text" placeholder="http://127.0.0.1…" spellcheck="false" aria-label="Address after login"><div class="row"><button class="btn" data-do="paste" type="button">Finish login</button></div></details>` : ""}</form>
       <p class="note">Your keys stay on <b>this computer only</b>, in <code>data/settings.json</code>. They are sent to ${esc(b.name)} and nowhere else, this page never shows them again, and the <code>data</code> folder never goes to GitHub. Market Lab only reads prices; it cannot place orders.</p>
-      <p class="note">${b.tested ? "Tested with a real account." : `New: built from ${esc(b.name)}'s API documentation, not yet tested with a real account. If something does not work, please open an issue on GitHub (never post your keys there).`} <a href="${b.docs}" target="_blank" rel="noopener">${esc(b.name)} API documentation</a></p>`;
+      <p class="note">${b.proof ? esc(b.proof) : `New: built from ${esc(b.name)}'s API documentation, not yet tested with a real account. Expect problems.`} If something does not work, <a href="https://github.com/kaalvakraa/panchasutra/issues" target="_blank" rel="noopener">tell us on GitHub</a> (never post your keys or login codes there). <a href="${b.docs}" target="_blank" rel="noopener">${esc(b.name)} API documentation</a></p>`;
     document.querySelectorAll("#lpform input").forEach(i => { if (old[i.name]) i.value = old[i.name]; });
   }
   async function refresh() { try { draw(await (await fetch("/api/rt/status", {cache: "no-store"})).json()); } catch (e) {} }

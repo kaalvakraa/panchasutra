@@ -60,8 +60,11 @@ class Budget:
         self.win = {"s": Window(max(1, math.floor(self.limits["s"] * USE)), 1),
                     "min": Window(max(1, math.floor(self.limits["min"] * USE)), 60),
                     "day": Window(max(1, math.floor(self.limits["day"] * DAY_USE)), 86400)}
+        if lim.get("rest_long"):                     # a cap over half an hour or an hour (Upstox, Angel One)
+            n, secs = lim["rest_long"]
+            self.win["long"] = Window(max(1, math.floor(n * USE)), secs)
         self.reserve = {k: min(v, self.win["day"].cap // 10) for k, v in RESERVE.items()}
-        self.spent = {k: 0 for k in ("poll", "chart", "backfill", "verify", "close", "eod")}
+        self.spent = {k: 0 for k in ("poll", "chart", "backfill", "verify", "close", "eod", "login")}
         self.slow_until = 0.0
         self.e429 = []           # times of HTTP 429 answers today
         self.day = None
@@ -93,23 +96,34 @@ class Budget:
         return day_room - self._reserved_left() >= n
 
     def _minute_cap(self, kind, scale):
-        """Backfill and candle checks wait behind polling: they may start only while half the minute is still free. The
+        """Backfill waits behind polling: it may start only while half the minute is still free. The
         chart someone has just opened goes ahead of them (the morning's download of 500 stocks keeps its half full for
         most of an hour), and leaves a tenth of the minute to polling."""
         w = self.win["min"]
         half = max(1, int(w.cap * scale * 0.5) + 1)
-        return half if kind in ("backfill", "verify") else max(half, int(w.cap * scale * 0.9)) if kind == "chart" else w.most(scale)
+        if kind == "backfill":
+            return half
+        if kind in ("chart", "verify"):            # a scan's hits wait for "verify": after the chart you look at
+            return max(half, int(w.cap * scale * (0.9 if kind == "chart" else 0.8)))
+        return w.most(scale)
+
+    def _long_cap(self, kind):
+        """Bulk downloads leave a third of the half hour (or hour) to charts, prices and logins."""
+        cap = self.win["long"].cap
+        return max(1, int(cap * 0.7)) if kind == "backfill" else cap
 
     def take(self, kind="poll", n=1):
         now = self.clock()
         with self.lock:
             self._newday(now)
             sc = self.scale(now)
-            if self.frozen() and kind != "close":
+            if self.frozen() and kind not in ("close", "login"):
                 return False
             if not self._day_ok(kind, n, now) or self.win["s"].room(now, sc) < n or self.win["min"].room(now, sc) < n:
                 return False
             if self.win["min"].used(now) >= self._minute_cap(kind, sc):
+                return False
+            if "long" in self.win and self.win["long"].used(now) + n > self._long_cap(kind):
                 return False
             for w in self.win.values():
                 w.take(now, n)
@@ -121,10 +135,11 @@ class Budget:
         now = self.clock()
         with self.lock:
             self._newday(now)
-            if (self.frozen() and kind != "close") or not self._day_ok(kind, n, now):
+            if (self.frozen() and kind not in ("close", "login")) or not self._day_ok(kind, n, now):
                 return math.inf
             sc = self.scale(now)
-            return max(self.win["s"].wait(now, self.win["s"].most(sc)), self.win["min"].wait(now, self._minute_cap(kind, sc)))
+            return max(self.win["s"].wait(now, self.win["s"].most(sc)), self.win["min"].wait(now, self._minute_cap(kind, sc)),
+                       self.win["long"].wait(now, self._long_cap(kind)) if "long" in self.win else 0.0)
 
     # kept on disk, so a restart does not hand the day's allowance out twice
     def state(self):
@@ -132,7 +147,8 @@ class Budget:
         with self.lock:
             self._newday(now)
             return {"day": self.day, "plan": self.plan, "used": self.win["day"].used(now), "minute": list(self.win["min"].hits),
-                    "spent": dict(self.spent), "e429": list(self.e429), "slow_until": self.slow_until}
+                    "spent": dict(self.spent), "e429": list(self.e429), "slow_until": self.slow_until,
+                    "long": self.win["long"].used(now) if "long" in self.win else 0}
 
     def load(self, d):
         """Take over the counts of an earlier run today (or of this broker's other plan)."""
@@ -144,6 +160,9 @@ class Budget:
             used = min(int(d.get("used") or 0), 2_000_000)
             w = self.win["day"]
             w.hits.extendleft([now] * max(0, used - w.used(now)))
+            if "long" in self.win:
+                x = self.win["long"]
+                x.hits.extendleft([now] * max(0, min(int(d.get("long") or 0), x.cap) - x.used(now)))
             m = self.win["min"]
             m.hits = deque(sorted([float(t) for t in d.get("minute") or [] if now - 60 < float(t) <= now] + list(m.hits)))
             for k, v in (d.get("spent") or {}).items():

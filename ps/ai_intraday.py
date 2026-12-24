@@ -411,7 +411,7 @@ def verdict(m=None):
         return {"level": "some", "avg_r": round(r, 2), "text": f"Its picks made {r:+.2f}R on average after charges {where}."}
     return {"level": "practice", "avg_r": round(r, 2),
             "text": (f"Its picks made {r:+.2f}R on average after charges {where}" + (f" (any candle: {base:+.2f}R)" if base else "")
-                     + (". Too few days to rely on." if r > 0 else ". It has not earned your money yet."))}
+                     + (". Too few days to rely on." if r > 0 else ". It lost money in the test: do not use it for real trades."))}
 
 
 _PICKS = {"key": None, "d": None, "busy": False}
@@ -446,13 +446,16 @@ def picks(now=None, wait=False):
     return {**out, "reading": _PICKS["busy"], **(_PICKS["d"] or {"picks": []})}
 
 
+FRESH_MIN = 10         # minutes after its candle closed that a reading still counts as a signal
+
+
 def _read_all(m, now):
     from . import cpu
     rows, last = [], None
     for s in _symbols():
         cpu.gate()
         try:
-            df = closed_only(D.intraday_5m(s), now)
+            df = closed_only(D.now_5m(s), now)
             df = _session(df)
             r = features(df.iloc[-450:]) if df is not None and len(df) >= 60 else None
             r = r[0] if isinstance(r, tuple) else r
@@ -462,7 +465,8 @@ def _read_all(m, now):
             continue
         rows.append((s, df.index[-1], np.nan_to_num(r[NAMES].to_numpy(float)[-1], nan=0.0), float(df["close"].iloc[-1]), _atr_now(df)))
         last = max(last, df.index[-1]) if last is not None else df.index[-1]
-    rows = [x for x in rows if x[1] == last and x[4]]                      # a stock without the latest candle says nothing about now
+    # a stock a candle or two behind (a quiet one, asked for once a minute) still counts; an older one says nothing about now
+    rows = [x for x in rows if x[1] >= last - pd.Timedelta(minutes=10) and x[1].date() == last.date() and x[4]]
     if not rows:
         return {"picks": [], "note": "No 5-minute candles yet."}
     x = np.vstack([q[2] for q in rows])
@@ -471,7 +475,9 @@ def _read_all(m, now):
     t = last.tz_convert(M.IST) if last.tzinfo else last
     mins = t.hour * 60 + t.minute
     today = t.date() == pd.Timestamp(now).date()
-    can = today and ENTRY_FROM[0] * 60 + ENTRY_FROM[1] - 5 <= mins <= ENTRY_TO[0] * 60 + ENTRY_TO[1]
+    age = pd.Timestamp(now) - (last + pd.Timedelta(minutes=5))
+    old = today and M.market_status(pd.Timestamp(now).to_pydatetime()) == "open" and age > pd.Timedelta(minutes=FRESH_MIN)
+    can = today and not old and ENTRY_FROM[0] * 60 + ENTRY_FROM[1] - 5 <= mins <= ENTRY_TO[0] * 60 + ENTRY_TO[1]
     out = []
     for i, (s, _, xi, c, a) in enumerate(rows):
         side = 1 if p[1][i] - need[1] >= p[-1][i] - need[-1] else -1
@@ -483,7 +489,9 @@ def _read_all(m, now):
         q["why"] = _why(m["models"]["long" if q["side"] == "buy" else "short"], x[q["_i"]], 3)
     for q in out:
         q.pop("_i")
-    note = None if can else ("New intraday trades start from 09:30 to 14:30 on a trading day. This is the last candle's reading." if today
+    note = None if can else (f"The newest candle closed at {t + pd.Timedelta(minutes=5):%H:%M}, too long ago for a signal"
+                             " (free prices come about 15 minutes late). For study only." if old else
+                             "New intraday trades start from 09:30 to 14:30 on a trading day. This is the last candle's reading." if today
                              else f"No candle from today yet. This is the reading at the close of {t:%d %b}.")
     return {"picks": out[:20], "bar": t.isoformat(), "stocks": len(rows), "signals": sum(q["signal"] for q in out), "note": note}
 
@@ -512,7 +520,7 @@ def trades_for(sym, df=None, now=None, exit_mode=None):
         return {**base, "trades": [], "training": True,
                 "note": ("Training the AI intraday model on your stored 5-minute candles. This takes a few minutes the first time."
                          if started or STATE["training"] else "The AI intraday model is not trained yet.") + (f" {STATE['error']}" if STATE.get("error") else "")}
-    df = closed_only(df if df is not None else D.intraday_5m(sym), now)
+    df = closed_only(df if df is not None else D.now_5m(sym), now)
     r = stock_rows(df)
     if r is None:
         return {**base, "trades": [], "note": f"Not enough 5-minute candles for {sym} yet."}

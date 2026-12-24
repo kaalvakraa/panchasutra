@@ -128,7 +128,11 @@ def test_intraday_5m_switches_from_stored_to_live_without_a_partial_candle(monke
     live = pd.DataFrame({"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 10.0}, index=one)
     m5 = D.intraday_5m("X", live)
     assert m5.index.is_monotonic_increasing and not m5.index.duplicated().any()
-    assert m5.loc[ist(f"{day} 10:25"), "close"] == stored.loc[ist(f"{day} 10:25"), "close"]   # stored candle kept
+    at, kept = ist(f"{day} 10:25"), stored.loc[ist(f"{day} 10:25")]        # the app opened in it: each part saw some of it
+    assert (m5.loc[at, "open"], m5.loc[at, "high"], m5.loc[at, "low"], m5.loc[at, "close"]) == (kept["open"], kept["high"], 0.5, 1.5)
+    later = pd.concat([stored, stored.iloc[-1:].set_axis([ist(f"{day} 10:30")])])       # downloaded after it had closed: whole
+    monkeypatch.setattr(D, "_load", lambda s, tf: later)
+    assert D.intraday_5m("X", live).loc[at, "close"] == kept["close"]
     assert m5.loc[ist(f"{day} 10:30"), "volume"] == 50                                           # first full live one
     assert m5.index[-1] == ist(f"{day} 10:40")
 

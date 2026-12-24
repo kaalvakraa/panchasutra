@@ -36,6 +36,7 @@ from sm import market as M
 
 from . import costs as COST
 from . import data as D
+from . import files
 
 PATH = M.DATA / "ps" / "paper.json"           # the old store; moved into the database on first start
 DB = M.DATA / "ps" / "paper.db"
@@ -74,6 +75,9 @@ def _iso(t=None):
 
 
 # ----------------------------------------------------------------------------- storage
+NOTICE = {"damaged": None}
+
+
 def _blank():
     return {"settings": dict(DEFAULTS), "trades": [], "next_id": 1}
 
@@ -87,6 +91,11 @@ def _conn():
                 except Exception:
                     pass
             DB.parent.mkdir(parents=True, exist_ok=True)
+            done = files.sound_db(DB, list(BACKUPS.glob("paper-*.db")) if BACKUPS.exists() else ())
+            if done:
+                NOTICE["damaged"] = done
+                from .scheduler import _tell_damaged
+                _tell_damaged("paper trading", done)
             c = sqlite3.connect(str(DB), check_same_thread=False, isolation_level=None, timeout=10)
             c.execute("PRAGMA journal_mode=WAL")
             c.execute("PRAGMA synchronous=NORMAL")
@@ -174,8 +183,15 @@ def _save():
             c.executemany("INSERT INTO events(t, trade_id, kind, data) VALUES (?, ?, ?, ?)",
                           [(a, b, k, json.dumps(x, default=str)) for a, b, k, x in ev])
             c.execute("COMMIT")
-        except Exception:
-            c.execute("ROLLBACK")
+        except Exception as e:
+            try:
+                c.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass                                  # a full disk has rolled it back already
+            _STATE["doc"] = None                      # what is on disk is what happened: read it again
+            del _STATE["events"][:]
+            if isinstance(e, sqlite3.OperationalError):
+                raise ValueError(f"Not saved: the paper trading file could not be written ({e}). Is the disk full?") from e
             raise
         for i, j in rows:
             _STATE["saved"][i] = j
@@ -416,7 +432,7 @@ def _last_close(sym):
         if df is None or not len(df):
             return None
         d = D._load(sym, "1d")
-        prev = float(d["close"].iloc[-2]) if d is not None and len(d) > 1 else None
+        prev = M.prev_close(df.index[-1], d)
         return {"ltp": float(df["close"].iloc[-1]), "prev": prev, "t": df.index[-1].timestamp(), "src": "last close"}
     except Exception:
         return None
@@ -548,7 +564,7 @@ def place(body):
         raise ValueError("Side must be buy or sell.")
     qty = _num(body.get("qty"), "quantity")
     if qty != int(qty) or not 1 <= qty <= 10_000_000:
-        raise ValueError("Quantity must be a whole number of shares, at least 1.")
+        raise ValueError("Quantity must be a whole number of shares, from 1 to 1,00,00,000.")
     qty = int(qty)
     product = str(body.get("product") or "intraday").lower()
     if product not in ("intraday", "delivery"):
@@ -566,7 +582,7 @@ def place(body):
             raise ValueError(f"The {what} must be above zero.")
     q = quote(sym, fetch=True)
     if not q:
-        raise ValueError(f"No price found for {sym}. Check the symbol (NSE symbols, like RELIANCE).")
+        raise ValueError(f"No price found for {sym}. Check the symbol (NSE symbols, like RELIANCE) and the internet connection.")
     ref = price or q["ltp"]
     if stop is not None and ((side == "buy" and stop >= ref) or (side == "sell" and stop <= ref)):
         raise ValueError("The stop must be below the entry for a buy, and above it for a sell.")
@@ -642,11 +658,13 @@ def _trail(t, lo, hi, px=None):
     buy = t["side"] == "buy"
     f["best"] = max(f["best"], hi) if buy else min(f["best"], lo)
     sgn = 1 if buy else -1
-    cost = 2 * float(t.get("slippage_pct") or 0) / 100 + (0.0022 if t["product"] == "delivery" else 0.0006)
+    cost = 2 * float(t.get("slippage_pct") or 0) / 100 + _charges(t, f["entry"])["total"] / max(f["entry"] * t["qty"], 1e-9)
     new = TRAIL.move(sgn, f["entry"], f["risk"], t.get("stop"), f["best"], f["atr"], cost)
     if new is None:
         return False
-    new = round(round(new / 0.05) * 0.05, 2)
+    from .plan import tick
+    step = tick(new)
+    new = round(round(new / step) * step, 2)
     old = t.get("stop")
     # moved in steps of a tenth of an ATR, so the journal stays readable
     if old is not None and sgn * (new - old) < max(0.05, 0.1 * f["atr"]):
@@ -678,7 +696,7 @@ def _fill(t, px, q, kind):
     if slipped and t.get("slippage_pct"):
         px = COST.worse(px, t["slippage_pct"], buying=t["side"] == "buy")
     wrong = _wrong_side(t["side"], px, t.get("stop"), t.get("target"))
-    if kind == "market" and wrong:
+    if wrong and kind != "limit":
         # the order was checked against an older price, and the market has moved past its stop or target since
         t.update(status="cancelled", exit_time=_iso(), note=f"Not filled: at {px:,.2f} the {wrong} was already passed.")
         t.pop("wait", None)
@@ -768,6 +786,8 @@ def close(body):
         t = _find(tid)
         if t["status"] != "open":
             raise ValueError("That trade is not open.")
+        if M.market_status() != "open":
+            raise ValueError("The market is closed, so nothing can be sold or bought now. Close it from 09:15 on the next trading day.")
         q = quote(t["symbol"], fetch=True)
         if not q:
             raise ValueError(f"No price for {t['symbol']} right now; try again in a moment.")
@@ -860,7 +880,12 @@ def _qday(q):
 
 def _mark_of(q, today):
     fresh = _qday(q) == today
-    return {"ltp": q["ltp"], "high": q.get("high") if fresh else None, "low": q.get("low") if fresh else None, "day": today}
+    return {"ltp": q["ltp"], "high": q.get("high") if fresh else None, "low": q.get("low") if fresh else None, "day": today, "at": _now()}
+
+
+def _early(at):
+    """A moment before that day's market opened (09:15 IST)."""
+    return at is not None and int(float(at) + 19800) % 86400 < 9 * 3600 + 15 * 60
 
 
 def _range(t, q, today):
@@ -870,6 +895,8 @@ def _range(t, q, today):
     hi_q, lo_q, open_q = (q.get("high"), q.get("low"), q.get("open")) if fresh else (None, None, None)
     m = _MARK.get(t["id"])
     since = str(t.get("fill_time") if t["status"] == "open" else t.get("created") or "")
+    if m is not None and m["day"] == today and _early(m.get("at")) or m is None and since[:10] == today and since[11:16] < "09:15":
+        m, since = None, ""                          # placed or last looked at before the open: the day starts with its opening price
     if m is not None and m["day"] == today:
         lo, hi = min(m["ltp"], px), max(m["ltp"], px)
         if hi_q is not None and m.get("high") is not None and hi_q > m["high"]:
@@ -917,7 +944,8 @@ def _price_at_square_off(t):
     try:
         df = D._load(t["symbol"], "5m")
         cut = _pd.Timestamp(_dt.datetime.fromisoformat(day)).tz_localize(M.IST) + _pd.Timedelta(hours=SQUARE_OFF[0], minutes=SQUARE_OFF[1])
-        x = df[(df.index >= cut.normalize()) & (df.index <= cut)]
+        # nothing before 15:15: a file that ends where the app was closed says nothing about 15:20
+        x = df[(df.index >= cut - _pd.Timedelta(minutes=5)) & (df.index <= cut)]
         if len(x):
             last = x.iloc[-1]
             return float(last["open"] if x.index[-1] == cut else last["close"]), "stored candle"
@@ -944,17 +972,122 @@ def _square_off_live(sym, now_ist):
     return None
 
 
+WAIT_DAY = "Its session is over. Waiting for that day's prices, to close it at the 15:20 price."
+_LATE = {}               # trade id -> {"n": downloads tried, "at": when the last one ended, "busy"}
+LATE_TRIES, LATE_WAIT = 4, 60.0
+
+
+def _want_day(t):
+    """Ask for the candles of the day a trade should have been closed on. False once that has been tried enough."""
+    s = _LATE.setdefault(t["id"], {"n": 0, "at": 0.0, "busy": False})
+    if s["busy"] or (s["at"] and s["n"] < LATE_TRIES and _now() - s["at"] < LATE_WAIT):
+        return True
+    if s["n"] >= LATE_TRIES:
+        return False
+    s["busy"] = True
+
+    def go():
+        try:
+            ok = D.fetch(t["symbol"], "5m", "60d", lambda *_: None)
+        except Exception:
+            ok = False
+        if ok:
+            s["n"] += 1                       # only an answer counts: without internet it waits
+        s.update(busy=False, at=_now())
+    threading.Thread(target=go, daemon=True).start()
+    return True
+
+
 def _close_late(t, now_ist):
-    """The app was closed (or the PC asleep) at 15:20: close the intraday trade at that day's 15:20 price."""
-    m = _MARK.get(t["id"])
+    """The app was closed (or the PC asleep) at 15:20: close the intraday trade at that day's 15:20 price, once that day's
+    candles are in. Returns False while they are still being asked for."""
     found = _price_at_square_off(t)
-    if found is None and m and m.get("day") == _session_of(t.get("fill_time")):
-        found = (m["ltp"], "last live price seen")
+    note = "Closed late: the app was not running at 15:20, so the price is from the stored candles of that day."
     if found is None:
+        if _want_day(t):
+            if t.get("wait") != WAIT_DAY:
+                t["wait"] = WAIT_DAY
+                _save()
+            return False
         q = _last_close(t["symbol"])
         found = (q["ltp"], q["src"]) if q else (t["fill_price"], "entry")
-    _close(t, found[0], "intraday square-off at 15:20", found[1],
-           note="Closed late: the app was not running at 15:20, so the price is from the stored candles of that day.")
+        note = "Closed late: that day's 15:20 price could not be found, so this is the last price known, not a real 15:20 price."
+    _LATE.pop(t["id"], None)
+    t.pop("wait", None)
+    _close(t, found[0], "intraday square-off at 15:20", found[1], note=note)
+    return True
+
+
+def _session_before(day):
+    import datetime as _dt
+    d = _dt.date.fromisoformat(day)
+    for _ in range(12):
+        d -= _dt.timedelta(days=1)
+        if M.is_trading_day(d):
+            break
+    return d.isoformat()
+
+
+_UNSURE = {}             # trade id -> (day, since when it could not be told whether a step is a split)
+UNSURE_MAX = 180.0
+
+
+def _may_wait(t, today):
+    u = _UNSURE.get(t["id"])
+    if u is None or u[0] != today:
+        _UNSURE[t["id"]] = (today, _now())
+        threading.Thread(target=lambda: D.fetch(t["symbol"], "1d", "1mo", lambda *_: None), daemon=True).start()
+        return True
+    return _now() - u[1] < UNSURE_MAX
+
+
+def _new_scale(t, q, today):
+    """A split or bonus since this trade was last looked at: more shares at a lower price (or the other way), worth the same.
+    True when the trade was changed, False when there was nothing, None while it cannot be told yet."""
+    from . import adjust as ADJ
+    since = str(t.get("scale_day") or t.get("fill_time") or t.get("created") or today)[:10]
+    if since >= today:
+        return False
+    try:
+        ADJ.morning([t["symbol"]], log=lambda *_: None)
+        f = ADJ.factor_since(t["symbol"], since, "1d", today)
+    except Exception:
+        return False
+    seen = t.get("seen") or []
+    d = D._load(t["symbol"], "1d")
+    d = d[[x.date().isoformat() < today for x in d.index]] if d is not None and len(d) else None
+    has = d is not None and len(d) > 0
+    if f == 1.0 and not has and q.get("prev") and len(seen) == 3 and seen[1] and seen[0] == _session_before(today) and seen[2] >= "15:20":
+        # a stock without stored candles: the broker's previous close against the price this trade was last checked at
+        x = float(q["prev"]) / float(seen[1])
+        r = min(ADJ.RATIOS, key=lambda k: abs(max(x, 1 / x) / k - 1))
+        if not 1 / 1.2 < x < 1.2 and abs(max(x, 1 / x) / r - 1) <= 0.06:
+            f = 1 / r if x < 1 else float(r)
+    import datetime as _dt
+    if f == 1.0 and has and (_dt.date.fromisoformat(today) - d.index[-1].date()).days <= 12:       # older days say nothing about a step
+        x = float(q.get("prev") or q["ltp"]) / float(d["close"].iloc[-1])
+        whole = d.index[-1].date().isoformat() == _session_before(today) and D.whole_day(t["symbol"], "1d", d.index[-1].date())
+        if not 0.8 < x < 1.25 and not (whole and q.get("prev")):
+            # a big step, and either the stored days end too early or the broker has not said yesterday's close yet: ask for
+            # the days, wait a little, then take it for what it looks like, a real move
+            if _may_wait(t, today):
+                return None
+    _UNSURE.pop(t["id"], None)
+    t["scale_day"] = today
+    if f == 1.0:
+        return False
+    from .plan import tick
+    for k in ("fill_price", "stop", "target", "price", "atr"):
+        if t.get(k):
+            v = t[k] * f
+            t[k] = round(v, 4) if k == "atr" else round(round(v / tick(v)) * tick(v), 2) if k != "fill_price" else round(v, 4)
+    for k in ("entry", "risk", "best", "atr", "first_stop"):
+        if (t.get("trail_from") or {}).get(k):
+            t["trail_from"][k] = round(t["trail_from"][k] * f, 4)
+    was, t["qty"] = t["qty"], max(1, int(t["qty"] / f + 1e-6))
+    t["note"] = f"Split or bonus: {was} shares became {t['qty']}, and the prices of this trade were changed to match."
+    _event(t, "split", factor=round(f, 6), qty=t["qty"], was=was)
+    return True
 
 
 def step(now_ist=None):
@@ -976,8 +1109,8 @@ def step(now_ist=None):
                     t.pop("wait", None)
                     _MARK.pop(t["id"], None)
                     _event(t, "cancelled", by="end of its session")
-                else:
-                    _close_late(t, now_ist)
+                elif not _close_late(t, now_ist):
+                    continue
                 changed = True
                 continue
             if t["product"] == "intraday" and is_open and t["status"] == "pending" and cut <= mins and not late:
@@ -1000,11 +1133,12 @@ def step(now_ist=None):
                     if (now_ist.hour * 60 + now_ist.minute) * 60 + now_ist.second > (SQUARE_OFF[0] * 60 + SQUARE_OFF[1]) * 60 + 5:
                         found = _square_off_live(t["symbol"], now_ist)
                         q = {"ltp": found[0], "src": found[1]} if found else None
-                    q = q or broker_quote(t["symbol"])
+                    q = q or fresh_quote(t["symbol"])
                     m = _MARK.get(t["id"])
-                    if q is None and m:
+                    if q is None and m and m["day"] == today and _now() - m.get("at", 0) <= 300:
                         q = {"ltp": m["ltp"], "src": "last live price seen"}
-                    q = q or {"ltp": t["fill_price"], "src": "entry"}
+                    if q is None:              # no price of 15:20 (the PC slept, the feed is down): that day's candles will tell
+                        continue
                     _close(t, q["ltp"], "intraday square-off at 15:20", q.get("src"))
                 changed = True
                 continue
@@ -1025,10 +1159,18 @@ def step(now_ist=None):
             if t.get("wait"):
                 t.pop("wait", None)
                 changed = True
+            m = _MARK.get(t["id"])
+            if m is None or m["day"] != today:          # the first look of a day: was there a split or bonus overnight?
+                s = _new_scale(t, q, today)
+                if s is None:
+                    continue                            # it looks like one; the broker's previous close will tell
+                changed = s or changed
             lo, hi, gap = _range(t, q, today)
             if t["status"] == "pending":
                 p = t["price"]
                 up = t.get("dir") == "up"
+                if gap is None and m is None and _stop_entry(t) and ((up and q["ltp"] >= p) or (not up and q["ltp"] <= p)):
+                    p = q["ltp"]                      # the first price it is checked at is already past it: that is what it costs
                 if gap is not None and ((up and gap >= p) or (not up and gap <= p)):
                     _fill(t, gap, q, "at the open")
                     changed = True
@@ -1062,6 +1204,9 @@ def step(now_ist=None):
             else:
                 _MARK[t["id"]] = _mark_of(q, today)
                 changed = _trail(t, lo, hi, q["ltp"]) or changed           # for the next check, never for this one
+                hm = now_ist.strftime("%H:%M")
+                if t["product"] == "delivery" and hm >= "15:20" and (t.get("seen") or ["", 0, ""])[::2] != [today, hm]:
+                    t["seen"], changed = [today, q["ltp"], hm], True      # near the close, for the morning after (_new_scale)
         if changed:
             _save()
     return changed
@@ -1149,6 +1294,15 @@ def trade_view(t, q=None):
     return v
 
 
+def free_capital():
+    """Pretend money not in open trades: the capital, plus what closed trades made or lost."""
+    with _LOCK:
+        d = _doc()
+        used = sum(t["fill_price"] * t["qty"] for t in d["trades"] if t["status"] == "open")
+        made = sum(t.get("pnl") or 0 for t in d["trades"] if t["status"] == "closed")
+        return round(float(d["settings"]["capital"]) + made - used, 2)
+
+
 def view():
     """Everything the Paper trading screen shows, asked for every second."""
     _ensure_loop()
@@ -1165,6 +1319,21 @@ def view():
     unreal = sum(t.get("pnl") or 0 for t in open_)
     real = sum(t.get("pnl") or 0 for t in done if t["status"] == "closed")
     costs = sum(t.get("costs") or 0 for t in done if t["status"] == "closed")
+    def day_part(t):
+        """What today added to a trade: from its fill when that was today, else from yesterday's close."""
+        if str(t.get("fill_time") or "").startswith(today):
+            return t.get("pnl") or 0
+        q = quote(t["symbol"]) or {}
+        px = t.get("exit_price") if t["status"] == "closed" else t.get("ltp")
+        prev = q.get("prev")
+        if not prev:
+            d_ = D._load(t["symbol"], "1d")
+            prev = M.prev_close(_now(), d_)
+        if not px or not prev:
+            return 0
+        if t["status"] != "closed" and _qday(q) != today:
+            return 0                                       # no price from today (a weekend, before the open)
+        return (px - prev) * t["qty"] * (1 if t["side"] == "buy" else -1)
     real_today = sum(t.get("pnl") or 0 for t in done if t["status"] == "closed" and str(t.get("exit_time", "")).startswith(today))
     used = sum(t["fill_price"] * t["qty"] for t in open_)
     wins = [t for t in done if t["status"] == "closed" and (t.get("pnl") or 0) > 0]
@@ -1180,7 +1349,7 @@ def view():
                "worst": {"symbol": worst["symbol"], "pnl": worst.get("pnl")} if worst and worst is not best else None}
     return {"open": open_, "pending": pending, "history": done[:200], "today": summary,
             "totals": {"unrealized": round(unreal, 2), "realized": round(real, 2), "realized_today": round(real_today, 2),
-                       "day": round(unreal + real_today, 2), "invested": round(used, 2), "capital": s["capital"],
+                       "day": round(sum(day_part(t) for t in open_) + sum(day_part(t) for t in td), 2), "invested": round(used, 2), "capital": s["capital"],
                        "free": round(s["capital"] + real - used, 2), "closed": closed_n,
                        "win_rate": round(100 * len(wins) / closed_n) if closed_n else None, "costs": round(costs, 2)},
             "costs_as_of": COST.rates().get("as_of"),

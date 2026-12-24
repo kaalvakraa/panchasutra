@@ -16,6 +16,7 @@ import 'package:window_manager/window_manager.dart';
 import 'api.dart';
 import 'presence.dart';
 import 'state.dart';
+import 'widgets.dart' show fmtEpoch;
 
 /// The toast's text: the title, up to four lines and "+N more" (the engine has grouped them already).
 ({String title, String body}) toastText(Map<String, dynamic> m) {
@@ -156,7 +157,7 @@ Future<void> showTodaysAlerts(BuildContext context, AppState app, void Function(
                   ListTile(
                     dense: true,
                     title: Text('${a['line']}'),
-                    subtitle: Text(DateTime.fromMillisecondsSinceEpoch(((a['t'] as num) * 1000).round()).toLocal().toString().substring(11, 16)),
+                    subtitle: Text(fmtEpoch(a['t'])),
                     onTap: () {
                       Navigator.pop(c);
                       openStock('${a['symbol']}');

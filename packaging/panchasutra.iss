@@ -2,7 +2,7 @@
 ;   iscc /DAppVersion=0.1.0 packaging\panchasutra.iss
 ; dist\Panchasutra holds the Flutter app (Panchasutra.exe) and the scanner engine (engine\panchasutra-engine.exe).
 ; It installs for the current user only (no admin rights needed) and keeps your data
-; (%LOCALAPPDATA%\Panchasutra\data) when you uninstall.
+; (%LOCALAPPDATA%\Panchasutra\data) when you uninstall, unless you say it should go too.
 #ifndef AppVersion
   #define AppVersion "0.1.0"
 #endif
@@ -12,6 +12,12 @@ AppId={{6F0C3B2E-6A4D-4C59-9B1E-5A8C2D7F3E41}
 AppName=Panchasutra
 AppVersion={#AppVersion}
 AppPublisher=Panchasutra
+AppPublisherURL=https://github.com/kaalvakraa/panchasutra
+AppSupportURL=https://github.com/kaalvakraa/panchasutra/issues
+AppUpdatesURL=https://github.com/kaalvakraa/panchasutra/releases
+; 64-bit Windows 10 or 11: on anything else it would install and then not start
+ArchitecturesAllowed=x64compatible
+MinVersion=10.0.17763
 DefaultDirName={localappdata}\Programs\Panchasutra
 DefaultGroupName=Panchasutra
 DisableProgramGroupPage=yes
@@ -28,6 +34,7 @@ CloseApplications=force
 RestartApplications=no
 UninstallDisplayIcon={app}\Panchasutra.exe
 LicenseFile=..\LICENSE
+InfoBeforeFile=before_you_start.txt
 ; the owner's logo (branding/): the mark up to 64 px, the full logo from 128 px; wizard pictures at 100% and 200%
 SetupIconFile=..\flutter_app\windows\runner\resources\app_icon.ico
 WizardImageFile=wizard_image.bmp,wizard_image_200.bmp
@@ -63,4 +70,14 @@ begin
   Exec(ExpandConstant('{cmd}'), '/C taskkill /IM Panchasutra.exe /F & taskkill /IM panchasutra-engine.exe /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Sleep(1000);
   Result := '';
+end;
+
+// Uninstalling keeps your data for a later install, and asks. Silent uninstalls keep it.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep = usPostUninstall) and DirExists(ExpandConstant('{localappdata}\Panchasutra')) then
+    if SuppressibleMsgBox('Also delete your Panchasutra data?' + #13#10#13#10 +
+        'This removes the price history, paper trades, notes, your own scripts and the saved broker keys. It cannot be undone.' + #13#10#13#10 +
+        'Choose No to keep them for a later install.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
+      DelTree(ExpandConstant('{localappdata}\Panchasutra'), True, True, True);
 end;

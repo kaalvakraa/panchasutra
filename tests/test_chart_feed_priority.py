@@ -174,3 +174,21 @@ def test_no_page_opens_a_browser_question():
     for f in [*WEB.glob("*.html"), *WEB.glob("*.js")]:
         code = re.sub(r"(?m)^\s*//.*$", "", f.read_text(encoding="utf-8"))
         assert not re.search(r"(?<![\w.$])(confirm|prompt)\(", code), f.name
+
+
+def test_every_broker_has_its_own_limits_and_name():
+    """5paisa's were filed under "5paisa" while the app asks for "fivepaisa": it ran on the smallest guess (30 a minute)."""
+    from lab import brokers as LB
+    from ps.feed import limits as L
+    from ps.feed.pool import NAMES
+    assert set(LB.ALL) == set(L.LIMITS) and set(LB.ALL) <= set(NAMES)
+    assert L.limit("fivepaisa")["rest_per_min"] == 60
+
+
+@pytest.mark.parametrize("bid,tf,words", [("kotak", "5m", "no past candles"), ("paytm", "1d", "no past candles"), ("shoonya", "1d", "no past daily candles")])
+def test_a_broker_without_candles_is_named_and_not_asked_again(broker, bid, tf, words):
+    from lab import brokers as LB
+    broker.setattr(AN, "mode", lambda: bid)
+    broker.setattr(AN, "history_broker", lambda: LB.ALL[bid] if LB.ALL[bid].history_tfs else None)
+    _, src = CD.candles("TCS", tf, yahoo=yahoo)
+    assert words in src["label"] and LB.ALL[bid].name in src["label"] and "retry" not in src

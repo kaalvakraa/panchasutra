@@ -15,6 +15,8 @@ import json
 import re
 import threading
 
+import pandas as pd
+
 from . import data as D
 from . import engine as E
 from . import files
@@ -280,11 +282,18 @@ class _P:
         return " ".join(self.t[max(0, self.i - 2):self.i + 4])
 
 
+def _brackets(text):
+    a, b = str(text or "").count("("), str(text or "").count(")")
+    if a != b:
+        raise ChartinkError(f"a bracket is missing: the clause opens {a} and closes {b}. Copy the whole clause from Chartink")
+
+
 def parse_chartink(text):
     """{"all": [...], "any": [...], "universe": ...} from a Chartink scan clause. Raises ChartinkError naming the part
     it does not understand."""
     if not isinstance(text, str) or not text.strip():
         raise ChartinkError("paste a Chartink scan clause")
+    _brackets(text)
     low = text.lower()
     for w in UNSUPPORTED:
         if w in low:
@@ -566,10 +575,12 @@ def preview(defn, limit=60, symbols=None, frames_fn=None):
     syms = symbols if symbols is not None else D.members(u, defn["universe"])
     tfs = E.timeframes(defn)
     today = M.now_ist().date()
+    from . import scanner as SC                          # the same candles as the scan: finished ones, unless early mode is on
+    closed_by = None if SC.settings().get("early_forming") else SC._ist(M.now_ist()) - pd.Timedelta(seconds=SC.seal_grace())
     hits, checked, missing = [], 0, 0
     for sym in sorted(syms):
         try:
-            fr = frames_fn(sym, tfs) if frames_fn else D.frames(sym, tfs, live_1m=LIVE.bars_1m(sym), today=today)
+            fr = frames_fn(sym, tfs) if frames_fn else D.frames(sym, tfs, live_1m=LIVE.bars_1m(sym, final_only=True), today=today, closed_by=closed_by)
         except Exception:
             continue
         if not fr:

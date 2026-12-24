@@ -1,0 +1,11 @@
+﻿Before you start
+
+Panchasutra is a practice and study tool. It does not place real orders.
+
+The buy, sell, stop and target prices are worked out by fixed rules and computer models. They are not advice, and not recommendations to buy or sell. Panchasutra is not a SEBI-registered investment adviser or research analyst.
+
+The rules have not been shown to make money. In our own tests the end-of-day plans lost a little on average after charges, and the intraday model had no edge. Past results, good or bad, do not tell you what happens next.
+
+Paper trading uses pretend money, and real results can be worse. Without a broker connected, prices can be about 15 minutes late.
+
+You alone are responsible for any real trade you make.

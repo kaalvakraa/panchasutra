@@ -31,7 +31,9 @@ def frames(sym, tfs):
 
 
 @pytest.fixture(autouse=True)
-def setup(monkeypatch):
+def setup(monkeypatch, tmp_path):
+    monkeypatch.setattr(S, "DB", tmp_path / "scans.db")                 # its own: other tests file scans of the same days
+    monkeypatch.setattr(S, "_READY", False)
     monkeypatch.setattr(SC, "filters", lambda all_=False: [dict(f, enabled=True) for f in FILTERS])
     monkeypatch.setattr(D, "universe", lambda: UNIVERSE)
     S.init()
@@ -79,10 +81,10 @@ def test_score_ranks_and_explains_top_stocks():
 def test_repeat_scan_marks_only_new_hits():
     day = dt.date(2026, 12, 16)
     SC.scan("eod", frames_fn=frames, universe=UNIVERSE, today=day)
-    first = S.hits(S.latest_scan("eod", day.isoformat())["id"])
+    first = S.hits(S.latest_scan("eod", "2026-12-15")["id"])        # filed under the day of its candles
     assert all(h["is_new"] for h in first)
     SC.scan("eod", frames_fn=frames, universe=UNIVERSE, today=day)
-    second = S.hits(S.latest_scan("eod", day.isoformat())["id"])
+    second = S.hits(S.latest_scan("eod", "2026-12-15")["id"])        # filed under the day of its candles
     assert second and not any(h["is_new"] for h in second)
 
 

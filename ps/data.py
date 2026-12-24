@@ -35,7 +35,7 @@ def universe(refresh=False):
         return _UNIV_MEM["d"]
     d = _universe(refresh)
     fresh = time.time() - (d.get("fetched") or 0) < 7 * 86400
-    _UNIV_MEM.update(d=d, until=time.time() + (300 if fresh else 3600))
+    _UNIV_MEM.update(d=d, until=time.time() + (300 if fresh else 3600 if d.get("cash") else 45))      # none at all: soon again
     return d
 
 
@@ -170,7 +170,15 @@ def top_up_daily(syms, log=print, need=250):
     return len(short)
 
 
+def have_any(u):
+    """Is there price history for at least some of the stocks?"""
+    have = {p.stem for p in (B.ROOT / "1d").glob("*.pkl")}
+    return bool(have & set(u["cash"]))
+
+
 def need_bootstrap(u):
+    if not u["cash"]:
+        return True                       # no stock list yet (no internet at the first start): nothing can work without it
     have = {p.stem for p in (B.ROOT / "1d").glob("*.pkl")}
     return len(set(u["cash"]) - have) > 0.3 * max(1, len(u["cash"]))
 
@@ -179,7 +187,8 @@ def bootstrap(u, log=print):
     """First run: daily (5 years), hourly (6 months) and 5-minute (1 month) history for every stock the filters use."""
     STATE["bootstrap"] = "running"
     try:
-        syms = sorted(set(u["cash"]) | {"NIFTY"})
+        have = {p.stem for p in (B.ROOT / "1d").glob("*.pkl")}
+        syms = sorted((set(u["cash"]) | {"NIFTY"}) - have)          # what is still missing: a second try does not start over
         fetch_many(syms, [("1d", "5y"), ("60m", "6mo"), ("5m", "1mo")], label="Downloading price history (first run)", log=log)
         STATE["bootstrap"] = "done"
     except Exception as e:
@@ -213,7 +222,7 @@ def eod_coverage(syms, day):
         if df is None or not len(df):
             continue
         total += 1
-        if df.index[-1].date() >= day:
+        if df.index[-1].date() >= day and whole_day(s, "1d", day):
             have += 1
         else:
             missing.append(s)
@@ -242,7 +251,9 @@ def _load(sym, tf):
     key = (sym, tf)
     hit = _BARS.get(key)
     if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
-        _BARS.move_to_end(key)
+        with _LOCK:
+            if key in _BARS:
+                _BARS.move_to_end(key)
         return hit[2]
     df = B.load(sym, tf)
     if df is None or not len(df):
@@ -312,6 +323,7 @@ def intraday_5m(sym, live_1m=None):
         first_full = live_1m.index[0].ceil("5min")
         stored = h[h.index < first_full]
         if len(stored) and stored.index[-1] >= lv.index[0]:
+            stored = _join_slot(stored, h, lv)
             lv = lv[lv.index >= first_full]
         else:
             stored = h[h.index < lv.index[0]]
@@ -327,6 +339,51 @@ def intraday_5m(sym, live_1m=None):
                 HEAL.note_filled(sym, n + len(later))
         h = pd.concat([stored, lv])
     return h
+
+
+def _join_slot(stored, h, lv):
+    """The five minutes in which the app opened: the stored candle was downloaded in the middle of it and the live one
+    starts there, so neither saw all of it. Together they did."""
+    t = lv.index[0]
+    if t not in stored.index:
+        return stored
+    stored = stored.copy()
+    stored.loc[t, "high"] = max(stored.loc[t, "high"], lv.loc[t, "high"])
+    stored.loc[t, "low"] = min(stored.loc[t, "low"], lv.loc[t, "low"])
+    stored.loc[t, "volume"] = max(stored.loc[t, "volume"], lv.loc[t, "volume"])
+    if h.index[-1] == t:                               # nothing newer stored: that candle was still forming
+        stored.loc[t, "close"] = lv.loc[t, "close"]
+    return stored
+
+
+def now_5m(sym):
+    """5-minute candles up to now: the stored ones and, with a broker, today's finished live ones. What anything shown as
+    a reading of this moment must use: with a broker the stored file ends where the app was opened."""
+    from . import live as LIVE
+    return intraday_5m(sym, LIVE.bars_1m(sym, final_only=True))
+
+
+CLOSE_KNOWN = 15 * 60 + 45            # minutes: a day's closing price is out (Yahoo's comes 15 minutes late)
+
+
+def day_over(now, day):
+    """Is that day's closing price out at `now` (IST)?"""
+    return now.date() > day or (now.date() == day and now.hour * 60 + now.minute >= CLOSE_KNOWN)
+
+
+def whole_day(sym, tf="1d", day=None):
+    """False when the stored file's last day was still being traded, or its closing price not yet out, when the file was
+    written: its last candle is then not that day's."""
+    try:
+        at = pd.Timestamp(B.path(sym, tf).stat().st_mtime_ns, unit="ns", tz="UTC").tz_convert(M.IST)
+    except OSError:
+        return True
+    if day is None:
+        df = _load(sym, tf)
+        if df is None or not len(df):
+            return True
+        day = df.index[-1].date()
+    return at.date() > day or (at.date() == day and at.hour * 60 + at.minute >= CLOSE_KNOWN) or at.date() < day
 
 
 def daily_with_today(sym, m5, today):
@@ -373,9 +430,10 @@ def sealed(df, minutes, cutoff):
     return df.iloc[:keep]
 
 
-def frames(sym, tfs, live_1m=None, today=None, build=None, closed_by=None):
+def frames(sym, tfs, live_1m=None, today=None, build=None, closed_by=None, last_day=None):
     """{tf: indicator table} for the timeframes asked for. `build(df, intraday)` makes the indicator table.
-    closed_by: a time in IST; 15-minute and hourly bars that had not closed by then are left out."""
+    closed_by: a time in IST; 15-minute and hourly bars that had not closed by then are left out.
+    last_day: the last day a daily (weekly, monthly) bar may hold: a scan about finished days while today still trades."""
     from . import indicators as I
     build = build or I.build
     today = today or M.now_ist().date()
@@ -407,6 +465,8 @@ def frames(sym, tfs, live_1m=None, today=None, build=None, closed_by=None):
             out["h1"] = build(sealed(h, 60, closed_by).iloc[-400:], True)
     if tfs & {"d", "w", "mo"}:
         d = daily_with_today(sym, m5, today)
+        if d is not None and len(d) and last_day is not None:
+            d = d[[t.date() <= last_day for t in d.index]]
         if d is not None and len(d):
             if "d" in tfs:
                 out["d"] = build(d.iloc[-500:], False)
