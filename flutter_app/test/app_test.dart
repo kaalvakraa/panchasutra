@@ -379,7 +379,7 @@ void main() {
     final (_, fake) = await pumpApp(t);
     await t.tap(find.text('Intraday'));
     await t.pumpAndSettle();
-    expect(find.text('Intraday scan (every 5 minutes)'), findsOneWidget);
+    expect(find.text('Intraday scan'), findsOneWidget);
     expect(find.textContaining('#1 Opening range breakout'), findsOneWidget);
     expect(find.text('TCS'), findsOneWidget);
     expect(find.text('polled'), findsOneWidget);
