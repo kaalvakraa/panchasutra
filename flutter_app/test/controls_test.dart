@@ -157,6 +157,50 @@ void main() {
     expect(find.textContaining('Setup off: the price is already at or below the stop'), findsOneWidget);
   });
 
+  testWidgets('before anything else the app says what it is not, once', (t) async {
+    UiState.reset({});
+    late BuildContext c;
+    await t.pumpWidget(MaterialApp(home: Builder(builder: (x) {
+      c = x;
+      return const Scaffold();
+    })));
+    var done = false;
+    showBeforeYouStart(c).then((_) => done = true);
+    await t.pumpAndSettle();
+    expect(find.textContaining('not a SEBI-registered'), findsOneWidget);
+    await t.tapAt(const Offset(5, 5));                          // no way past it but to say it was understood
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.text('Before you start'), findsOneWidget);
+    await t.tap(find.text('I understand'));
+    await t.pumpAndSettle();
+    expect(done, isTrue);
+    showBeforeYouStart(c);
+    await t.pumpAndSettle();
+    expect(find.text('Before you start'), findsNothing);
+  });
+
+  testWidgets('screens with setups say they are not advice, and About has privacy, updates and a way to report', (t) async {
+    await pump(t, (r) async => r.url.path == '/api/ps/privacy' ? answer({'text': 'Panchasutra keeps your data on this computer'}) : null);
+    for (final s in ['Top 10', 'Intraday', 'End of day', 'AI models']) {
+      await go(t, s);
+      expect(find.textContaining('Not advice; not shown to make money'), findsOneWidget, reason: s);
+    }
+    await go(t, 'Settings');
+    final list = find.descendant(of: find.byType(SettingsScreen), matching: find.byType(Scrollable)).first;
+    await t.scrollUntilVisible(find.text('Report a problem'), 400, scrollable: list);
+    await t.pumpAndSettle();
+    expect(find.text('Look for a new version'), findsOneWidget);
+    await t.tap(find.text('Report a problem'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Never send settings.json, broker keys or login codes'), findsOneWidget);
+    await t.tap(find.text('Close'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Privacy'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('keeps your data on this computer'), findsOneWidget);
+  });
+
   testWidgets('a sell from the end-of-day list is intraday: shorts are not delivery', (t) async {
     final short = {...plan, 'side': 'sell', 'entry': 4050.0, 'stop': 4100.0, 'target1': 3975.0};
     final (_, fake) = await pump(t, (r) async {
