@@ -2,7 +2,8 @@
 from the live ticks on top, so the last candle moves every second. A candle that had closed when the broker was last
 asked is the broker's own; the ticks only add what came after, so a gap in the stream (the app opened late, a dropped
 connection) leaves no hole and no half-built candle in the chart. Yahoo is the fallback only, labelled
-"Delayed · Yahoo · ~15 min", and the window asks it at most every 30 seconds.
+"Delayed · Yahoo · ~15 min" and, with a broker chosen, why; the window asks it at most every 30 seconds and moves to
+the broker's candles as soon as they come.
 
 Broker history comes in the sizes the broker offers (1m, 5m, 60m, 1d); the other timeframes are built from them
 (3m from 1m; 15m and 30m from 5m; 2h and 4h from 60m; weekly and monthly from daily), anchored at 09:15."""
@@ -26,6 +27,11 @@ REFETCH_S = {"1m": 60, "5m": 120, "60m": 600, "1d": 3600}     # ask the broker a
 YAHOO_EVERY = 30.0
 _LAST = {}               # (sym, base) -> time the broker was last asked
 _GOT = {}                # (sym, base) -> time up to which the broker's candles are in
+_FAILED = {}             # (sym, base) -> why the broker's last answer was not candles
+_FULL = set()            # (sym, base) whose older candles are all in, as far back as the broker goes
+_BUSY = {}               # (sym, base) -> the lock of the request under way
+SOON = 5.0               # seconds until a request the budget turned away is tried again
+RETRY_S = 30             # a window showing less than the broker could give asks again after this long
 MINUTES = {"1m": 1, "5m": 5, "60m": 60}
 
 
@@ -67,37 +73,74 @@ def frame(rows):
     return df[~df.index.duplicated(keep="last")].sort_index()
 
 
+def _newest_first(ask, lo, hi, span):
+    """Candles from lo to hi in requests of at most `span` seconds, the newest first: what a chart needs most comes in
+    even when the broker refuses the rest (or does not go back that far). -> (candles, what went wrong or None)"""
+    out = []
+    while hi > lo:
+        a = max(lo, hi - span)
+        try:
+            got = ask(int(a), int(hi))
+        except LookupError:
+            raise
+        except Exception as e:
+            return out, e
+        if not got and out:
+            break                                    # nothing older
+        out = list(got or []) + out
+        hi = a
+    return out, None
+
+
 def broker_history(sym, base, now=None, fetch=None):
     """Cached candles of one base size, topped up from the broker when the cache is behind (inside the budget)."""
+    key = (sym, base)
+    with _LOCK:
+        lock = _BUSY.setdefault(key, threading.Lock())
+    with lock:                                       # the chart, its trades and the AI ask together: one request serves all
+        return _broker_history(sym, base, now or time.time(), fetch)
+
+
+def _broker_history(sym, base, now, fetch):
     from lab import prices as AN
+    from lab.brokers import Later
     from . import runtime as RT
-    now = now or time.time()
     since = int(now - LOOKBACK_DAYS[base] * 86400)
     rows = cached(sym, base, since)
     key = (sym, base)
-    if now - _LAST.get(key, 0) >= REFETCH_S[base]:
-        _LAST[key] = now
-        start = rows[-1][0] if rows else since
-        b = AN.history_broker()
-        span = (getattr(b, "history_span", {}) or {}).get(base, 30) * 86400 if b else 30 * 86400
-        got, whole = [], True
-        t0 = start
-        with RT.kind("backfill", patience=6):        # chart history waits behind live polling, but never for long
-            while t0 < now:
-                t1 = min(now, t0 + span)
-                try:
-                    got += (fetch or AN.history)(sym, base, int(t0), int(t1))
-                except LookupError:
-                    raise
-                except Exception:
-                    whole = False
-                    break
-                t0 = t1
-        if got:
-            store(sym, base, got, b.id if b else "broker")
-            rows = cached(sym, base, since)
-            if whole:
-                _GOT[key] = now
+    if now - _LAST.get(key, 0) < REFETCH_S[base]:
+        return rows
+    _LAST[key] = now
+    b = AN.history_broker()
+    span = (getattr(b, "history_span", {}) or {}).get(base, 30) * 86400 if b else 30 * 86400
+
+    def ask(a, z):
+        return (fetch or AN.history)(sym, base, a, z)
+    with RT.kind("chart"):                           # ahead of the bulk downloads, and never waiting for long
+        got, err = _newest_first(ask, rows[-1][0] if rows else since, now, span)
+        if err is None:
+            _GOT[key] = now
+            if not rows:
+                _FULL.add(key)
+        elif rows:
+            got = []                                 # a newer piece alone would leave a hole behind it
+        if err is None and rows and key not in _FULL:
+            if rows[0][0] - since > 7 * 86400:       # an earlier download stopped half way: the older part
+                old, err2 = _newest_first(ask, since, rows[0][0], span)
+                got = old + got
+                if not isinstance(err2, Later):
+                    _FULL.add(key)
+            else:
+                _FULL.add(key)
+    if got:
+        store(sym, base, got, b.id if b else "broker")
+        rows = cached(sym, base, since)
+    if err is None:
+        _FAILED.pop(key, None)
+    else:
+        _FAILED[key] = str(err)
+        if isinstance(err, Later):                   # no free request just now (the broker was not asked): soon again
+            _LAST[key] = now - REFETCH_S[base] + SOON
     return rows
 
 
@@ -164,13 +207,33 @@ def candles(sym, tf, now=None, fetch=None, yahoo=None):
                 from . import runtime as RT
                 tag = FR.tag(src, q.get("t"), q.get("rt"), market_open=_open(), conn_healthy=src != "stream" or RT.stream_healthy(q.get("via")))
                 name = getattr(b, "name", "broker")
-                return df, {"tag": tag["tag"], "label": f"{tag['label']} · {name}", "broker": b.id, "every": 1, "history": name}
+                out = {"tag": tag["tag"], "label": f"{tag['label']} · {name}", "broker": b.id, "every": 1, "history": name}
+                if (sym, base) in _FAILED:
+                    out["retry"] = RETRY_S            # older candles from the cache: the newest are still to come
+                return df, out
         except LookupError:
             pass
     ysym = sym if sym.startswith("^") else sym + ".NS"
     df, _m = (yahoo or (lambda y, t: TF.yahoo(y, t, M.get_json)))(ysym, tf)
     tag = FR.tag("yahoo")
-    return df, {"tag": tag["tag"], "label": tag["label"], "broker": None, "every": int(YAHOO_EVERY), "history": "Yahoo"}
+    out = {"tag": tag["tag"], "label": tag["label"], "broker": None, "every": int(YAHOO_EVERY), "history": "Yahoo"}
+    why = _why_yahoo(base)
+    if why:                                          # a broker is set up: say why this is not its chart, and look again
+        out.update(label=f"{tag['label']} · {why}", retry=RETRY_S)
+    return df, out
+
+
+def _why_yahoo(base):
+    """Why a chart is Yahoo's although a broker is chosen; None when none is (or it has no candles of this size)."""
+    from lab import brokers as B
+    from lab import prices as AN
+    if not AN.enabled():
+        return None
+    b, state = B.ALL.get(AN.mode()), AN.STATUS.get("state")
+    if b is None or base not in b.history_tfs:
+        return None
+    return {"login": f"log in to {b.name} for live candles", "live": f"waiting for {b.name} candles",
+            "error": f"{b.name} is not answering"}.get(state, f"connecting to {b.name}")
 
 
 _AGG = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}

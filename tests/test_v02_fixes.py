@@ -152,6 +152,7 @@ def test_the_scans_bars_count_it_once_too(monkeypatch):
 def test_volume_traded_while_the_feed_was_out_is_not_one_minutes_volume(monkeypatch):
     monkeypatch.setattr(LIVE, "BARS", {})
     monkeypatch.setattr(LIVE, "_LAST_T", {})
+    monkeypatch.setattr(LIVE, "_FEED", {"t": 0.0})                # another test's later prices would hide the gap
     LIVE._LAST_VOL.clear()
     LIVE.take("X", 100.0, 1000, at(11, 0))
     LIVE.take("X", 100.0, 1100, at(11, 0, 30))

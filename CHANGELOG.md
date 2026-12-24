@@ -22,6 +22,15 @@
   scan ran; "Client is already closed" fixed (the app reconnects by itself).
 - The reasons behind a model's pick are worked out about 150 times faster, with the same numbers.
 
+### Lists that would not open, and Yahoo on a connected broker
+- **Every list, colour box and question inside the app opens:** trading system, exit, candle type, an indicator's source and
+  line style, the trade plan's side, Market Lab's replay lists, "Delete all drawings?". A browser opens these as windows of
+  their own, which a page inside the app cannot do, so clicking did nothing. The pages draw them themselves now.
+- **Charts use your broker's candles from the first moment:** the morning's download of 500 stocks used up the broker's
+  requests per minute, and a chart opened meanwhile fell back to Yahoo and stayed there. An opened chart now goes first; if it
+  still has to start on Yahoo, the label says why and it changes over by itself.
+- Daily charts keep the years the broker has when it refuses older ones.
+
 ### Full check of the engine, the app and the pages
 - **Processor:** Market Lab kept one core fully busy while it was open; it now rests between checks.
 - **Nothing you made is lost:** broker keys, scripts, screeners and notes are no longer written over when their file cannot be

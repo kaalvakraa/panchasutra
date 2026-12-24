@@ -571,7 +571,7 @@ def ask(port, path, raw=None, headers=None):
     return out
 
 
-@pytest.mark.parametrize("raw", [b"[]", b"5", b'"x"', b"null", b"[" * 60000])
+@pytest.mark.parametrize("raw", [b"[]", b"5", b'"x"', b"null", b"[" * 60000], ids=["list", "number", "text", "null", "deep"])
 def test_a_body_that_is_not_an_object_is_a_bad_request(base, raw):
     assert ask(base, "/api/ps/client", raw)[0] == 400
 

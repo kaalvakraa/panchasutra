@@ -307,7 +307,7 @@ window.RT = {};
       if (d.dataset.do === "free") { draw(await post("/api/rt/mode", {mode: "free"})); say("Now using free public data.", true); }
       if (d.dataset.do === "use") { draw(await post("/api/rt/mode", {mode: id})); say(`Now using ${nm}.`, true); }
       if (d.dataset.do === "login") { const r = document.querySelector('#lpform [name="redirect"]'); await dayLogin(id, r ? r.value : undefined); }
-      if (d.dataset.do === "forget" && confirm(`Delete your ${nm} keys from this computer?`)) { draw(await post("/api/rt/forget", {broker: id})); say(`Your ${nm} keys were deleted from this computer.`, true); }
+      if (d.dataset.do === "forget" && await __psAsk(`Delete your ${nm} keys from this computer?`, "Delete")) { draw(await post("/api/rt/forget", {broker: id})); say(`Your ${nm} keys were deleted from this computer.`, true); }
       if (d.dataset.do === "paste") { draw(await post("/api/rt/code", {broker: id, url: $("lppaste").value})); say(`${nm} is connected. Live prices start in a few seconds.`, true); }
     } catch (x) { say(x.message, false); }
   });

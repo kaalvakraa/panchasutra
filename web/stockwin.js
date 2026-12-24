@@ -46,11 +46,35 @@ loadChart = async function () {
   if (!tagEl) { tagEl = document.createElement("div"); tagEl.id = "psrc"; tagEl.style.cssText = "font-size:12px;margin-top:2px"; $("mprice").after(tagEl); }
   srcTag(src);
   clearInterval(MQ); MQ = setInterval(liveCandle, Math.max(1, src.every || 30) * 1000);
+  feedAgain(src);
   planLines();
   pineRefresh();
   indApply();
   if (DRAWN_FOR !== MSYM) { DRAWN_FOR = MSYM; drawingsLoad(MSYM); }
 };
+
+// The engine had to answer with less than the broker can give (Yahoo's candles while the broker connects or its request
+// limit is full): ask again, and change over in place. The zoom, the drawings and the open boxes stay as they are.
+let FEEDT = 0;
+function feedAgain(src) {
+  clearTimeout(FEEDT);
+  if (!src || !src.retry) return;
+  const sym = MSYM, tf = MTF, seq = LSEQ, same = () => sym === MSYM && tf === MTF && seq === LSEQ && MD;
+  FEEDT = setTimeout(async () => {
+    if (!same()) return;
+    if (__psIsHidden() || KC.drawing()) return feedAgain(src);
+    let d = null; try { d = await jget(`/api/sm/chart?sym=${encodeURIComponent(sym)}&tf=${tf}`); } catch (e) {}
+    if (!same()) return;
+    if (!d || d.error || !d.candles || !d.candles.length || KC.drawing()) return feedAgain(src);
+    const {realFrom, realTo} = KC.range(), by = d.candles.length - MD.candles.length, now = d.source || src;
+    MD = d;
+    KC.load(sym, tf, d.candles); KC.view(realFrom + by, realTo + by);
+    price(d.ltp, d.prev); layers(); levels(); srcTag(now); planLines(); pineRefresh(); indApply();
+    clearInterval(MQ); MQ = setInterval(liveCandle, Math.max(1, now.every || 30) * 1000);
+    if (now.broker) tload();                     // the AI's reading and the setups on the live candles
+    feedAgain(now);
+  }, src.retry * 1000);
+}
 
 // ---------------------------------------------------------------------------------------------- what every chart shows
 // The layers and indicators that are on, kept by the engine: the same for every stock, and there again next time.
@@ -171,7 +195,10 @@ $("mtools").addEventListener("click", e => {
   const k = b.dataset.tool;
   if (k === "magnet") { MAGNET = !MAGNET; KC.magnet(MAGNET); }
   else if (k === "hide") { HIDDEN = !HIDDEN; KC.visible(!HIDDEN); }
-  else if (k === "bin") { if (!KC.erase(false) && KC.drawings().length && confirm(`Delete all ${KC.drawings().length} drawings on ${MSYM}?`)) KC.erase(true); }
+  else if (k === "bin") {
+    const sym = MSYM;
+    if (!KC.erase(false) && KC.drawings().length) __psAsk(`Delete all ${KC.drawings().length} drawings on ${sym}?`, "Delete all").then(yes => { if (yes && sym === MSYM) { KC.erase(true); toolbar(); } });
+  }
   else if (TOOL === k) KC.stop();                                     // the same tool again: put it down
   else if (k === "psText") { KC.stop(); return noteBox(!NOTE_OPEN); }
   else { if (HIDDEN) { HIDDEN = false; KC.visible(true); } KC.draw(k); TOOL = k; toolbar(); return; }
@@ -368,7 +395,7 @@ $("psave").onclick = async () => {
 };
 $("pdel").onclick = async () => {
   const id = +$("pcode").dataset.id; if (!id) return;
-  if (!confirm(`Delete "${$("pname").value}"?`)) return;
+  if (!await __psAsk(`Delete "${$("pname").value}"?`, "Delete")) return;
   const r = await jpost("/api/ps/pine/delete", {id}).catch(() => null);
   if (!r || r.error) return pmsg((r && r.error) || "Not deleted: the engine did not answer.", false);      // already gone is fine
   const left = {...(PREFS.pine_set || {})}; delete left[id];       // a later script may get this number: it starts with its own settings
