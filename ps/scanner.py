@@ -78,6 +78,8 @@ def settings():
         if d is None or key != _SET["key"]:
             try:
                 new = {**DEFAULTS, **json.loads(SETTINGS.read_text())} if key[1] is not None else dict(DEFAULTS)
+            except PermissionError:            # held by another program for a moment: what was known stays, ask again
+                new, key = d or dict(DEFAULTS), None
             except Exception:
                 new = dict(DEFAULTS)
             if new != d:
@@ -97,15 +99,21 @@ def settings_version():
 _SAVING = threading.Lock()
 
 
+def _kept_settings():
+    d = files.load(SETTINGS, {})
+    return d if isinstance(d, dict) else {}
+
+
 def save_settings(changes):
     with _SAVING:                      # two changes at once must both be kept
-        _SET.update(d=None)            # what the file says now
-        s = settings()
+        s = {**DEFAULTS, **_kept_settings()}      # what the file says now (an error rather than the defaults over it)
         for k in DEFAULTS:
             if k in changes:
                 s[k] = changes[k]
         files.write(SETTINGS, json.dumps(s, indent=1))
-        _SET.update(d=None)            # read again at the next question
+        if s != _SET["d"]:
+            _SET["ver"] += 1
+        _SET.update(d=dict(s), key=None, looked=0.0)      # read again at the next question
     return s
 
 
@@ -180,6 +188,9 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
     closed_by = None
     if frames_fn is None:
         from . import live as LIVE
+        if kind == "intraday" and today == M.now_ist().date():
+            from . import adjust as ADJ
+            ADJ.morning()                   # a split or bonus from today: the stored candles on today's scale first
         if kind == "intraday" and not early:
             closed_by = _ist(now) - pd.Timedelta(seconds=seal_grace(cfg))
 
@@ -216,8 +227,8 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
         if kind == "eod":
             if session is None:
                 session = _session_day(frames_fn, by_sym, today)
-            if last_day != session:
-                missing.append(sym)         # no candle for the scan day: left out, not scored on an older candle
+            if last_day != session or (real and session == today and _after_close(now, today) and not D.whole_day(sym, "1d", today)):
+                missing.append(sym)         # no (finished) candle for the scan day: left out, not scored on an older one
                 continue
         if min_bars and d is not None and len(d) < min_bars and any(_base_tf(f) == "d" for f in fs):
             short.append(sym)               # EMA 89 and Ichimoku (52 bars and a 26-bar shift) need a long warm-up
@@ -364,6 +375,11 @@ def _stale_limits(now, today, early=False):
     return {tf: now - gap for tf, gap in (STALE if early else STALE_CLOSED).items()}
 
 
+def _after_close(now, today):
+    n = _ist(now)
+    return n.date() == today and n.hour * 60 + n.minute >= 15 * 60 + 30
+
+
 def _ist(t):
     t = pd.Timestamp(t)
     return t.tz_convert(M.IST) if t.tzinfo else t.tz_localize(M.IST)
@@ -429,8 +445,9 @@ def run_quiet(kind, log=print, refresh=True):
         return {"error": str(e)[:200]}
 
 
-def run_now(kind, log=print, refresh=True):
-    """Refresh the data this scan needs, then scan. One scan of each kind at a time."""
+def run_now(kind, log=print, refresh=True, session=None):
+    """Refresh the data this scan needs, then scan. One scan of each kind at a time. session: an evening that was missed
+    (its day), scanned later; without it an end-of-day scan is about today."""
     from . import live as LIVE
     with _RUN_LOCK:
         if RUNNING[kind]:
@@ -450,7 +467,7 @@ def run_now(kind, log=print, refresh=True):
             res = scan("intraday", source=source, symbols=syms)
         else:
             now = M.now_ist()
-            need = refresh and M.is_trading_day(now.date()) and now.hour < 22
+            need = refresh and session is None and M.is_trading_day(now.date()) and now.hour < 22
             if refresh:
                 from .feed import runtime as RT
                 again = EOD_WAIT["day"] == now.date() and EOD_WAIT["missing"]

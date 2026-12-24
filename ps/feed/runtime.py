@@ -119,7 +119,7 @@ def on_429(who):
 
 
 CALL_KIND = {}          # thread id -> (budget kind of the calls it makes, the most seconds one call may wait for its turn)
-PATIENCE = {"poll": 90.0, "chart": 6.0, "backfill": 180.0, "verify": 60.0, "close": 30.0, "eod": 180.0}
+PATIENCE = {"login": 30.0, "poll": 90.0, "chart": 6.0, "backfill": 180.0, "verify": 60.0, "close": 30.0, "eod": 180.0}
 
 
 class kind:
@@ -195,7 +195,7 @@ def _login_extra(bid):
 
     def go():
         try:
-            AN._keep(bid, b.login(keys))
+            AN._keep(bid, AN._login(b, keys))
             st.update(error=None, next=0.0)
         except AN.B.Refused as e:
             st.update(error=_plain(e, keys, bid), next=now + 12 * 3600)

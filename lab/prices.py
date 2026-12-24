@@ -332,7 +332,7 @@ def save_keys(body):
     s = None
     if not b.daily:
         try:
-            s = b.login(keys)
+            s = _login(b, keys)
         except ValueError as e:
             msg = str(e)
             for v in keys.values():
@@ -443,6 +443,9 @@ def _store(sym, k, src=None, via=None, asked=False):
         if cur is not None and not timed and all(cur.get(a) == v for a, v in k.items()):
             return                           # nothing new: do not wake the page
         cur = dict(cur or {})
+        if cur.get("rt") and _ist_day(cur["rt"]) != _ist_day(now):      # the app stayed open overnight: yesterday's day figures
+            for a in ("open", "high", "low", "vol", "prev"):
+                cur.pop(a, None)
         cur.update(k)
         if not timed and moved:
             cur["t"] = now
@@ -462,6 +465,24 @@ def _store(sym, k, src=None, via=None, asked=False):
                 MIN.setdefault(sym, {})[int(cur["t"]) // 60 * 60] = k["ltp"]
         STATUS["ticks"] += 1
     _hand_on(sym, k, "poll" if asked else src, via)
+
+
+def _ist_day(t):
+    return int(t + 19800) // 86400
+
+
+def _until_open():
+    """Seconds until this day's prices are asked for again (08:55), or infinity when that is not today."""
+    n = M.now_ist()
+    left = (8 * 60 + 55) * 60 - (n.hour * 3600 + n.minute * 60 + n.second)
+    return left + 1 if left >= 0 and n.weekday() < 5 else float("inf")
+
+
+def _login(b, keys):
+    """The broker's login: allowed even after it asked twice for fewer requests today (without it there is no stream)."""
+    from ps.feed import runtime as RT
+    with RT.kind("login", patience=30):
+        return b.login(keys)
 
 
 def _hand_on(sym, k, src, via):
@@ -637,7 +658,7 @@ class Feed:
                     raise
                 self.off.wait(min(60, 5 * misses))
             rest = b.every - (time.time() - t0)
-            self.off.wait(max(0.0, rest) if _open_hours() else b.closed_every)   # market closed: look in now and then
+            self.off.wait(max(0.0, rest) if _open_hours() else min(b.closed_every, _until_open()))   # market closed: look in now and then
 
 
     def _start_stream(self, s):
@@ -871,7 +892,7 @@ def run(symbols_fn, log=print):
                     wait = 2
                     continue
                 STATUS["state"] = "connecting"
-                s = b.login(_keys(bid))
+                s = _login(b, _keys(bid))
                 if mode() != bid:
                     continue
                 _keep(bid, s)

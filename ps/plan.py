@@ -99,10 +99,10 @@ def _whole(m15, m5, live_until, stored):
 def _live(sym, today):
     """(today's finished live 1-minute bars of a stock or None, the time up to which the live feed's prices are in)"""
     from . import live as LIVE
+    t = LIVE.sealed_until()                              # first: the clock may move on before the candles are read
     lv = LIVE.bars_1m(sym, final_only=True)
     if lv is None or not len(lv) or lv.index[-1].date() != today:
         return None, None
-    t = LIVE.sealed_until()
     return lv, pd.Timestamp(t, unit="s", tz="UTC").tz_convert(M.IST) if t else None
 
 

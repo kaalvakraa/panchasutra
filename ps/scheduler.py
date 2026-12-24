@@ -177,16 +177,35 @@ def _notify(scan_id, filters, log=print):
 
 def eod_done(day):
     """The day's end-of-day scan is saved. One made before the close (you pressed Run now, or the app's first run) read
-    candles that were still forming, so it does not count."""
+    candles that were still forming, and one in the first minutes after it Yahoo's prices of 15 minutes ago: neither counts."""
     s = S.latest_scan("eod", day.isoformat())
     if not s or s.get("started") is None:
         return bool(s)
-    return float(s["started"]) >= dt.datetime.combine(day, dt.time(15, 30), tzinfo=M.IST).timestamp()
+    return float(s["started"]) >= dt.datetime.combine(day, dt.time(15, 45), tzinfo=M.IST).timestamp()
 
 
 def _eod_due(now):
     hh, mm = (int(x) for x in SC.settings()["eod_time"].split(":"))
-    return M.is_trading_day(now.date()) and now.hour * 60 + now.minute >= hh * 60 + mm and not eod_done(now.date())
+    at = max(hh * 60 + mm, D.CLOSE_KNOWN)            # never before the closing prices are out, whatever the setting says
+    return M.is_trading_day(now.date()) and now.hour * 60 + now.minute >= at and not eod_done(now.date())
+
+
+def missed_evening(now):
+    """The last session whose end-of-day scan was never made (the app was closed that evening), when now is a good time
+    to make up for it: outside market hours, before today's own scan is due. None otherwise."""
+    if M.is_trading_day(now.date()) and now.hour * 60 + now.minute >= 9 * 60:
+        return None
+    d = now.date()
+    for _ in range(12):
+        d -= dt.timedelta(days=1)
+        if M.is_trading_day(d):
+            break
+    else:
+        return None
+    last = S.latest_scan("eod")
+    if not last or eod_done(d) or str(last.get("as_of") or "")[:10] > d.isoformat():
+        return None                                      # nothing scanned yet: the first run's own work
+    return d
 
 
 def priority(u):
@@ -311,13 +330,30 @@ def _bg(fn, *a, **k):
     threading.Thread(target=fn, args=a, kwargs=k, daemon=True).start()
 
 
+def _tell_damaged(what, kept, log=print):
+    log(f"panchasutra: the {what} file was damaged; {kept}")
+    try:
+        from . import heal as HEAL
+        HEAL.event("file_damaged", f"the {what} file was damaged (a crash or a full disk can do that)", kept, level="repair")
+    except Exception:
+        pass
+
+
 def run(log=print):
+    from . import files
+    kept = files.sound_db(S.DB)                  # a damaged file is set aside: the app must start without it
+    if kept:
+        _tell_damaged("scan history", kept, log)
     S.init()
     LIVE.AN.STREAM_PRIORITY["fn"] = stream_priority
     from . import paper as PAPER
     LIVE.AN.STREAM_FIRST["fn"] = PAPER.open_symbols
     _start_feed(log)
-    PAPER.start()                                # paper trades fill and close while the app is open
+    try:
+        PAPER.start()                            # paper trades fill and close while the app is open
+    except Exception as e:                       # never at the cost of scans and prices
+        STATE["last_error"] = f"paper trading could not start: {e}"[:200]
+        log(f"panchasutra: paper trading could not start: {e}")
     _bg(LIVE.run, log=log)
     from . import marketcheck as MC
     _bg(MC.run, log=log)                         # Nifty's and VIX's daily candles, for the market condition
@@ -382,6 +418,17 @@ def tick(st, now, log=print, clock=time.time):
     if slot and slot not in st["done"] and now.second >= _grace() and _sealed(now):   # the candle that closed on the mark has sealed
         st["done"].add(slot)
         _bg(_intraday, now, log)
+    if clock() - st.get("missed_looked", 0.0) > 60 and not SC.RUNNING["eod"]:
+        st["missed_looked"] = clock()
+        day = missed_evening(now)
+        if day and st.get("missed_day") != day and clock() - st.get("missed_tried", 0.0) > EOD_RETRY:
+            st["missed_tried"] = clock()
+            log(f"panchasutra: the end-of-day scan of {day} was missed (the app was closed); making it now")
+            from . import cpu
+            with cpu.job("scan.eod", "periodic", full_speed=True):
+                r = SC.run_now("eod", log=log, session=day)
+            if r.get("id"):
+                st["missed_day"] = day
     if _eod_due(now) and not SC.RUNNING["eod"] and clock() - st["eod_tried"] > EOD_RETRY:
         st["eod_tried"] = clock()                  # a failed run (network down, say) is retried later, not every 5 s
         from . import cpu

@@ -146,14 +146,16 @@ def _bars(sym, tf):
     return D._load(sym, tf)
 
 
-def _after_signal(daily, day, now=None):
+def _after_signal(daily, day, now=None, sym=None):
     """Finished daily bars after the signal's day, oldest first: today's counts once the market has shut, because an
     outcome is never changed once it is written."""
     if daily is None or not len(daily):
         return daily
     now = now or M.now_ist()
     idx = pd.DatetimeIndex([t.date() for t in daily.index])
-    done = idx <= pd.Timestamp(now.date()) if now.hour * 60 + now.minute >= 15 * 60 + 30 else idx < pd.Timestamp(now.date())
+    from . import data as D
+    shut = now.hour * 60 + now.minute >= 15 * 60 + 30 and (sym is None or D.whole_day(sym, "1d", now.date()))
+    done = idx <= pd.Timestamp(now.date()) if shut else idx < pd.Timestamp(now.date())
     return daily[(idx > pd.Timestamp(day)) & done]
 
 
@@ -205,6 +207,30 @@ def play(side, entry, stop, target, bars, square_off=None):
     return "time", last[0], last[1]
 
 
+DAY_COMPLETE = "15:10"       # an intraday plan is settled once that day's candles reach this start
+
+
+def _scale(s, tf):
+    """A split or bonus after the signal's day put the stored candles on another scale: the factor for its prices."""
+    try:
+        from . import adjust as ADJ
+        return ADJ.factor_since(s["symbol"], s["day"], tf)
+    except Exception:
+        return 1.0
+
+
+def _scaled(s, f):
+    if f == 1.0:
+        return s
+    s = dict(s)
+    for k in ("entry", "stop", "target", "price"):
+        if s.get(k):
+            s[k] = s[k] * f
+    if s.get("qty"):
+        s["qty"] = max(1, int(round(s["qty"] / f)))
+    return s
+
+
 def _resolve_plan(s, today, now):
     if not (s["entry"] and s["stop"] and s["target"]) or s["direction"] not in ("long", "short"):
         return None
@@ -220,14 +246,20 @@ def _resolve_plan(s, today, now):
         start = pd.Timestamp(s["bar_close"] or s["bar_time"] or f"{s['day']} 09:15")
         start = start.tz_convert(M.IST) if start.tzinfo else start.tz_localize(M.IST)
         day_bars = m5[(m5.index >= start) & (pd.DatetimeIndex([t.date() for t in m5.index]) == pd.Timestamp(s["day"]))]
-        if not len(day_bars):
-            return None
+        if not len(day_bars) or day_bars.index[-1].strftime("%H:%M") < DAY_COMPLETE:
+            return None                                        # the rest of that day is not in yet: an outcome is for good
+        f = _scale(s, "5m")
+        s = _scaled(s, f)
+        risk *= f
         res, px, t = play(s["direction"], s["entry"], s["stop"], s["target"], day_bars, square_off=SQUARE_OFF)
         product, bars = "intraday", day_bars
     else:
-        after = _after_signal(_bars(s["symbol"], "1d"), s["day"], now)
+        after = _after_signal(_bars(s["symbol"], "1d"), s["day"], now, s["symbol"])
         if after is None or not len(after):
             return None
+        f = _scale(s, "1d")
+        s = _scaled(s, f)
+        risk *= f
         res, px, t = play(s["direction"], s["entry"], s["stop"], s["target"], after.iloc[:PLAN_DAYS])
         if res in (None, "time") and len(after) < PLAN_DAYS:
             return None                                        # still running, or may still start
@@ -245,9 +277,10 @@ def _resolve_plan(s, today, now):
 
 
 def _resolve_days(s, n, now=None):
-    after = _after_signal(_bars(s["symbol"], "1d"), s["day"], now)
+    after = _after_signal(_bars(s["symbol"], "1d"), s["day"], now, s["symbol"])
     if after is None or len(after) < n or not s["price"]:
         return None
+    s = _scaled(s, _scale(s, "1d"))
     w = after.iloc[:n]
     sgn = 1 if s["direction"] != "short" else -1
     ref = float(s["price"])

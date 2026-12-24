@@ -265,7 +265,9 @@ def due(days=7):
 def _today_key(m):
     try:
         # while the market trades, the last finished day stays the same however often today's candle is written
-        stamp = M.now_ist().date().isoformat() if M.market_status() == "open" else D.B.path("RELIANCE", "1d").stat().st_mtime_ns
+        from . import store as S                  # ... and the evening's scan follows the last stock's download
+        stamp = M.now_ist().date().isoformat() if M.market_status() == "open" else (
+            D.B.path("RELIANCE", "1d").stat().st_mtime_ns, (S.latest_scan("eod") or {}).get("id"))
     except OSError:
         stamp = M.now_ist().date().isoformat()
     return m["trained"], stamp

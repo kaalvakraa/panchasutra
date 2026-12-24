@@ -169,10 +169,9 @@ def save_pc(url=None, token=None, on=None):
     """Keep the relay URL and token sealed with Windows DPAPI (lab/secure.py), like the broker keys. Empty on a
     fresh install, so a client's copy never emails the owner and no build contains the token."""
     from lab import secure as SEC
-    try:
-        d = json.loads(_file().read_text(encoding="utf-8"))
-    except Exception:
-        d = {}
+    from . import files
+    d = files.load(_file(), {})
+    d = d if isinstance(d, dict) else {}
     if url is not None:
         url = str(url)
         if url and not url.startswith("https://script.google.com/"):
@@ -182,7 +181,7 @@ def save_pc(url=None, token=None, on=None):
         d["token"] = SEC.seal(str(token)) if token else ""
     if on is not None:
         d["on"] = bool(on)
-    _file().write_text(json.dumps(d), encoding="utf-8")
+    files.write(_file(), json.dumps(d))
     return pc_settings()
 
 

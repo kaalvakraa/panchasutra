@@ -75,7 +75,7 @@ def _new_day(day):
         _FILLED_SEEN.clear()
         SUSPECT.clear()
         COUNTS.clear()
-        _FEED.update(last_tick=0.0, steady_since=None, down_since=None)
+        _FEED.update(last_tick=0.0, steady_since=None, down_since=None, clock_told=0.0)
 
 
 def event(kind, what, done, symbol=None, source=None, level="repair", now=None, **extra):
@@ -227,7 +227,8 @@ def watch(now=None, snapshot=None, market_open=None, broker_on=None, reconnect=_
     newest = max((k.get("t") or 0 for k in snapshot.values()), default=0)
     _FEED["last_tick"] = max(_FEED["last_tick"], newest)
     b = SOURCES["broker"]
-    quiet = t - _FEED["last_tick"] if _FEED["last_tick"] else None
+    off = _clock_off(t)
+    quiet = t - off - _FEED["last_tick"] if _FEED["last_tick"] else None
     if quiet is not None and quiet > SILENT:
         if b["state"] != "down":
             b.update(state="down", since=t, why=f"no new price for {int(quiet)} seconds")
@@ -270,6 +271,28 @@ def watch(now=None, snapshot=None, market_open=None, broker_on=None, reconnect=_
             event("stock_stuck", f"{s}: price and volume have not changed for {int(age / 60)} minutes while other stocks move",
                   "marked its signals as suspect and asked Yahoo for its candles", symbol=s, source="broker", now=t)
             refill([s], now=t, fetch=fetch)
+
+
+CLOCK_WARN = 45.0          # seconds the PC's clock may be off before the user is told
+
+
+def _clock_off(now):
+    """This computer's clock against the exchange's, and a note in Health (once an hour) when it is well off."""
+    try:
+        from .feed.hub import HUB
+        off = HUB.clock_off()
+    except Exception:
+        return 0.0
+    if abs(off) >= CLOCK_WARN and now - _FEED.get("clock_told", 0.0) > 3600:
+        _FEED["clock_told"] = now
+        event("pc_clock", f"this computer's clock is {clock_words(off)}", "measured the prices by the exchange's time; set the clock in "
+              "Windows: Settings > Time and language > Date and time > Sync now", level="guard", now=now)
+    return off if abs(off) >= 5 else 0.0
+
+
+def clock_words(off):
+    n = abs(off)
+    return (f"{n / 60:.0f} minutes" if n >= 90 else f"{n:.0f} seconds") + (" fast" if off > 0 else " slow")
 
 
 def refill(symbols, now=None, fetch=None):

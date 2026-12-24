@@ -41,11 +41,11 @@ _LOCK = threading.Lock()
 _RUN = {"done": None, "tried": 0.0}
 
 
-def _closed(df, now):
+def _closed(df, now, sym=None):
     """Finished daily candles only: today's counts once the market has shut."""
     if df is None or not len(df):
         return None
-    if now.hour * 60 + now.minute < 15 * 60 + 30:
+    if now.hour * 60 + now.minute < 15 * 60 + 30 or (sym and not D.whole_day(sym, "1d", now.date())):
         while len(df) and df.index[-1].date() >= now.date():
             df = df.iloc[:-1]
     return df if len(df) else None
@@ -88,7 +88,7 @@ def judge(trend, vix_high):
 def state(now=None):
     """The market's condition at the last close (kept until the stored prices or the day change)."""
     now = now or M.now_ist()
-    n, v = _closed(D._load("NIFTY", "1d"), now), _closed(D._load("INDIAVIX", "1d"), now)
+    n, v = _closed(D._load("NIFTY", "1d"), now, "NIFTY"), _closed(D._load("INDIAVIX", "1d"), now, "INDIAVIX")
     key = tuple((len(x), str(x.index[-1]), float(x["close"].iloc[-1])) if x is not None else None for x in (n, v)) + (_last_session(now),)
     with _LOCK:
         if _MEM["key"] != key:

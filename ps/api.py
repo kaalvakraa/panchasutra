@@ -90,7 +90,10 @@ def _live_line():
         from .feed import runtime as RT
         from .feed.hub import HUB
         lat = HUB.latency()
-        return {"text": RT.STATE["text"] if LIVE.active() else "", "p50": lat.get("p50"), "p95": lat.get("p95"),
+        from . import heal as HEAL
+        off = HUB.clock_off() if LIVE.active() else 0.0
+        return {"text": (f"Your PC's clock is {HEAL.clock_words(off)}: sync it in Windows settings" if abs(off) >= HEAL.CLOCK_WARN
+                         else RT.STATE["text"] if LIVE.active() else ""), "p50": lat.get("p50"), "p95": lat.get("p95"),
                 "push": RT.STATE["push"]["mode"]}
     except Exception:
         return {}

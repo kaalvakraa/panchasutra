@@ -102,11 +102,13 @@ def _older(ind):
     return out[:MAX_STUDIES]
 
 
-def load():
+def load(strict=False):
     """{"layers", "pine", "studies", "defaults", "pine_set", "type", "saved"}; saved is False until something was chosen."""
     try:
-        d = json.loads(FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        d = files.load(FILE, None)
+    except OSError:
+        if strict:
+            raise                             # a save must not take a file it cannot read for an empty one
         d = None
     ok = isinstance(d, dict)
     d = d if ok else {}
@@ -121,7 +123,7 @@ def save(body):
     on the chart, in order, each with its inputs, style, precision and visibility), defaults (what you saved as the default
     for a kind of indicator), pine_set (the same settings for your own scripts), type (the kind of candles)."""
     with _LOCK:
-        d = load()
+        d = load(strict=True)
         if "layers" in body:
             v = body["layers"]
             if not isinstance(v, list) or any(x not in LAYERS for x in v):

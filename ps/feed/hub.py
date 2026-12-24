@@ -139,8 +139,13 @@ class FeedHub:
     def market_now(self):
         """The time at the exchange: this computer's clock, corrected by the quickest price of the last two minutes. A
         PC clock that is a minute fast or slow then closes no candle early and drops no price as late."""
-        off = min(list(self._lag.values()), default=0.0)
+        off = self.clock_off()
         return self.clock() - (off if abs(off) < 600 else 0.0)
+
+    def clock_off(self):
+        """How far this computer's clock is ahead of the exchange (seconds; negative: behind), by the quickest price of the
+        last two minutes. A second or two is the prices' own way here."""
+        return min(list(self._lag.values()), default=0.0)
 
     def watermark(self):
         """The feed's own clock: the exchange time every healthy stream has reached (the slowest of them), or None when

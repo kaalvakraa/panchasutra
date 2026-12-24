@@ -36,6 +36,7 @@ from sm import market as M
 
 from . import costs as COST
 from . import data as D
+from . import files
 
 PATH = M.DATA / "ps" / "paper.json"           # the old store; moved into the database on first start
 DB = M.DATA / "ps" / "paper.db"
@@ -74,6 +75,9 @@ def _iso(t=None):
 
 
 # ----------------------------------------------------------------------------- storage
+NOTICE = {"damaged": None}
+
+
 def _blank():
     return {"settings": dict(DEFAULTS), "trades": [], "next_id": 1}
 
@@ -87,6 +91,11 @@ def _conn():
                 except Exception:
                     pass
             DB.parent.mkdir(parents=True, exist_ok=True)
+            done = files.sound_db(DB, list(BACKUPS.glob("paper-*.db")) if BACKUPS.exists() else ())
+            if done:
+                NOTICE["damaged"] = done
+                from .scheduler import _tell_damaged
+                _tell_damaged("paper trading", done)
             c = sqlite3.connect(str(DB), check_same_thread=False, isolation_level=None, timeout=10)
             c.execute("PRAGMA journal_mode=WAL")
             c.execute("PRAGMA synchronous=NORMAL")
@@ -174,8 +183,15 @@ def _save():
             c.executemany("INSERT INTO events(t, trade_id, kind, data) VALUES (?, ?, ?, ?)",
                           [(a, b, k, json.dumps(x, default=str)) for a, b, k, x in ev])
             c.execute("COMMIT")
-        except Exception:
-            c.execute("ROLLBACK")
+        except Exception as e:
+            try:
+                c.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass                                  # a full disk has rolled it back already
+            _STATE["doc"] = None                      # what is on disk is what happened: read it again
+            del _STATE["events"][:]
+            if isinstance(e, sqlite3.OperationalError):
+                raise ValueError(f"Not saved: the paper trading file could not be written ({e}). Is the disk full?") from e
             raise
         for i, j in rows:
             _STATE["saved"][i] = j
@@ -416,7 +432,7 @@ def _last_close(sym):
         if df is None or not len(df):
             return None
         d = D._load(sym, "1d")
-        prev = float(d["close"].iloc[-2]) if d is not None and len(d) > 1 else None
+        prev = M.prev_close(df.index[-1], d)
         return {"ltp": float(df["close"].iloc[-1]), "prev": prev, "t": df.index[-1].timestamp(), "src": "last close"}
     except Exception:
         return None
@@ -642,7 +658,7 @@ def _trail(t, lo, hi, px=None):
     buy = t["side"] == "buy"
     f["best"] = max(f["best"], hi) if buy else min(f["best"], lo)
     sgn = 1 if buy else -1
-    cost = 2 * float(t.get("slippage_pct") or 0) / 100 + (0.0022 if t["product"] == "delivery" else 0.0006)
+    cost = 2 * float(t.get("slippage_pct") or 0) / 100 + _charges(t, f["entry"])["total"] / max(f["entry"] * t["qty"], 1e-9)
     new = TRAIL.move(sgn, f["entry"], f["risk"], t.get("stop"), f["best"], f["atr"], cost)
     if new is None:
         return False
@@ -680,7 +696,7 @@ def _fill(t, px, q, kind):
     if slipped and t.get("slippage_pct"):
         px = COST.worse(px, t["slippage_pct"], buying=t["side"] == "buy")
     wrong = _wrong_side(t["side"], px, t.get("stop"), t.get("target"))
-    if kind == "market" and wrong:
+    if kind in ("market", "at the open") and wrong:
         # the order was checked against an older price, and the market has moved past its stop or target since
         t.update(status="cancelled", exit_time=_iso(), note=f"Not filled: at {px:,.2f} the {wrong} was already passed.")
         t.pop("wait", None)
@@ -862,7 +878,7 @@ def _qday(q):
 
 def _mark_of(q, today):
     fresh = _qday(q) == today
-    return {"ltp": q["ltp"], "high": q.get("high") if fresh else None, "low": q.get("low") if fresh else None, "day": today}
+    return {"ltp": q["ltp"], "high": q.get("high") if fresh else None, "low": q.get("low") if fresh else None, "day": today, "at": _now()}
 
 
 def _range(t, q, today):
@@ -919,7 +935,8 @@ def _price_at_square_off(t):
     try:
         df = D._load(t["symbol"], "5m")
         cut = _pd.Timestamp(_dt.datetime.fromisoformat(day)).tz_localize(M.IST) + _pd.Timedelta(hours=SQUARE_OFF[0], minutes=SQUARE_OFF[1])
-        x = df[(df.index >= cut.normalize()) & (df.index <= cut)]
+        # nothing before 15:15: a file that ends where the app was closed says nothing about 15:20
+        x = df[(df.index >= cut - _pd.Timedelta(minutes=5)) & (df.index <= cut)]
         if len(x):
             last = x.iloc[-1]
             return float(last["open"] if x.index[-1] == cut else last["close"]), "stored candle"
@@ -946,17 +963,96 @@ def _square_off_live(sym, now_ist):
     return None
 
 
+_SEEN_AT = {}            # trade id -> when its last price was written down
+_LATE = {}               # trade id -> {"n": downloads tried, "at": when the last one ended, "busy"}
+LATE_TRIES, LATE_WAIT = 4, 60.0
+
+
+def _want_day(t):
+    """Ask for the candles of the day a trade should have been closed on. False once that has been tried enough."""
+    s = _LATE.setdefault(t["id"], {"n": 0, "at": 0.0, "busy": False})
+    if s["busy"] or (s["n"] and s["n"] < LATE_TRIES and _now() - s["at"] < LATE_WAIT):
+        return True
+    if s["n"] >= LATE_TRIES:
+        return False
+    s.update(busy=True, n=s["n"] + 1)
+
+    def go():
+        try:
+            D.fetch(t["symbol"], "5m", "5d", lambda *_: None)
+        except Exception:
+            pass
+        finally:
+            s.update(busy=False, at=_now())
+    threading.Thread(target=go, daemon=True).start()
+    return True
+
+
 def _close_late(t, now_ist):
-    """The app was closed (or the PC asleep) at 15:20: close the intraday trade at that day's 15:20 price."""
-    m = _MARK.get(t["id"])
+    """The app was closed (or the PC asleep) at 15:20: close the intraday trade at that day's 15:20 price, once that day's
+    candles are in. Returns False while they are still being asked for."""
     found = _price_at_square_off(t)
-    if found is None and m and m.get("day") == _session_of(t.get("fill_time")):
-        found = (m["ltp"], "last live price seen")
+    note = "Closed late: the app was not running at 15:20, so the price is from the stored candles of that day."
     if found is None:
+        if _want_day(t):
+            return False
         q = _last_close(t["symbol"])
         found = (q["ltp"], q["src"]) if q else (t["fill_price"], "entry")
-    _close(t, found[0], "intraday square-off at 15:20", found[1],
-           note="Closed late: the app was not running at 15:20, so the price is from the stored candles of that day.")
+        note = "Closed late: that day's 15:20 price could not be found, so this is the last price known, not a real 15:20 price."
+    _LATE.pop(t["id"], None)
+    _close(t, found[0], "intraday square-off at 15:20", found[1], note=note)
+    return True
+
+
+def _session_before(day):
+    import datetime as _dt
+    d = _dt.date.fromisoformat(day)
+    for _ in range(12):
+        d -= _dt.timedelta(days=1)
+        if M.is_trading_day(d):
+            break
+    return d.isoformat()
+
+
+def _new_scale(t, q, today):
+    """A split or bonus since this trade was last looked at: more shares at a lower price (or the other way), worth the same.
+    True when the trade was changed, False when there was nothing, None while it cannot be told yet."""
+    from . import adjust as ADJ
+    since = str(t.get("scale_day") or t.get("fill_time") or t.get("created") or today)[:10]
+    if since >= today:
+        return False
+    try:
+        ADJ.morning([t["symbol"]], log=lambda *_: None)
+        f = ADJ.factor_since(t["symbol"], since, "1d", today)
+    except Exception:
+        return False
+    seen = t.get("seen") or []
+    if f == 1.0 and q.get("prev") and len(seen) == 2 and seen[1] and seen[0] == _session_before(today):
+        # a stock without stored candles: the broker's previous close against the price this trade was last checked at
+        x = float(q["prev"]) / float(seen[1])
+        r = min(ADJ.RATIOS, key=lambda k: abs(max(x, 1 / x) / k - 1))
+        if not 1 / 1.2 < x < 1.2 and abs(max(x, 1 / x) / r - 1) <= 0.06:
+            f = 1 / r if x < 1 else float(r)
+    if f == 1.0 and not q.get("prev"):
+        d = D._load(t["symbol"], "1d")
+        base = M.prev_close(_now(), d)
+        if base and (q["ltp"] / base < 0.78 or q["ltp"] / base > 1.3):
+            return None
+    t["scale_day"] = today
+    if f == 1.0:
+        return False
+    from .plan import tick
+    for k in ("fill_price", "stop", "target", "price", "atr"):
+        if t.get(k):
+            v = t[k] * f
+            t[k] = round(v, 4) if k == "atr" else round(round(v / tick(v)) * tick(v), 2) if k != "fill_price" else round(v, 4)
+    for k in ("entry", "risk", "best", "atr", "first_stop"):
+        if (t.get("trail_from") or {}).get(k):
+            t["trail_from"][k] = round(t["trail_from"][k] * f, 4)
+    was, t["qty"] = t["qty"], max(1, int(t["qty"] / f + 1e-6))
+    t["note"] = f"Split or bonus: {was} shares became {t['qty']}, and the prices of this trade were changed to match."
+    _event(t, "split", factor=round(f, 6), qty=t["qty"], was=was)
+    return True
 
 
 def step(now_ist=None):
@@ -978,8 +1074,8 @@ def step(now_ist=None):
                     t.pop("wait", None)
                     _MARK.pop(t["id"], None)
                     _event(t, "cancelled", by="end of its session")
-                else:
-                    _close_late(t, now_ist)
+                elif not _close_late(t, now_ist):
+                    continue
                 changed = True
                 continue
             if t["product"] == "intraday" and is_open and t["status"] == "pending" and cut <= mins and not late:
@@ -1002,11 +1098,12 @@ def step(now_ist=None):
                     if (now_ist.hour * 60 + now_ist.minute) * 60 + now_ist.second > (SQUARE_OFF[0] * 60 + SQUARE_OFF[1]) * 60 + 5:
                         found = _square_off_live(t["symbol"], now_ist)
                         q = {"ltp": found[0], "src": found[1]} if found else None
-                    q = q or broker_quote(t["symbol"])
+                    q = q or fresh_quote(t["symbol"])
                     m = _MARK.get(t["id"])
-                    if q is None and m:
+                    if q is None and m and m["day"] == today and _now() - m.get("at", 0) <= 300:
                         q = {"ltp": m["ltp"], "src": "last live price seen"}
-                    q = q or {"ltp": t["fill_price"], "src": "entry"}
+                    if q is None:              # no price of 15:20 (the PC slept, the feed is down): that day's candles will tell
+                        continue
                     _close(t, q["ltp"], "intraday square-off at 15:20", q.get("src"))
                 changed = True
                 continue
@@ -1027,6 +1124,12 @@ def step(now_ist=None):
             if t.get("wait"):
                 t.pop("wait", None)
                 changed = True
+            m = _MARK.get(t["id"])
+            if m is None or m["day"] != today:          # the first look of a day: was there a split or bonus overnight?
+                s = _new_scale(t, q, today)
+                if s is None:
+                    continue                            # it looks like one; the broker's previous close will tell
+                changed = s or changed
             lo, hi, gap = _range(t, q, today)
             if t["status"] == "pending":
                 p = t["price"]
@@ -1064,6 +1167,9 @@ def step(now_ist=None):
             else:
                 _MARK[t["id"]] = _mark_of(q, today)
                 changed = _trail(t, lo, hi, q["ltp"]) or changed           # for the next check, never for this one
+                if t["product"] == "delivery" and _now() - _SEEN_AT.get(t["id"], 0) > 600:
+                    _SEEN_AT[t["id"]] = _now()                            # for the morning after (_new_scale)
+                    t["seen"], changed = [today, q["ltp"]], True
         if changed:
             _save()
     return changed

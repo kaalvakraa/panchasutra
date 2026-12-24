@@ -274,7 +274,7 @@ def run(log=print, every=0.5):
             for _ in range(n):
                 k = _Q.popleft()
                 t = k.ts
-                if abs((k.recv_ts or time.time()) - t) >= 120:
+                if abs((k.recv_ts or time.time()) - t - HUB.clock_off()) >= 120:
                     continue                  # an old trade's snapshot (measured when it reached us, not now)
                 newest = max(newest, t)
                 RP.RECORDER.add(now.date(), k.symbol, t, k.ltp, k.cum_volume)     # as received

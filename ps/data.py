@@ -213,7 +213,7 @@ def eod_coverage(syms, day):
         if df is None or not len(df):
             continue
         total += 1
-        if df.index[-1].date() >= day:
+        if df.index[-1].date() >= day and whole_day(s, "1d", day):
             have += 1
         else:
             missing.append(s)
@@ -242,7 +242,9 @@ def _load(sym, tf):
     key = (sym, tf)
     hit = _BARS.get(key)
     if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
-        _BARS.move_to_end(key)
+        with _LOCK:
+            if key in _BARS:
+                _BARS.move_to_end(key)
         return hit[2]
     df = B.load(sym, tf)
     if df is None or not len(df):
@@ -312,6 +314,7 @@ def intraday_5m(sym, live_1m=None):
         first_full = live_1m.index[0].ceil("5min")
         stored = h[h.index < first_full]
         if len(stored) and stored.index[-1] >= lv.index[0]:
+            stored = _join_slot(stored, h, lv)
             lv = lv[lv.index >= first_full]
         else:
             stored = h[h.index < lv.index[0]]
@@ -327,6 +330,46 @@ def intraday_5m(sym, live_1m=None):
                 HEAL.note_filled(sym, n + len(later))
         h = pd.concat([stored, lv])
     return h
+
+
+def _join_slot(stored, h, lv):
+    """The five minutes in which the app opened: the stored candle was downloaded in the middle of it and the live one
+    starts there, so neither saw all of it. Together they did."""
+    t = lv.index[0]
+    if t not in stored.index:
+        return stored
+    stored = stored.copy()
+    stored.loc[t, "high"] = max(stored.loc[t, "high"], lv.loc[t, "high"])
+    stored.loc[t, "low"] = min(stored.loc[t, "low"], lv.loc[t, "low"])
+    stored.loc[t, "volume"] = max(stored.loc[t, "volume"], lv.loc[t, "volume"])
+    if h.index[-1] == t:                               # nothing newer stored: that candle was still forming
+        stored.loc[t, "close"] = lv.loc[t, "close"]
+    return stored
+
+
+def now_5m(sym):
+    """5-minute candles up to now: the stored ones and, with a broker, today's finished live ones. What anything shown as
+    a reading of this moment must use: with a broker the stored file ends where the app was opened."""
+    from . import live as LIVE
+    return intraday_5m(sym, LIVE.bars_1m(sym, final_only=True))
+
+
+CLOSE_KNOWN = 15 * 60 + 45            # minutes: a day's closing price is out (Yahoo's comes 15 minutes late)
+
+
+def whole_day(sym, tf="1d", day=None):
+    """False when the stored file's last day was still being traded, or its closing price not yet out, when the file was
+    written: its last candle is then not that day's."""
+    try:
+        at = pd.Timestamp(B.path(sym, tf).stat().st_mtime_ns, unit="ns", tz="UTC").tz_convert(M.IST)
+    except OSError:
+        return True
+    if day is None:
+        df = _load(sym, tf)
+        if df is None or not len(df):
+            return True
+        day = df.index[-1].date()
+    return at.date() > day or (at.date() == day and at.hour * 60 + at.minute >= CLOSE_KNOWN) or at.date() < day
 
 
 def daily_with_today(sym, m5, today):

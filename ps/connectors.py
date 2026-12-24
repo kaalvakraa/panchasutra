@@ -22,11 +22,8 @@ SUGGESTED = [
 
 
 def _load():
-    try:
-        d = json.loads(FILE.read_text())
-        return d if isinstance(d.get("connectors"), list) else {"connectors": []}
-    except Exception:
-        return {"connectors": []}
+    d = files.load(FILE, {})                   # raises when the file cannot be read just now: nothing is written over it
+    return d if isinstance(d, dict) and isinstance(d.get("connectors"), list) else {"connectors": []}
 
 
 def _save(d):

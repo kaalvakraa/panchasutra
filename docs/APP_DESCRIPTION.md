@@ -309,7 +309,7 @@ On made-up data (`docs/reports/performance_520.md`, `docs/reports/feed_soak.md`)
 
 **Not yet tested:**
 
-- Every broker except FYERS (free plan) on a real account, IIFL included; FYERS login expiry and reconnects
+- Brokers other than FYERS (free plan) on a real account, IIFL included; FYERS login expiry and reconnects
   over a full live day; the stream pool's failover and the request budgets against real limits.
 - Smooth screens with 520 stocks ticking every second from a real broker (measured in the engine only).
 - Paper fills, the 15:15 cutoff and the 15:20 close on a live day with a broker.

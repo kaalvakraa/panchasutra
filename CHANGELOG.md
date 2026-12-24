@@ -22,6 +22,25 @@
   scan ran; "Client is already closed" fixed (the app reconnects by itself).
 - The reasons behind a model's pick are worked out about 150 times faster, with the same numbers.
 
+### Checked for other people's computers
+- **Installer:** carries Microsoft's C++ runtime (the app could not start on a new PC without it), asks at uninstall whether your
+  data should go too, and needs 64-bit Windows 10 or 11.
+- **Nothing in the pages comes from other websites any more** (the chart library and the fonts did).
+- **A notice before first use,** a privacy page, "Report a problem" and "Look for a new version" in Settings > About.
+- **AI intraday picks read the live candles.** With a broker connected they showed the prices of when the app was opened as
+  signals. A reading older than ten minutes is no longer a signal.
+- **Paper trading:** no false profit when a stock opens past an order's stop; splits and bonuses change the trade instead of closing
+  it at a loss; the 15:20 close never uses an old price after the app was closed or the PC slept; a stop "at the cost of the trade"
+  covers all of its costs; a full disk leaves no trade on screen that was not saved.
+- **Unfinished days:** a daily candle stored before the close is never taken for the closing price, by the evening scan, the swing list,
+  the market condition or the signals' record. A missed evening scan is made up for the next morning.
+- **The day a split or bonus takes effect,** stored candles are put on the new scale before anything reads them, charts included.
+- **Damaged files** are set aside (paper trades come back from the day's copy) instead of stopping the app; a settings file another program
+  holds open is never written over with the defaults.
+- **Brokers:** a lost connection is retried in half a minute, not an hour; scans no longer wait minutes for the morning download; a login
+  works after "too many requests"; Upstox's half-hour and Angel One's hourly limits are kept; FYERS prices start before the open; 5paisa
+  uses its own limits; a wrong PC clock no longer stops live candles, and you are told about it.
+
 ### Trade plans: the right candle, valid prices and the reward after costs
 - **The plan uses the last whole 15-minute candle.** With a broker connected it read only the candles saved when the app
   opened, and it took a candle for finished by the clock alone: after 3:30 PM the levels came from 3:15 to 3:20. It now uses

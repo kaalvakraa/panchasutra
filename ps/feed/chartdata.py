@@ -7,6 +7,8 @@ the broker's candles as soon as they come.
 
 Broker history comes in the sizes the broker offers (1m, 5m, 60m, 1d); the other timeframes are built from them
 (3m from 1m; 15m and 30m from 5m; 2h and 4h from 60m; weekly and monthly from daily), anchored at 09:15."""
+import functools
+import re
 import sqlite3
 import threading
 import time
@@ -14,6 +16,8 @@ import time
 import pandas as pd
 
 from sm import market as M
+
+from ps import files
 
 from . import freshness as FR
 
@@ -27,6 +31,7 @@ REFETCH_S = {"1m": 60, "5m": 120, "60m": 600, "1d": 3600}     # ask the broker a
 YAHOO_EVERY = 30.0
 _LAST = {}               # (sym, base) -> time the broker was last asked
 _GOT = {}                # (sym, base) -> time up to which the broker's candles are in
+_CHECKED = set()
 _FAILED = {}             # (sym, base) -> why the broker's last answer was not candles
 _FULL = set()            # (sym, base) whose older candles are all in, as far back as the broker goes
 _BUSY = {}               # (sym, base) -> the lock of the request under way
@@ -37,12 +42,38 @@ MINUTES = {"1m": 1, "5m": 5, "60m": 60}
 
 def _db():
     DB.parent.mkdir(parents=True, exist_ok=True)
+    if str(DB) not in _CHECKED:                      # once per run: a damaged cache is thrown away, it can be fetched again
+        files.sound_db(DB)
+        _CHECKED.add(str(DB))
     c = sqlite3.connect(DB, timeout=30, check_same_thread=False)
-    c.execute("CREATE TABLE IF NOT EXISTS c (sym TEXT, tf TEXT, t INTEGER, o REAL, h REAL, l REAL, cl REAL, v REAL, src TEXT, "
-              "PRIMARY KEY (sym, tf, t))")
+    try:
+        c.execute("CREATE TABLE IF NOT EXISTS c (sym TEXT, tf TEXT, t INTEGER, o REAL, h REAL, l REAL, cl REAL, v REAL, src TEXT, "
+                  "PRIMARY KEY (sym, tf, t))")
+    except sqlite3.DatabaseError:
+        c.close()                                    # Windows moves no file that is still open
+        raise
     return c
 
 
+def _again(fn):
+    """A cache that turns out damaged is thrown away and the question asked once more: every candle can be fetched again."""
+    @functools.wraps(fn)
+    def run(*a, **k):
+        try:
+            return fn(*a, **k)
+        except sqlite3.DatabaseError as e:
+            if isinstance(e, sqlite3.OperationalError) and "malformed" not in str(e):
+                raise
+            with _LOCK:
+                files.sound_db(DB)
+                for m in (_LAST, _GOT, _FAILED):
+                    m.clear()
+                _FULL.clear()
+            return fn(*a, **k)
+    return run
+
+
+@_again
 def cached(sym, tf, since=0):
     with _LOCK:
         c = _db()
@@ -52,6 +83,7 @@ def cached(sym, tf, since=0):
             c.close()
 
 
+@_again
 def store(sym, tf, rows, src):
     if not rows:
         return
@@ -92,6 +124,31 @@ def _newest_first(ask, lo, hi, span):
     return out, None
 
 
+PASSING = re.compile(r"could not reach|slow down|could not be read|timed out|HTTP 5\d\d|try(ing)? again", re.I)
+
+
+def _new_scale(rows, got):
+    """The broker's finished candles that are also in the cache have moved by a split's ratio, all by the same."""
+    from ps.adjust import split_like
+    new = {int(r[0]): float(r[4]) for r in got or [] if r[4]}
+    fs = [new[r[0]] / r[4] for r in rows[-4:-1] if r[0] in new and r[4]]
+    return bool(fs) and all(split_like(f) and not 1 / 1.2 < f < 1.2 and abs(f / fs[0] - 1) < 0.02 for f in fs)
+
+
+def forget(sym):
+    """Drop every cached candle of a stock: they are on an old scale."""
+    with _LOCK:
+        c = _db()
+        try:
+            c.execute("DELETE FROM c WHERE sym=?", (sym,))
+            c.commit()
+        finally:
+            c.close()
+    for k in [k for k in _LAST if k[0] == sym]:
+        _LAST.pop(k, None)
+    _FULL.difference_update([k for k in _FULL if k[0] == sym])
+
+
 def broker_history(sym, base, now=None, fetch=None):
     """Cached candles of one base size, topped up from the broker when the cache is behind (inside the budget)."""
     key = (sym, base)
@@ -117,7 +174,13 @@ def _broker_history(sym, base, now, fetch):
     def ask(a, z):
         return (fetch or AN.history)(sym, base, a, z)
     with RT.kind("chart"):                           # ahead of the bulk downloads, and never waiting for long
-        got, err = _newest_first(ask, rows[-1][0] if rows else since, now, span)
+        # three finished candles again with the new ones: their prices tell whether the broker has put its history on
+        # another scale since (a split or bonus)
+        got, err = _newest_first(ask, rows[-4:][0][0] if rows else since, now, span)
+        if err is None and rows and _new_scale(rows, got):
+            forget(sym)
+            rows = []
+            got, err = _newest_first(ask, since, now, span)
         if err is None:
             _GOT[key] = now
             if not rows:
@@ -139,8 +202,11 @@ def _broker_history(sym, base, now, fetch):
         _FAILED.pop(key, None)
     else:
         _FAILED[key] = str(err)
-        if isinstance(err, Later):                   # no free request just now (the broker was not asked): soon again
-            _LAST[key] = now - REFETCH_S[base] + SOON
+        # no free request just now (the broker was not asked): soon again. Out of reach or "slow down": in half a minute.
+        # A refusal ("invalid symbol") will be the same next time: at the usual pace.
+        soon = SOON if isinstance(err, Later) else RETRY_S - 5 if PASSING.search(str(err)) else None
+        if soon is not None:
+            _LAST[key] = now - REFETCH_S[base] + soon
     return rows
 
 
