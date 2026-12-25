@@ -26,13 +26,7 @@ JOURNAL = M.DATA / "paper_journal.json"
 PAPER_SYMS = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX"]
 
 
-def bars(sym, tf):
-    """Cached history merged with a fresh Yahoo pull (30 s memo)."""
-    key = (sym, tf)
-    with _LOCK:
-        hit = _CACHE.get(key)
-        if hit and time.time() - hit[0] < 30:
-            return hit[1]
+def _yahoo(sym, tf):
     y = urllib.parse.quote(B.yahoo(sym))
     d = M.get_json(f"https://query1.finance.yahoo.com/v8/finance/chart/{y}?interval={tf}&range={RANGE[tf]}", 20)["chart"]["result"][0]
     o = d["indicators"]["quote"][0]
@@ -41,10 +35,30 @@ def bars(sym, tf):
     df["volume"] = df["volume"].fillna(0)
     # real candles only: while the market trades Yahoo adds a loose row at the second of the last trade
     t = df.index.hour * 60 + df.index.minute
-    df = df[(t >= 555) & (t < 930) & (df.index.second == 0) & ((t - 555) % TFMIN[tf] == 0)]
+    return df[(t >= 555) & (t < 930) & (df.index.second == 0) & ((t - 555) % TFMIN[tf] == 0)]
+
+
+def bars(sym, tf):
+    """Cached history merged with a fresh Yahoo pull (30 s memo)."""
+    key = (sym, tf)
+    with _LOCK:
+        hit = _CACHE.get(key)
+        if hit and time.time() - hit[0] < 30:
+            return hit[1]
     old = B.load(sym, tf) if tf in ("5m", "60m") else None
+    try:
+        df = _yahoo(sym, tf)
+    except Exception:
+        if old is None or not len(old):
+            raise
+        # Yahoo is out of reach: the stored candles still show the past trades. A day stored half-way is left out, or its
+        # last candle would pass for a signal of now
+        end = old.index[-1]
+        if end.hour * 60 + end.minute + TFMIN[tf] < 925:
+            old = old[old.index.normalize() < end.normalize()]
+        df = old.iloc[:0]
     if old is not None:
-        df = pd.concat([old, df])
+        df = pd.concat([old, df]) if len(df) else old
         df = df[~df.index.duplicated(keep="last")].sort_index()
     with _LOCK:
         _CACHE[key] = (time.time(), df)
@@ -120,7 +134,7 @@ def chart_trades(sym, tf="5m", strat=None, trend=None, exit_mode=None, max_cost_
     cost = cost_frac(sym)
     out = []
     for side, g in ((1, p[0]), (-1, p[1])):
-        entry_ok, exit_idx = windows(g)
+        entry_ok, exit_idx = windows(g, strat)
         sig, stop = fn(g)
         sig = np.asarray(sig, bool) & entry_ok & trend_mask(g, trend)
         taken = set()
@@ -164,6 +178,8 @@ def chart_trades(sym, tf="5m", strat=None, trend=None, exit_mode=None, max_cost_
                         "R": round(float(net), 2), "gross": round(float(gross), 2), "reason": "open" if live else why,
                         "status": "OPEN" if live else "CLOSED", "risk_pct": round(r / abs(e) * 100, 2)})
     out.sort(key=lambda x: x["t_in"])
+    if strat == "RS pullback" and sym in B.INDICES:
+        return {"sym": sym, "tf": tf, "strat": strat, "trades": [], "note": "This one buys stocks that are ahead of Nifty, so it has no trades on an index."}
     closed = [x["R"] for x in out if x["status"] == "CLOSED"]
     summ = {"n": len(closed), "win": round(100 * np.mean([r > 0 for r in closed]), 1) if closed else None,
             "avgR": round(float(np.mean(closed)), 3) if closed else None, "totR": round(float(np.sum(closed)), 1) if closed else 0}

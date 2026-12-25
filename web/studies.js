@@ -108,8 +108,14 @@ function setSpec(id) {                                               // what the
   const r = id.startsWith("setup_") ? {inputs: (TR && TR.inputs) || [], plots: []} : PINE.res[key] || {}, s = PINE.list.find(x => x.id === +key); if (!s) return null;
   PREFS.pine_set = PREFS.pine_set || {}; PREFS.pine_set[key] = {inputs: {}, style: {}, ...PREFS.pine_set[key]};
   return {name: s.name, now: PREFS.pine_set[key], own: key, only: id.startsWith("setup_"),
-    inputs: (r.inputs || []).map(q => ({key: q.key, label: q.title, def: q.value, tip: q.tooltip, min: q.minval, max: q.maxval, step: q.step, options: q.options, type: q.options ? "select" : q.type === "price" ? "float" : /int|float|bool|source|color/.test(q.type) ? q.type : "text"})),
+    inputs: (r.inputs || []).map(inputRow),
     parts: (r.plots || []).filter(p => !p.hidden).map((p, n) => ({k: p.title || "p" + n, title: p.title || "Plot " + (n + 1), c: [p.color], w: p.linewidth || 1, line: "solid", type: p.type, on: true, op: 100}))};
+}
+const inputRow = q => ({key: q.key, label: q.title, def: q.value, tip: q.tooltip, min: q.minval, max: q.maxval, step: q.step, options: q.options, type: q.options ? "select" : q.type === "price" ? "float" : /int|float|bool|source|color/.test(q.type) ? q.type : "text"});
+function setDraft(b) {                                               // one of the app's own strategies: OK keeps your version, Cancel nothing
+  SET = {id: "draft", tab: "in", was: "{}", spec: {name: b.name, now: {inputs: {}, style: {}}, only: true, draft: b, inputs: b.inputs.map(inputRow), parts: []}};
+  setDraw(); $("setbox").style.display = "flex";
+  const f = $("setbox").querySelector(".sb input,.sb select"); if (f) f.focus();
 }
 function setOpen(id) {
   const spec = setSpec(id); if (!spec) return;
@@ -119,7 +125,7 @@ function setOpen(id) {
   const f = $("setbox").querySelector(".sb input,.sb select"); if (f) f.focus();
 }
 function setLive() {                                                 // every change shows at once
-  if (!SET) return;
+  if (!SET || SET.spec.draft) return;
   if (SET.spec.only) return prefSave({pine_set: PREFS.pine_set}).then(() => tload());      // the engine runs a setup with its saved inputs (Cancel puts them back)
   if (SET.spec.own) return SET.tab === "in" ? pineRefresh() : pineDraw();
   indApply();
@@ -129,6 +135,12 @@ function setClose(ok) {
   const {spec, was, id} = SET;
   if (!ok) { Object.keys(spec.now).forEach(k => delete spec.now[k]); Object.assign(spec.now, JSON.parse(was)); }
   clearTimeout(SETT);
+  if (spec.draft) {
+    SET = null; $("setbox").style.display = "none"; $("setbox").innerHTML = "";
+    if (!ok) return;
+    const diff = Object.fromEntries(spec.inputs.filter(q => spec.now.inputs[q.key] !== undefined && spec.now.inputs[q.key] !== q.def).map(q => [q.key, spec.now.inputs[q.key]]));
+    return Object.keys(diff).length ? builtinSave(spec.draft, diff) : toast("Nothing was changed.");
+  }
   const kept = ok || spec.only ? prefSave(spec.own ? {pine_set: PREFS.pine_set} : {studies: STUDIES()}) : null;
   SET = null; $("setbox").style.display = "none"; $("setbox").innerHTML = "";
   if (spec.only) kept.then(() => tload()); else if (spec.own) pineRefresh(); else { indApply(); indButton(); }
@@ -162,8 +174,8 @@ function setDraw() {
     : '<div class="muted" style="margin-bottom:6px">Show this indicator on charts of:</div>' + SPANS.map(([k, l]) => `<div class="sr"><label class="ck"><input type="checkbox" data-span="${k}" ${!s.spans || s.spans.includes(k) ? "checked" : ""}><span>${l}</span></label></div>`).join("");
   el.innerHTML = `<div class="sh"><b>${esc(spec.name)}</b><button type="button" data-do="cancel" aria-label="Close">✕</button></div>
     <div class="st" role="tablist">${[["in", "Inputs"], ["st", "Style"], ["vi", "Visibility"]].filter(([k]) => !spec.only || k === "in").map(([k, l]) => `<button type="button" role="tab" aria-selected="${tab === k}" class="${tab === k ? "on" : ""}" data-tab="${k}">${l}</button>`).join("")}</div>
-    <div class="sb">${body}</div>
-    <div class="sf"><button type="button" data-do="reset">Reset settings</button>${spec.kind ? '<button type="button" data-do="default" title="New ones of this kind start like this">Save as default</button>' : ""}<span style="flex:1"></span><button type="button" data-do="cancel">Cancel</button><button type="button" data-do="ok" class="on">OK</button></div>`;
+    <div class="sb">${spec.draft ? '<div class="muted" style="font-size:12px;margin-bottom:6px">Your changes are kept as your own version. The app\'s original stays in the list.</div>' : ""}${body}</div>
+    <div class="sf"><button type="button" data-do="reset">Reset settings</button>${spec.kind ? '<button type="button" data-do="default" title="New ones of this kind start like this">Save as default</button>' : ""}<span style="flex:1"></span><button type="button" data-do="cancel">Cancel</button><button type="button" data-do="ok" class="on">${spec.draft ? "Save my version" : "OK"}</button></div>`;
   el.querySelector(".sb").scrollTop = at;
 }
 $("setbox").addEventListener("click", e => {

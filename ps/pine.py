@@ -18,6 +18,7 @@ What it understands
     ta.: sma ema rma wma vwma hma rsi atr tr stdev highest lowest change mom roc crossover crossunder cross
          rising falling barssince valuewhen cum macd bb stoch cci mfi vwap supertrend dmi pivothigh pivotlow
          linreg correlation
+    nifty.: close change sma ema roc;  daily.: open high low close sma ema narrowest  (this app's own: ps/pinedata.py)
     math.: abs max min round sqrt pow log log10 exp sign floor ceil avg sum pi e;  nz, na, fixnan
     color.new, color.rgb and the named colors;  str.tostring
     plot, plotshape, plotchar, hline, bgcolor, barcolor  (fill, alertcondition and the like are skipped)
@@ -34,6 +35,7 @@ import math
 import re
 import time as _time
 
+from . import pinedata as PD
 from . import pinestrat as PS
 
 MAX_BARS = 5000
@@ -652,6 +654,7 @@ class Run:
         self._pre = {}            # precomputed series (OBV, session VWAP)
         self.lazy = False         # version 6 skips the right side of and / or when the left side decides
         self.book = None          # the simulated position of a strategy() script (ps/pinestrat.py)
+        self.data = None          # Nifty's and the daily prices (ps/pinedata.py)
 
     # -- helpers
     def warn(self, msg):
@@ -937,6 +940,8 @@ class Run:
             if self.book is None:
                 raise PineError(f"'{nm}' needs strategy(\"...\") at the top of the script", line)
             return self.book.value(nm, self.i)
+        if nm in PD.NAMES:
+            return self.outside(nm)
         if nm == "last_bar_index":
             return self.n - 1
         if nm in ("ta.vwap", "ta.obv"):
@@ -962,6 +967,14 @@ class Run:
             raise PineError(f"'{nm}' is not supported in this app", line)
         raise PineError(f"unknown name '{nm}'", line)
 
+    def outside(self, nm, n=None):
+        """A price that is not on this chart: Nifty's, or the stock's daily one."""
+        v = self.data.value(nm, self.i, n) if self.data is not None else None
+        who = nm.split(".")[0]
+        if self.data is None or who in self.data.missing:
+            self.warn(f"{who}.* is empty: {'Nifty' if who == 'nifty' else 'the daily'} prices are not stored for this chart yet")
+        return v
+
     def history(self, x):
         off = num(self.ev(x.off))
         if off is None or not 0 <= off < BIG or off != int(off):
@@ -985,6 +998,9 @@ class Run:
                 return self.builtin_series(nm, j)
             if nm == "strategy.position_size" and self.book is not None:
                 return self.book.sizes[j]
+            if nm in PD.NAMES:
+                self.outside(nm)
+                return self.data.value(nm, j) if self.data is not None else None
             raise PineError(f"unknown name '{nm}'", x.line)
         if tgt.k == "call":
             self.ev(tgt)                     # keep the call's own series going on this candle
@@ -1085,18 +1101,25 @@ class Run:
         return out
 
     # -- the session's running VWAP
-    def vwap(self, node, src, line):
-        st = self.st(node, lambda: {"day": None, "pv": 0.0, "v": 0.0})
+    def vwap(self, node, src, anchor=None, mult=None):
+        """From the start of the day, or from each candle where `anchor` is true; with `mult`, its bands too, as in Pine."""
+        st = self.st(node, lambda: {"day": None, "pv": 0.0, "v": 0.0, "p2v": 0.0})
         day = int((self.b["time"][self.i] + 19800) // 86400)
-        if st["day"] != day:
-            st.update(day=day, pv=0.0, v=0.0)
+        if anchor or (anchor is None and st["day"] != day):
+            st.update(pv=0.0, v=0.0, p2v=0.0)
+        st["day"] = day
         vol = self.b["volume"][self.i] or 0.0
         s = num(src)
         if s is None:
-            return None
+            return None if mult is None else [None, None, None]
         st["pv"] += s * vol
         st["v"] += vol
-        return st["pv"] / st["v"] if st["v"] else s
+        st["p2v"] += s * s * vol
+        out = st["pv"] / st["v"] if st["v"] else s
+        if mult is None:
+            return out
+        dev = mult * math.sqrt(max(0.0, st["p2v"] / st["v"] - out * out)) if st["v"] else 0.0
+        return [out, out + dev, out - dev]
 
 
 def _fmt(v):
@@ -1135,10 +1158,13 @@ def handler(*names):
 
 @handler("indicator", "study")
 def _indicator(r, x):
-    title, shorttitle, overlay = r.argv(x, ["title", "shorttitle", "overlay", "format", "precision", "scale", "max_bars_back", "timeframe",
-                                            "timeframe_gaps", "explicit_plot_zorder", "max_lines_count", "max_labels_count",
-                                            "max_boxes_count", "max_polylines_count", "dynamic_requests", "behind_chart", "calc_bars_count"])[:3]
+    a = r.argv(x, ["title", "shorttitle", "overlay", "format", "precision", "scale", "max_bars_back", "timeframe",
+                   "timeframe_gaps", "explicit_plot_zorder", "max_lines_count", "max_labels_count",
+                   "max_boxes_count", "max_polylines_count", "dynamic_requests", "behind_chart", "calc_bars_count"])
+    title, shorttitle, overlay = a[:3]
     if r.i == 0:
+        if a[7]:
+            r.warn(f"The script's own timeframe ({a[7]}) is not used: it runs on the candles of the chart you are looking at")
         r.meta.update(title=str(title or "My indicator"), short=str(shorttitle or title or ""), overlay=bool(overlay))
     return None
 
@@ -1489,6 +1515,13 @@ def _msum(r, x):
     return sum(w) if w else None
 
 
+@handler(*PD.CALLS)
+def _outside(r, x):
+    n = _len(r.argv(x, ["length"], 1)[0])
+    v = r.outside(x.fn, n)
+    return truthy(v) if x.fn == "daily.narrowest" else v
+
+
 @handler("ta.sma")
 def _ta_sma(r, x):
     src, n = r.argv(x, ["source", "length"], 2)[:2]
@@ -1578,7 +1611,7 @@ def _ta_tr(r, x):
 
 @handler("ta.stdev", "ta.dev", "ta.variance")
 def _ta_stdev(r, x):
-    src, n = r.argv(x, ["source", "length", "biased"], 2)[:2]
+    src, n, biased = r.argv(x, ["source", "length", "biased"], 2)[:3]
     s = r.series(x)
     s.push(num(src))
     w = s.window(_len(n))
@@ -1587,7 +1620,9 @@ def _ta_stdev(r, x):
     m = sum(w) / len(w)
     if x.fn == "ta.dev":
         return sum(abs(v - m) for v in w) / len(w)
-    var = sum((v - m) ** 2 for v in w) / len(w)
+    if biased is False and len(w) < 2:
+        return None                                        # one value has no sample deviation
+    var = sum((v - m) ** 2 for v in w) / (len(w) - (biased is False))
     return var if x.fn == "ta.variance" else math.sqrt(var)
 
 
@@ -1781,8 +1816,9 @@ def _ta_mfi(r, x):
 
 @handler("ta.vwap")
 def _ta_vwap(r, x):
-    src = r.argv(x, ["source", "anchor", "stdev_mult"], 1)[0]
-    return r.vwap(x, src, x.line)
+    src, anchor, mult = r.argv(x, ["source", "anchor", "stdev_mult"], 1)
+    given = len(x.args[0]) > 1 or "anchor" in x.args[1]
+    return r.vwap(x, src, truthy(anchor) if given else None, num(mult))
 
 
 @handler("ta.supertrend")
@@ -1996,10 +2032,11 @@ def is_strategy(src):
     return any(re.search(r"(?<![\w.])strategy\s*\(", _code(ln)) for ln in (src or "").split("\n"))
 
 
-def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None):
+def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None, data=None, now=None):
     """Run a script on the chart's candles. Returns what to draw:
     {"ok", "title", "overlay", "inputs", "plots": [{"id", "title", "type", "color", "colors", "linewidth", "data"}], "shapes": [...],
-     "hlines": [...], "bgcolors", "barcolors", "times", "warnings"} or {"ok": False, "error": "line 4: ..."}."""
+     "hlines": [...], "bgcolors", "barcolors", "times", "warnings"} or {"ok": False, "error": "line 4: ..."}.
+    With `now` (seconds), a last candle that has not closed by then gives a setup no new signal."""
     vp = _version_problem(src) or unsupported(src)
     if vp:
         return {"ok": False, "error": vp, "version": version(src)}
@@ -2009,8 +2046,11 @@ def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None):
         r = Run(tree, bars, tf)
         r.lazy = version(src) >= 6
         r.over = inputs if isinstance(inputs, dict) else {}
+        r.data = (data or PD.Data(sym, tf, PS.TF_MINUTES.get(tf))).over(bars["time"])
         if is_strategy(src):
             r.book = PS.Book(bars, tf, smart, cost)
+            ends = r.close_time(r.n - 1)
+            r.book.forming = now is not None and ends is not None and now < ends
         _mark_history(tree, r.hist_needed)
         r.execute()
     except PineError as e:

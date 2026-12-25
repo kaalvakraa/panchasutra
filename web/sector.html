@@ -753,7 +753,7 @@ function tsel(idx) {
   const list = (idx ? TLIST : SLIST) || [];
   $("tstrat").innerHTML = (idx ? `<option value="candidate">★ Nifty intraday · Index ORB</option>` : `<option value="candidate">★ Swing system · VCP</option>`) +
     list.map(s => `<option value="${esc(s)}">${idx ? "Intraday · " : "Swing · "}${esc(s)}</option>`).join("") +
-    `<optgroup label="Opens the full chart">${idx ? "" : '<option value="ai_intraday">◆ AI intraday</option>'}${MINE.map(s => `<option value="custom:${s.id}">Mine · ${esc(s.name)}</option>`).join("")}<option value="new">＋ Add custom trade (Pine Script)…</option></optgroup>`;
+    `<optgroup label="Opens the full chart"><option value="edit">✎ Change this strategy…</option>${idx ? "" : '<option value="ai_intraday">◆ AI intraday</option>'}${MINE.map(s => `<option value="custom:${s.id}">Mine · ${esc(s.name)}</option>`).join("")}<option value="new">＋ Add custom trade (Pine Script)…</option></optgroup>`;
   $("texit").innerHTML = '<option value="">Default exit</option>' + (idx ? [["rr15", "Target 1.5R"], ["rr2", "Target 2R"], ["rr3", "Target 3R"], ["smart", "Smart trailing stop"], ["trail", "2.5-ATR trailing stop"], ["eod", "Hold to 15:15"]] : Object.entries(SEXITS))
     .map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("");
   $("tstrat").value = TSTRAT; $("texit").value = TEXIT;
@@ -763,9 +763,9 @@ let MINE = [];
 const readMine = () => fetch("/api/ps/setups").then(r => r.ok ? r.json() : {setups: []}).then(d => { MINE = d.setups || []; }).catch(() => {});
 readMine();
 addEventListener("message", e => { if (e.origin === location.origin && e.data === "ps-close") readMine().then(() => { if (MSYM && $("modal").style.display === "flex") tsel(isIdx(MSYM)); }); });
-const inFull = s => s === "ai_intraday" || s === "new" || String(s || "").startsWith("custom:");
+const inFull = s => s === "ai_intraday" || s === "new" || /^edit/.test(s || "") || String(s || "").startsWith("custom:");
 $("tstrat").onchange = e => {
-  const v = e.target.value;
+  const v = e.target.value === "edit" ? "edit:" + TSTRAT : e.target.value;
   if (!inFull(v)) { TSTRAT = v; tload(); return; }
   e.target.value = TSTRAT; const tf = v === "ai_intraday" ? "5m" : MTF;
   if (window.labShow) window.labShow(MSYM, v, tf); else location.href = "/stock.html?" + new URLSearchParams({sym: MSYM, strat: v, tf});

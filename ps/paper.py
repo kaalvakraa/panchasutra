@@ -865,7 +865,7 @@ def modify(body):
 def _id(body):
     try:
         return int(body.get("id"))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ValueError("Give the trade's number.") from None
 
 

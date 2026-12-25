@@ -104,6 +104,8 @@ table.lb{width:100%;border-collapse:collapse;font-size:11.5px}
       <div id="swmk"></div>
       <div class="h" style="margin-top:12px">The rules</div>
       <ol class="rules" id="swrules"></ol>
+      <button class="btn2" id="swedit" style="margin-top:8px">✎ Change these rules</button>
+      <div class="muted" style="font-size:11px;margin-top:5px">Your version is kept under My trade setups, with its own list of new entries. This page's research and radar stay with the original rules.</div>
     </div>
   </div>
 
@@ -141,20 +143,22 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
 const sg = v => v == null ? "–" : (v > 0 ? "+" : "") + v;
 // inside the dashboard the chart opens over the page; on its own this page has no chart, so the stock window takes its place
-const show = (sym, strat) => window.labShow ? window.labShow(sym, strat || "candidate", "1d") : location.href = "/stock.html?" + new URLSearchParams({sym, strat: strat || "candidate", tf: "1d"});
+const show = (sym, strat, tf) => window.labShow ? window.labShow(sym, strat || "candidate", tf || "1d") : location.href = "/stock.html?" + new URLSearchParams({sym, strat: strat || "candidate", tf: tf || "1d"});
 addEventListener("message", e => { if (e.origin === location.origin && e.data === "ps-close") mine(); });      // the chart was closed: a setup may be new, changed or gone
 // the user's own trade setups (Pine Script strategies): saved ones with their test over all stocks, and a new one
 async function mine() {
   let d;
   try { const r = await fetch("/api/ps/setups"); if (!r.ok) throw 0; d = await r.json(); } catch (e) { $("mine").innerHTML = '<div class="card"><div class="empty">Your setups could not be read. They are tried again in a moment.</div></div>'; clearTimeout(mine.again); mine.again = setTimeout(mine, 8000); return; }
   const run = d.state && d.state.running, busy = id => run === id;
+  const day = s => String(s.base || "").startsWith("intraday:"), opens = id => { const s = d.setups.find(x => String(x.id) === id); return s && day(s) ? ["NIFTY", "custom:" + id, "5m"] : ["RELIANCE", "custom:" + id]; };
   $("mine").innerHTML = d.setups.map(s => { const r = s.result, m = r && r.summary, sig = (r && r.signals || []).slice(0, 5);
-    return `<div class="card"><div class="hrow"><div class="h">${esc(s.name)}</div><button class="btn2" data-open="${s.id}">Open</button></div>
-      <div class="list">${m && m.n ? `<div class="row" data-s="${esc((sig[0] || {}).sym || "RELIANCE")}" data-c="${s.id}"><span class="s">${m.n} trades on ${r.stocks} stocks</span><span class="r ${m.avgR >= 0 ? "up" : "down"}">${sg(m.avgR)}R a trade</span><span class="m">${m.win}% won · since ${new Date(r.recent_from * 1000).toLocaleDateString("en-IN", {month: "short", year: "numeric"})}: ${r.recent.n ? sg(r.recent.avgR) + "R" : "no trades"}</span></div>` : `<div class="empty">${busy(s.id) ? `Testing: ${d.state.done || 0} of ${d.state.total || "all"} stocks` : r ? "No trades on any stock. Loosen its rules." : "Not tested on all stocks yet."}</div>`}
+    return `<div class="card"><div class="hrow"><div class="h">${esc(s.name)}${s.base ? ' <span class="pill b">MY VERSION</span>' : ""}</div><button class="btn2" data-open="${s.id}">Open</button></div>
+      <div class="list">${m && m.n ? `<div class="row" data-s="${esc((sig[0] || {}).sym || "RELIANCE")}" data-c="${s.id}"><span class="s">${m.n} trades on ${r.stocks} stocks</span><span class="r ${m.avgR >= 0 ? "up" : "down"}">${sg(m.avgR)}R a trade</span><span class="m">${m.win}% won · since ${new Date(r.recent_from * 1000).toLocaleDateString("en-IN", {month: "short", year: "numeric"})}: ${r.recent.n ? sg(r.recent.avgR) + "R" : "no trades"}</span></div>` : `<div class="empty">${day(s) ? "Trades within the day, on the index's 5-minute chart. Open it to see its trades." : busy(s.id) ? `Testing: ${d.state.done || 0} of ${d.state.total || "all"} stocks` : r ? "No trades on any stock. Loosen its rules." : "Not tested on all stocks yet."}</div>`}
       ${sig.map(x => `<div class="row" data-s="${esc(x.sym)}" data-c="${s.id}"><span class="s">${esc(x.sym)} <span class="pill b">TRIGGERED</span></span><span class="r">${x.p_in ? "₹" + x.p_in : ""}</span></div>`).join("")}</div></div>`; }).join("")
     + `<div class="card"><div class="h">${d.setups.length ? "Another setup" : "Build your own"}</div><div class="muted" style="font-size:12px;margin:4px 0 10px">Write the entry, stop and target in Pine Script, or start from the example. It is drawn on the chart and tested on every stock, with the smart trailing stop if you want it.</div><button class="btn2 main" id="newsetup">＋ Add custom trade (Pine Script)</button></div>`;
   $("newsetup").onclick = () => show("RELIANCE", "new");
-  document.querySelectorAll("#mine [data-open]").forEach(b => b.onclick = () => show("RELIANCE", "custom:" + b.dataset.open));
+  $("swedit").onclick = () => show("RELIANCE", "edit:candidate");
+  document.querySelectorAll("#mine [data-open]").forEach(b => b.onclick = () => show(...opens(b.dataset.open)));
   document.querySelectorAll("#mine .row[data-c]").forEach(r => r.onclick = () => show(r.dataset.s, "custom:" + r.dataset.c));
   clearTimeout(mine.again); mine.again = setTimeout(mine, run ? 4000 : 30000);
 }

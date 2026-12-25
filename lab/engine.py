@@ -46,9 +46,12 @@ def trend_mask(f, kind):
     raise ValueError(kind)
 
 
-def windows(f):
+EARLY = {"Opening drive"}              # its signal IS the day's first candle, which the others leave out
+
+
+def windows(f, strat=None):
     tf = f["tf"]
-    entry_ok = (f["mins"] >= 555 + tf) & (f["mins"] <= 870)            # 09:15+1 bar .. 14:30
+    entry_ok = (f["mins"] >= 555 + (0 if strat in EARLY else tf)) & (f["mins"] <= 870)            # 09:15+1 bar .. 14:30
     # last bar whose close is at or before 15:15 (square off before the broker's MIS cut-off)
     exit_idx = pd.Series(np.where(f["mins"] + tf <= 915, np.arange(f["n"]), -1)).groupby(f["day"]).max().values
     return entry_ok, exit_idx
@@ -108,8 +111,8 @@ CTX = ["rvol", "chg", "rs", "gap", "datr_pct", "adx", "d_ret5"]
 
 def run_symbol(sym, f, fm, cost, trends=("D", "I", "DI"), strategies=None, max_per_day=1):
     rows = []
-    entry_ok, exit_idx = windows(f)
     for name, fn in (strategies or STRATEGIES).items():
+        entry_ok, exit_idx = windows(f, name)
         for side, g in ((1, f), (-1, fm)):
             try:
                 sig, stop = fn(g)

@@ -265,11 +265,11 @@ html,body{background:var(--bg)}
 #setbox .st{display:flex;gap:4px;padding:0 14px;border-bottom:1px solid var(--line)}
 #setbox .st button{border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:var(--muted);padding:7px 8px;font-weight:600}html #sm #setbox .st button.on,html #sm.dark #setbox .st button.on{background:transparent;color:var(--ink);border-color:transparent;border-bottom-color:var(--blue)}
 #setbox .sb{padding:10px 14px;overflow:auto;flex:1;min-height:120px}
-#setbox .sr{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:36px}
+#setbox .sr{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:36px;padding:2px 0}
 #setbox .ck{display:flex;align-items:center;gap:8px;cursor:pointer}
 #setbox .sc{display:flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:flex-end}
 #setbox select,#setbox input[type=number],#setbox input[type=text]{font:500 13px Inter,system-ui,sans-serif;border:1px solid var(--line);border-radius:6px;padding:5px 7px;background:var(--card);color:var(--ink)}
-#setbox .sr>select,#setbox .sr>input[type=number],#setbox .sr>input[type=text]{width:200px;box-sizing:border-box}#setbox .sc input[type=number]{width:66px}
+#setbox .sr>select,#setbox .sr>input[type=number],#setbox .sr>input[type=text]{width:200px;max-width:46%;flex:none;box-sizing:border-box}#setbox .sc input[type=number]{width:66px}
 #setbox input[type=color]{width:30px;height:26px;padding:2px;border:1px solid var(--line);border-radius:6px;background:var(--card);cursor:pointer}#setbox .op input{width:58px;vertical-align:middle}
 #setbox .sf{display:flex;gap:6px;padding:10px 14px;border-top:1px solid var(--line)}
 #setbox button:focus-visible,#setbox input:focus-visible,#setbox select:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
@@ -338,7 +338,7 @@ html,body{background:var(--bg)}
 <div id="pined"><div class="pbox">
   <div class="side"><b style="font-size:12px">Your scripts</b><div id="plist" style="display:flex;flex-direction:column;gap:4px"></div>
     <button id="pnew" type="button">＋ New indicator</button><button id="pnews" type="button">＋ New trade setup</button>
-    <div class="help">Pine Script version 5, as on TradingView: indicator(), inputs, var, if / for / while, your own functions, plot, plotshape, plotchar, hline, bgcolor, barcolor, and the ta.* and math.* functions most indicators use.<br><br><b>Trade setups</b> start with strategy() and use strategy.entry, strategy.exit (stop, limit, profit, loss, trail_points), strategy.close and strategy.position_size. A saved setup is in the trade list above the chart, and can be tested on every stock. Paper only: it never places an order.<br><br>Not yet: request.security, line / label / box / table drawings, arrays and imports.</div></div>
+    <div class="help">Pine Script version 5, as on TradingView: indicator(), inputs, var, if / for / while, your own functions, plot, plotshape, plotchar, hline, bgcolor, barcolor, and the ta.* and math.* functions most indicators use.<br><br><b>Trade setups</b> start with strategy() and use strategy.entry, strategy.exit (stop, limit, profit, loss, trail_points), strategy.close and strategy.position_size. A saved setup is in the trade list above the chart, and can be tested on every stock. Paper only: it never places an order.<br><br>This app's own names: nifty.close, nifty.change, nifty.sma(n), nifty.ema(n), nifty.roc(n) for Nifty, and daily.open, high, low, close, daily.sma(n), daily.ema(n) for the stock's day before.<br><br><b>The app's own strategies</b> can be changed too: choose one in the trade list and press Edit rules. Your version is kept beside the original.<br><br>Not yet: request.security, line / label / box / table drawings, arrays and imports.</div></div>
   <div class="main">
     <div class="bar"><input id="pname" placeholder="Name" style="flex:1"><button id="pex" type="button" title="Put the example in the editor">Example</button><button id="pclose" type="button">Close</button></div>
     <textarea id="pcode" spellcheck="false" placeholder="//@version=5&#10;indicator(&quot;My indicator&quot;, overlay=true)&#10;plot(ta.ema(close, 20))"></textarea>

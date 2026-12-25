@@ -2,6 +2,20 @@
 
 ## 0.3.0 (December 2026)
 
+### The app's own strategies can be changed
+- **Settings and Edit rules** on every built-in trade strategy: the 23 daily ones for stocks and the 39 five-minute ones for
+  indices. Settings changes its numbers (lengths, stop, target, longest hold, long or short only); Edit rules opens it in Pine
+  Script. Your version is kept beside the original and says what differs; "Back to the original" removes it. An unchanged copy
+  gives the original's signals (checked on the same candles). The AI intraday model is trained, not written, so it has no rules
+  to change; Swing Lab's research and radar stay with the original rules.
+- **For scripts:** `nifty.close`, `nifty.change`, `nifty.sma/ema/roc(n)` and `daily.open/high/low/close`, `daily.sma/ema(n)`.
+- **Fixed:** the index strategies were missing from the list on an installed app; "Opening drive" could never trade; strategies
+  that need the daily trend had none in the first half hour or so of some mornings; the index trade list was empty while Yahoo
+  was out of reach.
+- **Fixed in your own setups:** a candle still forming no longer gives a "buy at the next open" that can vanish; a day saved
+  half-way is no longer tested as if it had closed; a target reached on the candle the trade was bought at the open of now
+  counts; `ta.stdev(…, false)`, `ta.vwap` with an anchor or bands work, and a script's own `timeframe` says it is not used.
+
 ### Your own trading systems, AI models, and repairs
 - **Add custom trade:** write a trade setup in Pine Script (`strategy()`) from the trade list on any chart or from Swing Lab;
   it is drawn, tested on every stock and kept.

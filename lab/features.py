@@ -145,11 +145,16 @@ def build(df, daily, tf_min=5, index_feat=None, sign=1):
         e20, e50 = dc.ewm(span=20, adjust=False).mean(), dc.ewm(span=50, adjust=False).mean()
         dtr = pd.concat([daily["high"] - daily["low"], (daily["high"] - dc.shift()).abs(), (daily["low"] - dc.shift()).abs()], axis=1).max(axis=1)
         datr = dtr.ewm(alpha=1 / 14, adjust=False).mean()
-        ctx = pd.DataFrame({"dup": (dc > e20) & (e20 > e50), "ddn": (dc < e20) & (e20 < e50),
+        raw = pd.DataFrame({"dup": (dc > e20) & (e20 > e50), "ddn": (dc < e20) & (e20 < e50),
                             "datr_pct": (datr / dc * 100).abs(), "d_e20": e20, "d_ret5": sign * dc.pct_change(5) * 100,
-                            "nr7": (daily["high"] - daily["low"]) <= (daily["high"] - daily["low"]).rolling(7).min()}).shift(1)
+                            "nr7": (daily["high"] - daily["low"]) <= (daily["high"] - daily["low"]).rolling(7).min()})
+        ctx = raw.shift(1)
         ctx.index = [x.date() for x in ctx.index.tz_convert("Asia/Kolkata")] if ctx.index.tz is not None else [x.date() for x in ctx.index]
         ctx = ctx[~ctx.index.duplicated(keep="last")]
+        # this morning's own daily candle is not stored yet: the last one stored is yesterday's
+        new = sorted(x for x in set(date) if 0 < (x - ctx.index[-1]).days <= 7)
+        if new:
+            ctx = pd.concat([ctx, pd.DataFrame([raw.iloc[-1]] * len(new), index=new)])
         r = ctx.reindex(date)
         f["dup"] = r["dup"].fillna(False).values.astype(bool)
         f["ddn"] = r["ddn"].fillna(False).values.astype(bool)

@@ -467,6 +467,9 @@ def get(path, q):
     if path == "/api/ps/pine":
         from . import pinestore as PS_
         return PS_.listing()
+    if path == "/api/ps/builtin":                    # one of the app's own trade strategies, ready to be changed
+        from . import pinestore as PS_
+        return PS_.builtin(q.get("name"))
     if path == "/api/ps/setups":                     # your own trade setups and their record over all stocks
         from . import setups as SU
         return SU.listing()
@@ -519,7 +522,7 @@ def client(body):
 def post(path, body):
     if path == "/api/ps/live/latency":                 # the app's tick-to-screen delays, for Health
         from .feed.hub import HUB
-        HUB.report_latency(list(body.get("samples") or [])[:500])
+        HUB.report_latency(body["samples"][:500] if isinstance(body.get("samples"), list) else [])
         if body.get("mode") in ("push", "polling"):
             from .feed import runtime as RT
             RT.STATE["push"]["mode"] = body["mode"]
@@ -716,6 +719,8 @@ def post(path, body):
         from . import setups as SU
         if SU.script(body.get("id") or 0) is None:
             raise ValueError("That setup is no longer saved.")
+        if SU.base_kind(SU.script(body["id"])) == "intraday":
+            raise ValueError("This strategy trades within the day, on the 5-minute chart: the test on every stock uses daily candles.")
         return {"ok": True, "started": SU.test_in_background([int(body["id"])]), "state": dict(SU.STATE)}
     if path == "/api/ps/changes/backup":             # the GitHub backup: switch on, off, or forget it
         from . import changelog as CL
