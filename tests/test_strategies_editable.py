@@ -1,4 +1,6 @@
 """The app's own trade strategies as scripts you can change (ps/strategies.py): an unchanged copy gives the original's signals."""
+import functools
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -51,6 +53,18 @@ def _nifty_table():
     return pd.DataFrame({"c": c.values, "sma200": c.rolling(200).mean().values, "roc63": c.pct_change(63).values * 100}, index=[x.date() for x in NIFTY.index])
 
 
+@functools.lru_cache(None)
+def _swing_features(sym):
+    return S.features(DAILY[sym], _nifty_table())
+
+
+@functools.lru_cache(None)
+def _five_features(seed):
+    """An index's candles (no volume) as the originals read them: for longs, and upside down for shorts."""
+    d = FIVE[seed].assign(volume=0.0)
+    return d, F.build(d, FIVE_DAILY, 5, None, 1), F.build(F.mirror(d), F.mirror(FIVE_DAILY), 5, None, -1)
+
+
 def _plots(r):
     assert r["ok"], r.get("error")
     return {p["title"]: np.array([np.nan if v is None else v for v in p["data"]], float) for p in r["plots"]}
@@ -73,7 +87,7 @@ def test_every_built_in_can_be_changed():
 def test_a_daily_copy_gives_the_originals_signals(name):
     code, seen = BI.code("swing:" + name) + '\nplot(buy ? 1 : 0, "B")\nplot(stopAt, "S")\n', 0
     for sym, d in DAILY.items():
-        want, stop = S.STRATS[name][0](S.features(d, _nifty_table()))
+        want, stop = S.STRATS[name][0](_swing_features(sym))
         got = _plots(P.run(code, SU._rows(d), "1d", sym, False, 0.0, None, PD.Data(sym, "1d", daily=_stored)))
         want = np.asarray(want, bool)[300:]
         assert np.array_equal(want, got["B"][300:] == 1), sym
@@ -85,11 +99,11 @@ def test_a_daily_copy_gives_the_originals_signals(name):
 @pytest.mark.parametrize("name", list(ST.STRATEGIES))
 def test_an_intraday_copy_gives_the_originals_signals(name):
     code = BI.code("intraday:" + name) + '\nplot(longSig ? 1 : 0, "L")\nplot(longStop, "LS")\nplot(shortSig ? 1 : 0, "H")\nplot(shortStop, "HS")\nplot(upOk ? 1 : 0, "U")\nplot(downOk ? 1 : 0, "D")\n'
-    for d in FIVE.values():
-        d = d.assign(volume=0.0)                              # an index: no volume
+    for seed in FIVE:
+        d, up, down = _five_features(seed)
         got = _plots(P.run(code, SU._rows(d), "5m", "NIFTY", False, 0.0, None, PD.Data("NIFTY", "5m", 5, daily=lambda s: FIVE_DAILY, nifty5=lambda: d)))
         kind = "I" if name == "ORB 15m" else "DI"
-        for g, sig, at, ok, sign in ((F.build(d, FIVE_DAILY, 5, None, 1), "L", "LS", "U", 1), (F.build(F.mirror(d), F.mirror(FIVE_DAILY), 5, None, -1), "H", "HS", "D", -1)):
+        for g, sig, at, ok, sign in ((up, "L", "LS", "U", 1), (down, "H", "HS", "D", -1)):
             want, stop = ST.STRATEGIES[name](g)
             want = np.asarray(want, bool)[600:]
             if name != "RS pullback":                         # its copy compares with Nifty's daily close, the original with its last 5-minute one

@@ -7,6 +7,7 @@ import time
 from . import data as D
 from . import files
 from . import pine as P
+from . import pinedata as PD
 from . import pinestrat as PS
 from . import strategies as BI
 
@@ -62,7 +63,8 @@ def builtin(name):
     if k is None:
         raise ValueError("There is no built-in strategy by that name.")
     base, code = ":".join(k), BI.code(name)
-    r = P.run(code, [{"time": 1700000100, "open": 1, "high": 1, "low": 1, "close": 1}], "1d" if k[0] == "swing" else "5m")
+    r = P.run(code, [{"time": 1700000100, "open": 1, "high": 1, "low": 1, "close": 1}], "1d" if k[0] == "swing" else "5m",
+              data=PD.Data("", "1d", daily=lambda s: None, nifty5=lambda: None))          # only its settings are read: no prices are fetched
     mine = next((x["id"] for x in load() if x.get("base") == base and x["kind"] == "strategy"), None)
     return {"ok": True, "base": base, "name": k[1], "code": code, "inputs": r.get("inputs", []), "mine": mine}
 
