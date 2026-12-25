@@ -3,6 +3,7 @@ stock, and checked after each close for new entries. Paper only: nothing here pl
 import json
 import threading
 import time
+from datetime import datetime
 
 from lab import bars as B
 from lab import swing as SWING
@@ -12,6 +13,7 @@ from . import costs as COST
 from . import data as D
 from . import files
 from . import pine as P
+from . import pinedata as PD
 from . import pinestore as STORE
 from . import pinestrat as PS
 
@@ -46,18 +48,27 @@ def inputs(sid):
     return CP.load()["pine_set"].get(str(sid), {}).get("inputs") or {}
 
 
+def base_kind(s):
+    """'swing' or 'intraday' for your version of a built-in strategy, '' for a setup of your own."""
+    return str(s.get("base") or "").partition(":")[0]
+
+
 def on_chart(sid, sym, tf, candles, exit_mode=""):
     """One setup on one chart: the same answer as the built-in systems give (/api/lab/trades)."""
     s = script(sid)
     if s is None:
         return {"sym": sym, "trades": [], "note": "That setup is no longer saved."}
-    smart = exit_mode != "script"
-    base = {"sym": sym, "tf": tf, "strat": s["name"], "exit": "smart" if smart else "script", "custom": s["id"], "swing": tf == "1d",
-            "exit_name": "your exits and the smart trailing stop" if smart else "your script's own exits",
+    # your version of a built-in starts with the built-in's own exits; the smart stop is a choice, as it is on the original
+    smart = exit_mode == "smart" if s.get("base") else exit_mode != "script"
+    base = {"sym": sym, "tf": tf, "strat": s["name"], "exit": "smart" if smart else "script", "custom": s["id"], "swing": tf == "1d", "base": s.get("base"),
+            "exit_name": ("its exits and the smart trailing stop" if smart else "its own exits") if s.get("base") else
+            "your exits and the smart trailing stop" if smart else "your script's own exits",
             "cost_pct": round(cost(tf) * 100, 3)}
+    if base_kind(s) == "intraday" and tf in ("1d", "1wk", "1mo"):
+        return {**base, "trades": [], "note": "This strategy trades within the day: open the 5m chart."}
     if candles is None or len(candles) < 30:
         return {**base, "trades": [], "note": "Not enough candles for this setup yet."}
-    r = P.run(s["code"], candles, tf, sym, smart, cost(tf), inputs(sid))
+    r = P.run(s["code"], candles, tf, sym, smart, cost(tf), inputs(sid), now=time.time())
     if not r["ok"]:
         return {**base, "trades": [], "note": "The setup stopped: " + r["error"]}
     return {**base, **r["strategy"], "inputs": r["inputs"], "warnings": r["warnings"], "all": results().get(str(s["id"]))}
@@ -81,15 +92,28 @@ def _save(sid, row):
         files.write(FILE, json.dumps(d))
 
 
+def finished(sym):
+    """A stock's stored daily candles, without today's when it was saved before the closing prices came out."""
+    df = B.load(sym, "1d")
+    now = M.now_ist()
+    if df is None or not len(df) or df.index[-1].date() != now.date():
+        return df
+    at = datetime.fromtimestamp(B.path(sym, "1d").stat().st_mtime, M.IST)
+    done = (15, 45)
+    return df if (now.hour, now.minute) >= done and (at.hour, at.minute) >= done else df.iloc[:-1]
+
+
 def test_all(sid, symbols=None, loader=None, log=print):
     """Run one setup on every stock's daily candles: its record, today's entries and the trades still open."""
     from . import cpu
     s = script(sid)
     if s is None:
         return None
+    if base_kind(s) == "intraday":                    # daily candles say nothing about a strategy for the 5-minute chart
+        return None
     syms = symbols if symbols is not None else [p.stem for p in sorted((B.ROOT / "1d").glob("*.pkl")) if p.stem not in SWING.SKIP]
-    loader = loader or (lambda x: B.load(x, "1d"))
-    given = inputs(sid)
+    loader = loader or finished
+    given, prices = inputs(sid), PD.Data("", "1d")      # Nifty's candles are read once for all stocks
     STATE.update(running=s["id"], done=0, total=len(syms), error=None)
     trades, signals, opened, used, failed, last_day = [], [], [], 0, None, None
     try:
@@ -99,7 +123,7 @@ def test_all(sid, symbols=None, loader=None, log=print):
             df = loader(sym)
             if df is None or len(df) < MIN_BARS:
                 continue
-            r = P.run(s["code"], _rows(df), "1d", sym, True, cost("1d"), given)
+            r = P.run(s["code"], _rows(df), "1d", sym, not s.get("base"), cost("1d"), given, prices.stock(sym))
             if not r["ok"]:
                 failed = failed or f"{sym}: {r['error']}"
                 if used == 0 and k >= 5:
@@ -156,7 +180,7 @@ def stale():
         edge -= 86400
     out = []
     for s in STORE.load():
-        if s.get("kind") != "strategy":
+        if s.get("kind") != "strategy" or base_kind(s) == "intraday":
             continue
         r = have.get(str(s["id"]))
         if r is None or r.get("updated") != s.get("updated") or r.get("inputs", {}) != inputs(s["id"]) or (r["time"] < edge and M.is_trading_day(M.now_ist().date())):
@@ -166,5 +190,5 @@ def stale():
 
 def listing():
     have = results()
-    return {"setups": [{"id": s["id"], "name": s["name"], "updated": s.get("updated"), "result": have.get(str(s["id"]))}
+    return {"setups": [{"id": s["id"], "name": s["name"], "updated": s.get("updated"), "base": s.get("base"), "result": have.get(str(s["id"]))}
                        for s in STORE.load() if s.get("kind") == "strategy"], "state": dict(STATE), "example": PS.EXAMPLE}

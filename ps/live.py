@@ -195,6 +195,24 @@ def sealed_until(now=None):
     return min((min(t, max(wm, t - WATERMARK_LIMIT)) if wm and now is None else t) - GRACE, feed + 60)
 
 
+def missed(start, end, now=None):
+    """The minutes from `start` to `end` (epoch seconds) in which no stock at all had a price, as part of a silence of GAP or
+    longer: the app was closed or the feed was out. A quiet stock is not that: others trade meanwhile."""
+    with _LOCK:
+        bars = list(BARS.values())
+        out, run = [], []
+        for m in range(int(start - GAP), int(min(end + GAP, now if now is not None else time.time())), 60):
+            if any(m in b for b in bars):
+                run = []
+                continue
+            run.append(m)
+            if len(run) * 60 == GAP:
+                out += run
+            elif len(run) * 60 > GAP:
+                out.append(m)
+    return [m for m in out if start <= m < end]
+
+
 def raw_bars(sym, final_only=False, now=None):
     """(sorted minute starts, closes) of today's bars, without a table (the minute's self-healing sweep reads these)."""
     with _LOCK:

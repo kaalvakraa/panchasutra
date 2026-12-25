@@ -239,6 +239,8 @@ document.addEventListener("click", e => { if (!e.composedPath().includes($("resu
 
 // ---------- loading ----------
 let LOADS = 0;                      // counts what was asked for: an answer for a view you have left is dropped
+let STUCK = [null, 0];                     // what the map last said it was doing, and since when
+function mapStuck(p) { p = String(p || ""); if (STUCK[0] !== p) STUCK = [p, performance.now()]; return performance.now() - STUCK[1] > 120000; }
 async function load(fresh) {
   const mine = ++LOADS;
   if (fresh && PLAY) { clearInterval(PLAY); PLAY = null; }      // the replay belongs to the view that is going
@@ -246,7 +248,7 @@ async function load(fresh) {
   try {
     const st = await (await fetch("/api/status")).json();
     if (mine !== LOADS) return;
-    if (!st.classified) { $("view").innerHTML = `<div class="loading">Preparing the map: ${esc(st.progress || "starting")}…${performance.now() > 120000 ? " Still nothing: is the internet connected? It goes on by itself." : ""}</div>`; setTimeout(() => load(true), 4000); return; }
+    if (!st.classified) { $("view").innerHTML = `<div class="loading">Preparing the map: ${esc(st.progress || "starting")}…${mapStuck(st.progress) ? " Nothing has come for two minutes: is the internet connected? It goes on by itself." : ""}</div>`; setTimeout(() => load(true), 4000); return; }
     const url = ST.view === "horizon" ? `/api/horizon?range=${ST.range}` : ST.view === "sector" ? `/api/sector?name=${encodeURIComponent(ST.sector)}&range=${ST.range}` : `/api/stock?sym=${encodeURIComponent(ST.stock)}`;
     const d = await (await fetch(url)).json();
     if (mine !== LOADS) return;
@@ -751,7 +753,7 @@ function tsel(idx) {
   const list = (idx ? TLIST : SLIST) || [];
   $("tstrat").innerHTML = (idx ? `<option value="candidate">★ Nifty intraday · Index ORB</option>` : `<option value="candidate">★ Swing system · VCP</option>`) +
     list.map(s => `<option value="${esc(s)}">${idx ? "Intraday · " : "Swing · "}${esc(s)}</option>`).join("") +
-    `<optgroup label="Opens the full chart">${idx ? "" : '<option value="ai_intraday">◆ AI intraday</option>'}${MINE.map(s => `<option value="custom:${s.id}">Mine · ${esc(s.name)}</option>`).join("")}<option value="new">＋ Add custom trade (Pine Script)…</option></optgroup>`;
+    `<optgroup label="Opens the full chart"><option value="edit">✎ Change this strategy…</option>${idx ? "" : '<option value="ai_intraday">◆ AI intraday</option>'}${MINE.map(s => `<option value="custom:${s.id}">Mine · ${esc(s.name)}</option>`).join("")}<option value="new">＋ Add custom trade (Pine Script)…</option></optgroup>`;
   $("texit").innerHTML = '<option value="">Default exit</option>' + (idx ? [["rr15", "Target 1.5R"], ["rr2", "Target 2R"], ["rr3", "Target 3R"], ["smart", "Smart trailing stop"], ["trail", "2.5-ATR trailing stop"], ["eod", "Hold to 15:15"]] : Object.entries(SEXITS))
     .map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("");
   $("tstrat").value = TSTRAT; $("texit").value = TEXIT;
@@ -761,9 +763,9 @@ let MINE = [];
 const readMine = () => fetch("/api/ps/setups").then(r => r.ok ? r.json() : {setups: []}).then(d => { MINE = d.setups || []; }).catch(() => {});
 readMine();
 addEventListener("message", e => { if (e.origin === location.origin && e.data === "ps-close") readMine().then(() => { if (MSYM && $("modal").style.display === "flex") tsel(isIdx(MSYM)); }); });
-const inFull = s => s === "ai_intraday" || s === "new" || String(s || "").startsWith("custom:");
+const inFull = s => s === "ai_intraday" || s === "new" || /^edit/.test(s || "") || String(s || "").startsWith("custom:");
 $("tstrat").onchange = e => {
-  const v = e.target.value;
+  const v = e.target.value === "edit" ? "edit:" + TSTRAT : e.target.value;
   if (!inFull(v)) { TSTRAT = v; tload(); return; }
   e.target.value = TSTRAT; const tf = v === "ai_intraday" ? "5m" : MTF;
   if (window.labShow) window.labShow(MSYM, v, tf); else location.href = "/stock.html?" + new URLSearchParams({sym: MSYM, strat: v, tf});

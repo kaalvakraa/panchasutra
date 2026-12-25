@@ -443,9 +443,11 @@ def custom_trades(sym, tf, sid, exit_mode=""):
     from ps import setups as SU
     from ps.feed import chartdata as CD
     df, src = None, {"tag": "last_close", "label": "Last close"}
+    if SU.base_kind(SU.script(sid) or {}) == "swing":
+        tf = "1d"                                    # a daily strategy, whatever the chart shows: as the original
     try:
         df, src = CD.candles(sym, tf)
-        old = LV.B.load(sym, "1d") if tf == "1d" else PD.intraday_5m(sym) if tf == "5m" and sym not in LV.B.INDICES else None
+        old = LV.B.load(sym, "1d") if tf == "1d" else None if tf != "5m" else LV.B.load(sym, "5m") if sym in LV.B.INDICES else PD.intraday_5m(sym)
         if old is not None and len(old) and df is not None and len(df):
             old = old.copy()
             old.index = (old.index.tz_localize(M.IST) if old.index.tz is None else old.index).tz_convert(df.index.tz or "UTC")
@@ -964,7 +966,7 @@ class Handler(SimpleHTTPRequestHandler):
                                                       q.get("trend") or None, q.get("exit") or None))
             if u.path == "/api/lab/summary":
                 p = M.DATA / "lab_summary.json"
-                return self.send_json({**json.loads(p.read_text()), "list": list(STRATEGIES)} if p.exists() else {"error": "run python -m lab.report"})
+                return self.send_json({**(json.loads(p.read_text()) if p.exists() else {"error": "run python -m lab.report"}), "list": list(STRATEGIES)})
             if u.path == "/api/lab/journal":
                 return self.send_json(LV.journal())
             # Sector Map

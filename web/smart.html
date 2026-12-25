@@ -1003,7 +1003,7 @@ function tsel(idx) {
   const list = (idx ? TLIST : SLIST) || [];
   $("tstrat").innerHTML = (idx ? `<option value="candidate">★ Nifty intraday · Index ORB</option>` : `<option value="candidate">★ Swing system · VCP</option>`) +
     list.map(s => `<option value="${esc(s)}">${idx ? "Intraday · " : "Swing · "}${esc(s)}</option>`).join("") +
-    `<optgroup label="Opens the full chart">${idx ? "" : '<option value="ai_intraday">◆ AI intraday</option>'}${MINE.map(s => `<option value="custom:${s.id}">Mine · ${esc(s.name)}</option>`).join("")}<option value="new">＋ Add custom trade (Pine Script)…</option></optgroup>`;
+    `<optgroup label="Opens the full chart"><option value="edit">✎ Change this strategy…</option>${idx ? "" : '<option value="ai_intraday">◆ AI intraday</option>'}${MINE.map(s => `<option value="custom:${s.id}">Mine · ${esc(s.name)}</option>`).join("")}<option value="new">＋ Add custom trade (Pine Script)…</option></optgroup>`;
   $("texit").innerHTML = '<option value="">Default exit</option>' + (idx ? [["rr15", "Target 1.5R"], ["rr2", "Target 2R"], ["rr3", "Target 3R"], ["smart", "Smart trailing stop"], ["trail", "2.5-ATR trailing stop"], ["eod", "Hold to 15:15"]] : Object.entries(SEXITS))
     .map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("");
   $("tstrat").value = TSTRAT; $("texit").value = TEXIT;
@@ -1011,7 +1011,7 @@ function tsel(idx) {
 // AI intraday and the user's own Pine Script setups run in the full stock window, opened over this page
 let MINE = [];
 const readMine = () => fetch("/api/ps/setups").then(r => r.ok ? r.json() : {setups: []}).then(d => { MINE = d.setups || []; }).catch(() => {});
-const inFull = s => s === "ai_intraday" || s === "new" || String(s || "").startsWith("custom:");
+const inFull = s => s === "ai_intraday" || s === "new" || /^edit/.test(s || "") || String(s || "").startsWith("custom:");
 function fullChart(sym, strat, tf) {
   document.getElementById("fullchart")?.remove();
   const w = document.createElement("div"); w.id = "fullchart";
@@ -1028,7 +1028,7 @@ function fullChart(sym, strat, tf) {
   document.body.appendChild(w);
 }
 readMine();
-$("tstrat").onchange = e => { const v = e.target.value; if (inFull(v)) { e.target.value = TSTRAT; fullChart(MSYM, v, v === "ai_intraday" ? "5m" : MTF); return; } TSTRAT = v; tload(); };
+$("tstrat").onchange = e => { const v = e.target.value === "edit" ? "edit:" + TSTRAT : e.target.value; if (inFull(v)) { e.target.value = TSTRAT; fullChart(MSYM, v, v === "ai_intraday" ? "5m" : MTF); return; } TSTRAT = v; tload(); };
 $("texit").onchange = e => { TEXIT = e.target.value; tload(); };
 setInterval(() => { if ($("modal").style.display === "flex") tload(); }, 60000);
 function tmarks() {

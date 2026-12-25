@@ -193,8 +193,10 @@ def test_the_precheck_prints_for_github_output(monkeypatch, capsys, tmp_path):
 # ---------------------------------------------------------------- --eod-once end to end (fixture data, the fake relay)
 
 @pytest.fixture
-def eod(monkeypatch):
-    from ps import data as D, scanner as SC
+def eod(monkeypatch, tmp_path):
+    from ps import data as D, scanner as SC, store as S
+    monkeypatch.setattr(S, "DB", tmp_path / "scans.db")            # its own: an older scan of another test is not today's
+    monkeypatch.setattr(S, "_READY", False)
     calls = {"scan": 0, "logs": []}
     monkeypatch.setattr(EO, "trading_day", lambda day: True)
     monkeypatch.setattr(EO, "_universe", lambda log: {"cash": ["A", "B"], "fno": []})
@@ -293,10 +295,13 @@ def test_the_fallback_lists_are_in_the_repository_and_the_built_app():
 
 def test_the_pc_report_reads_the_real_paper_account(tmp_path, monkeypatch):
     """gather() itself, on an empty store: the paper section comes from the paper account, not from a stand-in."""
-    from ps import data as D, store as S
+    from ps import data as D, paper as P, store as S
     monkeypatch.setattr(S, "DB", tmp_path / "ps.db")
     monkeypatch.setattr(S, "_READY", False, raising=False)
     monkeypatch.setattr(D, "universe", lambda refresh=False: {"cash": [], "fno": []})
+    monkeypatch.setattr(P, "DB", tmp_path / "paper.db")            # another test's trades are not this account's
+    monkeypatch.setattr(P, "PATH", tmp_path / "paper.json")
+    monkeypatch.setattr(P, "_STATE", {"doc": None, "conn": None, "db": None, "saved": {}, "events": [], "backup_day": None})
     pc = REP.build(REP.gather(DAY, "pc", (0, 0), "x"))["text"]
     assert "\nPaper trading\n" in pc and "booked all time ₹" in pc and "could not be read" not in pc
     assert "\nPaper trading\n" not in REP.build(REP.gather(DAY, "cloud", (0, 0), "x"))["text"]

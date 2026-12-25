@@ -70,7 +70,8 @@ def test_a_first_download_with_gaps_does_not_start_over_or_hold_up_the_app(monke
         asked.append(list(todo))
         for s in todo:
             if s < "S10":                                              # half of them never arrive
-                B.save(s, "1d", daily("2026-12-24", 5))
+                for tf, _ in jobs:
+                    B.save(s, tf, daily("2026-12-24", 5) if tf == "1d" else day5("2026-12-24"))
     monkeypatch.setattr(D, "fetch_many", many)
     monkeypatch.setattr(D, "universe", lambda refresh=False: u)
     monkeypatch.setitem(SCH.STATE, "last_error", None)

@@ -247,13 +247,19 @@ def last_session(today):
     return d
 
 
+STILL_RAW = 60           # days after a split that a source may still send prices of before it (NSE's rows go back 40)
+
+
 def on_scale(sym, old, new):
     """A new download that still has the prices of before a split already recorded (the source has not adjusted its history
     yet, or never does): its days before the ex-date are put on the stored scale, so it cannot undo what was corrected."""
     if old is None or new is None or not len(old) or not len(new):
         return new
+    since = pd.Timestamp(M.now_ist().date()) - pd.Timedelta(days=STILL_RAW)
     for r in _read():
-        if r["symbol"] != sym:
+        # not a row an earlier version may have got wrong (its history is downloaded again to replace it), nor an old one:
+        # a whole new history must be able to win
+        if r["symbol"] != sym or r.get("rule", 1) < RULE or pd.Timestamp(r["ex_date"]) < since:
             continue
         n, o = _ist(new), _ist(old)
         ex = pd.Timestamp(r["ex_date"]).tz_localize(M.IST)

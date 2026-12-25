@@ -361,8 +361,9 @@ function pineOpen(s, setup) {
   $("pcode").value = s ? s.code : (setup ? window.SETUP_EXAMPLE : window.PINE_EXAMPLE) || "";
   PINE_WAS = $("pcode").value; PINE_NAME = $("pname").value;
   $("pcode").dataset.setup = (s ? s.kind === "strategy" : setup) ? "1" : "";
-  $("pcode").dataset.id = s ? s.id : "";
-  $("pdel").style.display = s ? "" : "none";
+  $("pcode").dataset.id = s && s.id || "";
+  $("pcode").dataset.base = s && !s.id && s.base || "";                // one of the app's own strategies, not saved as yours yet
+  $("pdel").style.display = s && s.id ? "" : "none";
   $("pmsg").textContent = ""; $("pmsg").className = "pmsg";
   $("plist").innerHTML = PINE.list.map(x => `<button data-id="${x.id}" class="${s && s.id === x.id ? "on" : ""}">${x.kind === "strategy" ? "◆" : "ƒ"} ${esc(x.name)}</button>`).join("") || '<span class="muted">Nothing saved yet.</span>';
   setTimeout(() => $("pcode").focus(), 30);
@@ -375,7 +376,7 @@ $("pined").onclick = e => { if (e.target.id === "pined" && PINE_DOWN && PINE_DOW
 $("plist").onclick = e => { const b = e.target.closest("button[data-id]"); if (b) pineLeave(() => pineOpen(PINE.list.find(x => x.id === +b.dataset.id))); };
 $("pnew").onclick = () => pineLeave(() => pineOpen(null));
 $("pnews").onclick = () => pineLeave(() => pineOpen(null, true));
-$("pex").onclick = () => pineLeave(() => { PINE_WAS = $("pcode").value = ($("pcode").dataset.setup ? window.SETUP_EXAMPLE : window.PINE_EXAMPLE) || ""; });
+$("pex").onclick = () => pineLeave(() => { $("pcode").dataset.base = ""; PINE_WAS = $("pcode").value = ($("pcode").dataset.setup ? window.SETUP_EXAMPLE : window.PINE_EXAMPLE) || ""; });
 $("pcode").addEventListener("keydown", e => {
   if (e.key !== "Tab") return;
   e.preventDefault();
@@ -398,14 +399,14 @@ $("prun").onclick = async () => {
 };
 $("psave").onclick = async () => {
   const id = $("pcode").dataset.id;
-  const r = await jpost("/api/ps/pine/save", {id: id ? +id : null, name: $("pname").value, code: $("pcode").value}).catch(() => NO_ENGINE);
+  const r = await jpost("/api/ps/pine/save", {id: id ? +id : null, base: id ? undefined : $("pcode").dataset.base || undefined, name: $("pname").value, code: $("pcode").value}).catch(() => NO_ENGINE);
   if (!r.ok) return pmsg(r.error, false);
   if (r.kind === "strategy") {                     // a trade setup: into the trade list, chosen and shown
     await pineList();
     pineOpen(PINE.list.find(x => x.id === r.id));
     pmsg("Saved. It is in the trade list on every stock's chart, and shown on this one.", true);
-    TSTRAT = "custom:" + r.id; TEXIT = ""; if (!LAY.trades) { LAY.trades = true; bar(); }
-    return tload();
+    if (!LAY.trades) { LAY.trades = true; bar(); }
+    return builtinShow(r.id);
   }
   PINE.on.add(r.id); pineSaveOn();
   await pineList();
@@ -416,21 +417,66 @@ $("psave").onclick = async () => {
 $("pdel").onclick = async () => {
   const id = +$("pcode").dataset.id; if (!id) return;
   if (!await __psAsk(`Delete "${$("pname").value}"?`, "Delete")) return;
-  const r = await jpost("/api/ps/pine/delete", {id}).catch(() => null);
-  if (!r || r.error) return pmsg((r && r.error) || "Not deleted: the engine did not answer.", false);      // already gone is fine
-  const left = {...(PREFS.pine_set || {})}; delete left[id];       // a later script may get this number: it starts with its own settings
-  PINE.on.delete(id); prefSave({pine: [...PINE.on], pine_set: left}); delete PINE.res[id];
-  await pineList(); pineOpen(null); pineDraw();
+  const e = await pineGone(id); if (e) return pmsg(e, false);
+  pineOpen(null); pineDraw();
   if (TSTRAT === "custom:" + id) TSTRAT = "candidate";
   tload();                                                     // the trade list without it
 };
+async function pineGone(id) {                                      // delete a script and its settings; what went wrong, or ""
+  const r = await jpost("/api/ps/pine/delete", {id}).catch(() => null);
+  if (!r || r.error) return (r && r.error) || "Not deleted: the engine did not answer.";      // already gone is fine
+  const left = {...(PREFS.pine_set || {})}; delete left[id];       // a later script may get this number: it starts with its own settings
+  PINE.on.delete(id); prefSave({pine: [...PINE.on], pine_set: left}); delete PINE.res[id];
+  await pineList();
+  return "";
+}
+
+// ---------------------------------------------------------------------------------------------- changing one of the app's own strategies
+// Your version is kept beside the original (ps/strategies.py): its numbers in the settings box, its rules in the editor.
+const baseKind = s => s && s.base ? s.base.split(":")[0] : "";
+const mineOf = sel => isMine(sel) ? PINE.list.find(s => "custom:" + s.id === sel) : null;
+async function builtinEdit(rules) {
+  const sym = MSYM, sel = TSTRAT, b = await jget("/api/ps/builtin?name=" + encodeURIComponent((isIdx(sym) ? "intraday:" : "swing:") + sel)).catch(() => null);
+  if (sym !== MSYM || sel !== TSTRAT) return;                        // another chart or strategy was chosen meanwhile
+  if (!b || !b.ok) return toast((b && b.error) || "The engine did not answer. Nothing was changed; try again.");
+  if (b.mine) {                                                      // changed before: go on with your version
+    await builtinShow(b.mine);
+    if (rules) pineOpen(PINE.list.find(s => s.id === b.mine)); else setOpen("setup_" + b.mine);
+  } else if (rules) pineOpen({name: b.name, code: b.code, base: b.base, kind: "strategy"});
+  else setDraft(b);
+}
+async function builtinShow(id) {
+  TSTRAT = "custom:" + id; TEXIT = "";
+  if (baseKind(mineOf(TSTRAT)) === "intraday" && /^1(d|wk|mo)$/.test(MTF)) { MTF = "5m"; loadChart(); }      // it trades within the day
+  await tload();
+}
+async function builtinSave(b, inputs) {
+  const r = await jpost("/api/ps/pine/save", {base: b.base, name: b.name, code: b.code}).catch(() => NO_ENGINE);
+  if (!r.ok) return toast(r.error);
+  await prefSave({pine_set: {...(PREFS.pine_set || {}), [r.id]: {inputs, style: {}}}});
+  await pineList(); await builtinShow(r.id);
+  toast(`Saved as your version of ${b.name}. The original stays in the list.`);
+}
+async function builtinBack(id) {
+  const s = PINE.list.find(x => x.id === id); if (!s) return;
+  if (!await __psAsk(`Go back to the app's original? Your version, "${s.name}", is deleted.`, "Delete my version")) return;
+  const e = await pineGone(id); if (e) return toast(e);
+  if (TSTRAT === "custom:" + id) TSTRAT = baseKind(s) === (isIdx(MSYM) ? "intraday" : "swing") ? s.base.slice(s.base.indexOf(":") + 1) : "candidate";
+  TEXIT = ""; pineDraw(); tload();
+}
 
 // ---------------------------------------------------------------------------------------------- the AI intraday choice
 const AI_KEY = "ai_intraday";
 const _tsel = tsel;
 tsel = function (idx) {
   _tsel(idx);
-  const sel = $("tstrat"), mine = PINE.list.filter(s => s.kind === "strategy");
+  const sel = $("tstrat"), here = idx ? "intraday" : "swing", all = PINE.list.filter(s => s.kind === "strategy");
+  const mine = all.filter(s => {                                     // your version of a listed strategy goes right under it
+    const at = baseKind(s) === here && [...sel.options].find(o => o.value === s.base.slice(s.base.indexOf(":") + 1));
+    if (!at) return true;
+    const o = document.createElement("option"); o.value = "custom:" + s.id; o.textContent = "✎ My version · " + s.name;
+    at.after(o); return false;
+  });
   if (!idx) {
     const o = document.createElement("option");
     o.value = AI_KEY; o.textContent = "◆ AI intraday · 5-minute";
@@ -438,7 +484,7 @@ tsel = function (idx) {
   }
   sel.insertAdjacentHTML("beforeend", `<optgroup label="My trade setups">${mine.map(s => `<option value="custom:${s.id}">Mine · ${esc(s.name)}</option>`).join("")}<option value="new">＋ Add custom trade (Pine Script)…</option></optgroup>`);
   sel.value = TSTRAT;
-  const only = TSTRAT === AI_KEY ? [["", "Target and stop"], ["smart", "Smart trailing stop"]] : isMine(TSTRAT) ? [["", "My exits + smart trailing stop"], ["script", "My script's exits only"]] : null;
+  const only = TSTRAT === AI_KEY ? [["", "Target and stop"], ["smart", "Smart trailing stop"]] : baseKind(mineOf(TSTRAT)) ? [["", "Its own exits"], ["smart", "Its exits + smart trailing stop"]] : isMine(TSTRAT) ? [["", "My exits + smart trailing stop"], ["script", "My script's exits only"]] : null;
   if (only) { $("texit").innerHTML = only.map(([k, l]) => `<option value="${k}">${l}</option>`).join(""); if (!only.some(([k]) => k === TEXIT)) TEXIT = ""; $("texit").value = TEXIT; }
 };
 const isMine = s => /^custom:\d+$/.test(s || "");
@@ -446,7 +492,7 @@ $("tstrat").onchange = e => {
   if (e.target.value === "new") { e.target.value = TSTRAT; return pineOpen(null, true); }
   if ((isMine(TSTRAT) || TSTRAT === AI_KEY) !== (isMine(e.target.value) || e.target.value === AI_KEY) || e.target.value !== TSTRAT) TEXIT = "";
   TSTRAT = e.target.value;
-  if (TSTRAT === AI_KEY && MTF !== "5m") { MTF = "5m"; loadChart(); } else tload();
+  if ((TSTRAT === AI_KEY && MTF !== "5m") || (baseKind(mineOf(TSTRAT)) === "intraday" && /^1(d|wk|mo)$/.test(MTF))) { MTF = "5m"; loadChart(); } else tload();
 };
 const _tload = tload;
 tload = async function () {
@@ -490,9 +536,13 @@ async function setupWatch() {
 function setupPanel() {
   const el = $("tpanel"), id = +TSTRAT.slice(7), day = TR.tf === "1d", s = TR.summary || {}, st = TR.state || {}, a = TR.all;
   const sign = (v, u) => v == null ? "–" : `<span class="${v >= 0 ? "up" : "down"}">${v > 0 ? "+" : ""}${v}${u}</span>`;
-  const head = `<div class="tt"><span>MY TRADE SETUP</span><span>${TR.cost_pct ? "after " + TR.cost_pct + "% costs" : ""}</span></div>
-    <div class="tn">◆ ${esc(TR.strat || "")} <span style="float:right">${(TR.inputs || []).length ? '<button type="button" class="btn" id="setin" title="Settings of this setup">⚙ Inputs</button> ' : ""}<button type="button" class="btn" id="setedit">Edit</button></span><div class="muted" style="font-size:12px;clear:both">${esc(TR.exit_name || "")}</div></div>`;
-  const wire = () => { $("setedit").onclick = () => pineOpen(PINE.list.find(x => x.id === id) || null, true); if ($("setin")) $("setin").onclick = () => setOpen("setup_" + id); if ($("setall")) $("setall").onclick = () => setupTest(id); };
+  const base = baseKind(TR), was = TR.base ? TR.base.slice(TR.base.indexOf(":") + 1) : "";
+  const says = v => v === true ? "on" : v === false ? "off" : v;
+  const given = (TR.inputs || []).filter(q => q.now != null && q.now !== q.value);
+  const head = `<div class="tt"><span>${base ? "MY VERSION" : "MY TRADE SETUP"}</span><span>${TR.cost_pct ? "after " + TR.cost_pct + "% costs" : ""}</span></div>
+    <div class="tn">◆ ${esc(TR.strat || "")} <span style="${base ? "display:block;margin:5px 0" : "float:right"}">${(TR.inputs || []).length ? `<button type="button" class="btn" id="setin" title="Settings of this setup">⚙ ${base ? "Settings" : "Inputs"}</button> ` : ""}<button type="button" class="btn" id="setedit">${base ? "Edit rules" : "Edit"}</button></span><div class="muted" style="font-size:12px;clear:both">${esc(TR.exit_name || "")}</div></div>`
+    + (base ? `<div class="muted" style="font-size:12px">Changed from the app's ${esc(was)}${given.length ? ": " + given.map(q => `${esc(q.title)} ${esc(says(q.value))} → <b>${esc(says(q.now))}</b>`).join("; ") : ""}. <button type="button" class="btn" id="setback">Back to the original</button></div>` : "");
+  const wire = () => { $("setedit").onclick = () => pineOpen(PINE.list.find(x => x.id === id) || null, true); if ($("setin")) $("setin").onclick = () => setOpen("setup_" + id); if ($("setall")) $("setall").onclick = () => setupTest(id); if ($("setback")) $("setback").onclick = () => builtinBack(id); };
   if (TR.note || TR.error) { el.innerHTML = head + `<div class="warn">${esc(TR.note || TR.error)}</div>`; return wire(); }
   const side = st.side > 0 ? "BUY" : "SELL SHORT";
   const now = st.state === "SIGNAL" ? `<div class="st sig"><b>${side} ${st.waits ? "when the price reaches ₹" + st.p_in : "at the next open"}</b><div>~₹${st.p_in} · Stop ${money(st.stop)} · ${tgtText(st)}</div>${st.stop ? rrbar(st.p_in, st.stop, st.target) : ""}</div>`
@@ -504,9 +554,9 @@ function setupPanel() {
   const names = (l, n) => l.slice(0, 12).map(x => esc(x.sym)).join(", ") + (n > 12 ? ` and ${n - 12} more` : "");
   el.innerHTML = head + now + `<div class="ts"><div>Trades<b>${s.n || 0}</b></div><div>Win rate<b>${s.win != null ? s.win + "%" : "–"}</b></div><div>Avg / trade<b>${sign(s.avgR, "R")}</b></div></div>
     <div class="tl">${list.map(([t, i]) => `<div class="tr ${t.status !== "CLOSED" ? "live" : ""}" data-i="${i}"><span>${tm(t.t_in)} <b class="${t.side > 0 ? "up" : "down"}">${t.side > 0 ? "LONG" : "SHORT"}</b></span><span>${t.status === "CLOSED" ? `${t.p_in} → ${t.p_out} <b>${sign(t.R, "R")}</b>` : `<b style="color:var(--x-2563eb)">${t.status}</b> ${t.p_in} · SL ${t.trail ?? t.stop ?? "–"}`}</span></div>`).join("") || '<div class="muted" style="font-size:12px;margin:4px 0">No trades on this stock and timeframe.</div>'}</div>
-    <div class="tt" style="margin-top:8px"><span>ON EVERY STOCK · DAILY</span><span>${a ? a.stocks + " stocks" : ""}</span></div>
+    ${base === "intraday" ? "" : `<div class="tt" style="margin-top:8px"><span>ON EVERY STOCK · DAILY</span><span>${a ? a.stocks + " stocks" : ""}</span></div>
     ${a ? `<div class="ts">${rec(a.summary, "All")}${rec(a.older, "Older 70%")}${rec(a.recent, "Latest 30%")}</div>${a.n_signals ? `<div style="font-size:12px">New entries at the last close: <b>${names(a.signals, a.n_signals)}</b></div>` : '<div class="muted" style="font-size:12px">No new entries at the last close.</div>'}` : '<div class="muted" style="font-size:12px;margin-top:3px">Not tested yet. It takes a few minutes in the background.</div>'}
-    <button class="ton" id="setall" type="button">${a ? "Test again on every stock" : "Test on every stock"}</button>
+    <button class="ton" id="setall" type="button">${a ? "Test again on every stock" : "Test on every stock"}</button>`}
     ${(TR.warnings || []).map(w => `<div class="warn">${esc(w)}</div>`).join("")}
     <div class="warn">Your rules on past candles. A setup changed until it fits the past often fails afterwards: compare the latest 30% with the rest. Paper trading only.</div>`;
   wire();
@@ -518,7 +568,14 @@ function setupPanel() {
 }
 tpanel = function () {
   if (LAY.trades && TR && isMine(TSTRAT) && TR.sym === MSYM) return setupPanel();
-  if (!(LAY.trades && TR && TR.ai)) return _tpanel();
+  if (!(LAY.trades && TR && TR.ai)) {
+    _tpanel();
+    const at = LAY.trades && TR && TR.sym === MSYM && $("tpanel").querySelector(".tt");
+    if (!at) return;
+    at.insertAdjacentHTML("afterend", '<div style="margin:5px 0"><button type="button" class="btn" id="bset" title="Change its numbers: lengths, stop, target">⚙ Settings</button> <button type="button" class="btn" id="brules" title="Change its rules in Pine Script">Edit rules</button></div>');
+    $("bset").onclick = () => builtinEdit(false); $("brules").onclick = () => builtinEdit(true);
+    return;
+  }
   const el = $("tpanel");
   const head = `<div class="tt"><span>AI INTRADAY · 5-MINUTE</span><span>${TR.cost_pct ? "after " + TR.cost_pct + "% charges" : ""}</span></div>`;
   if (TR.note || TR.error) {
@@ -740,10 +797,12 @@ $("ppdf").onclick = $("ppdftop").onclick = exportPdf;
   const tf = SQ.get("tf");
   if (SQ.get("trades") === "1") LAY.trades = true;
   if (SQ.get("strat") && SQ.get("strat") !== "new") { TSTRAT = SQ.get("strat"); LAY.trades = true; }       // one that is not in the list: the usual system
+  const change = /^edit:/.test(TSTRAT); if (change) TSTRAT = TSTRAT.slice(5) || "candidate";       // from the dashboard's list: "Change this strategy"
   if (SQ.get("strat") === "new") setTimeout(() => pineOpen(null, true), 0);
   if (!sym) { $("mname").textContent = "No stock chosen"; return; }
   MSYM = sym;
   MTF = tf || (TSTRAT === AI_KEY ? "5m" : isIdx(sym) ? "5m" : "1d");
   loadChart();
+  if (change) builtinEdit(false);
   clearInterval(MQ); MQ = setInterval(liveCandle, 3000);
 })();

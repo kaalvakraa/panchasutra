@@ -2,10 +2,12 @@
 bars from your broker's live feed (ps/live.py) or, without a broker, today's 5-minute bars from Yahoo, merged
 into one table per timeframe. Polite requests only: on HTTP 429 we wait, we do not work around it."""
 import csv
+import http.client
 import io
 import json
 import threading
 import time
+import urllib.error
 import urllib.parse
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
@@ -95,15 +97,31 @@ def _wait_gate():
         time.sleep(min(left, 1.0))
 
 
+_YAHOO = {"silent": 0}                       # downloads in a row that got no answer at all
+
+
+def _yahoo_answered(ok):
+    """For Health: three downloads in a row without any answer, and Yahoo (or the internet) is out."""
+    from . import heal as HEAL
+    with _COUNT:
+        _YAHOO["silent"] = 0 if ok else _YAHOO["silent"] + 1
+        n = _YAHOO["silent"]
+    if ok or n == 3:
+        HEAL.source_state("yahoo", "ok" if ok else "down", None if ok else "Yahoo does not answer. Is the internet connected?")
+
+
 def fetch(sym, tf, rng, log=print):
     for attempt in range(4):
         _wait_gate()
+        answered = False
         try:
             df = _download(sym, tf, rng)
+            answered = True
             if df is not None and len(df):
                 from . import adjust as ADJ
                 with _LOCK:
                     ADJ.save(sym, tf, df, "yahoo")       # stored bars put on Yahoo's scale if a split came in between
+            _yahoo_answered(True)
             return True
         except Exception as e:
             if "429" in str(e):
@@ -114,6 +132,8 @@ def fetch(sym, tf, rng, log=print):
                 continue
             with _COUNT:
                 STATE["errors"] += 1
+            if not answered and isinstance(e, (OSError, http.client.HTTPException)) and not isinstance(e, urllib.error.HTTPError):
+                _yahoo_answered(False)               # a refusal ("no such stock") is an answer; silence is not
             return False
     return False
 
@@ -187,8 +207,9 @@ def bootstrap(u, log=print):
     """First run: daily (5 years), hourly (6 months) and 5-minute (1 month) history for every stock the filters use."""
     STATE["bootstrap"] = "running"
     try:
-        have = {p.stem for p in (B.ROOT / "1d").glob("*.pkl")}
-        syms = sorted((set(u["cash"]) | {"NIFTY"}) - have)          # what is still missing: a second try does not start over
+        # what is still missing: a second try does not start over. A stock counts once all three of its histories are in
+        have = set.intersection(*({p.stem for p in (B.ROOT / tf).glob("*.pkl")} for tf in ("1d", "60m", "5m")))
+        syms = sorted((set(u["cash"]) | {"NIFTY"}) - have)
         fetch_many(syms, [("1d", "5y"), ("60m", "6mo"), ("5m", "1mo")], label="Downloading price history (first run)", log=log)
         STATE["bootstrap"] = "done"
     except Exception as e:

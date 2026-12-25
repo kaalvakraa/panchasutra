@@ -2,6 +2,20 @@
 
 ## 0.3.0 (December 2026)
 
+### The app's own strategies can be changed
+- **Settings and Edit rules** on every built-in trade strategy: the 23 daily ones for stocks and the 39 five-minute ones for
+  indices. Settings changes its numbers (lengths, stop, target, longest hold, long or short only); Edit rules opens it in Pine
+  Script. Your version is kept beside the original and says what differs; "Back to the original" removes it. An unchanged copy
+  gives the original's signals (checked on the same candles). The AI intraday model is trained, not written, so it has no rules
+  to change; Swing Lab's research and radar stay with the original rules.
+- **For scripts:** `nifty.close`, `nifty.change`, `nifty.sma/ema/roc(n)` and `daily.open/high/low/close`, `daily.sma/ema(n)`.
+- **Fixed:** the index strategies were missing from the list on an installed app; "Opening drive" could never trade; strategies
+  that need the daily trend had none in the first half hour or so of some mornings; the index trade list was empty while Yahoo
+  was out of reach.
+- **Fixed in your own setups:** a candle still forming no longer gives a "buy at the next open" that can vanish; a day saved
+  half-way is no longer tested as if it had closed; a target reached on the candle the trade was bought at the open of now
+  counts; `ta.stdev(…, false)`, `ta.vwap` with an anchor or bands work, and a script's own `timeframe` says it is not used.
+
 ### Your own trading systems, AI models, and repairs
 - **Add custom trade:** write a trade setup in Pine Script (`strategy()`) from the trade list on any chart or from Swing Lab;
   it is drawn, tested on every stock and kept.
@@ -45,11 +59,15 @@
 - **Forms:** a mistyped stop is said, not dropped; a refused value keeps the box and what you typed; changing the target leaves a trailed stop
   alone; a pasted Chartink clause is read before it is tried or saved; Enter in a search never opens an earlier result; Sell brings the
   sell levels; the ticket shows the plan's own warnings.
-- **A plan is never made from a candle the app only partly saw** (opened in the middle of it, before the broker's candles are in).
+- **A plan is never made from a candle the app only partly saw** (opened, or closed and opened again, in the middle of it, before the
+  broker's candles are in). A stock that just did not trade for some minutes keeps its candle.
 - **The Pine editor asks** before it throws away code that is not saved. Small windows keep room for the lists.
 - **Brokers:** a lost connection is retried in half a minute, not an hour; scans no longer wait minutes for the morning download; a login
-  works after "too many requests"; Upstox's half-hour and Angel One's hourly limits are kept; FYERS prices start before the open; 5paisa
+  works after "too many requests"; Upstox's half-hour and Angel One's hourly limits are kept; FYERS prices start before the open; the opening
+  price found before 09:15 is kept; 5paisa
   uses its own limits; a wrong PC clock no longer stops live candles, and you are told about it.
+- **Small things:** Health says when Yahoo does not answer; a paper trade follows its stock to a new symbol; an impossible indicator
+  length is put right and said.
 
 ### Trade plans: the right candle, valid prices and the reward after costs
 - **The plan uses the last whole 15-minute candle.** With a broker connected it read only the candles saved when the app

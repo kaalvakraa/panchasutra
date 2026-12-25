@@ -77,6 +77,7 @@ class Book:
         self.capital = 100_000.0
         self.realised = 0.0
         self.entry_calls = self.skipped_shorts = 0
+        self.forming = False               # the last candle has not closed: what the script asks for on it can still change
 
     # -- what the script can read
     def value(self, nm, i):
@@ -151,8 +152,12 @@ class Book:
             if self.t:
                 self._out(i, px, "turned")
             self._in(i, px, s, oid)
-            # after an entry inside the candle only the stop side is certain, so the target waits for the next candle
-            self._protect(i, px, h if s < 0 else px, l if s > 0 else px, entered=True)
+            # bought at the open, the whole candle comes after it; after an entry inside the candle only the stop side is
+            # certain, so the target waits for the next candle
+            if px == o:
+                self._protect(i, px, h, l, entered=True, whole=True)
+            else:
+                self._protect(i, px, h if s < 0 else px, l if s > 0 else px, entered=True)
         if self.t and self.intraday and mins + self.mins >= SQUARE_OFF:        # the candle that ends at 15:15
             self._out(i, self.b["close"][i], "15:15 square-off")
 
@@ -196,7 +201,7 @@ class Book:
         stops = [x for x in stops if s * (t["p_in"] - x) > 0 or s * (t["best"] - x) > 0]
         return (max(stops) if s > 0 else min(stops)) if stops else None, (min(targets) if s > 0 else max(targets)) if targets else None
 
-    def _protect(self, i, o, h, l, entered=False):
+    def _protect(self, i, o, h, l, entered=False, whole=False):
         t, s = self.t, self.side
         own, target = self.levels(i)
         a = self.atr[i - 1] if i and math.isfinite(self.atr[i - 1]) else None
@@ -218,7 +223,7 @@ class Book:
                 return self._out(i, o, self._why(stop, own))
             if s * ((l if s > 0 else h) - stop) <= 0:
                 return self._out(i, stop, self._why(stop, own))
-        if target is not None and not entered:
+        if target is not None and (not entered or whole):
             if s * (o - target) >= 0:
                 return self._out(i, o, "target")
             if s * ((h if s > 0 else l) - target) >= 0:
@@ -265,9 +270,11 @@ class Book:
                 row.update(trail=round(t["stop"], 2), trail_note=TRAIL.note(t["side"], t["p_in"], t["risk"], t["stop"], t["best"]))
             out.append(row)
             state = {"state": "OPEN", **{k: row.get(k) for k in ("side", "p_in", "stop", "target", "trail", "trail_note")}}
-            if self.closing:
+            if self.closing and not self.forming:
                 state["leave"] = True
         for oid, e in self.entries.items():
+            if self.forming and e["at"] == last:
+                continue                       # wait for the close, as every other system here does
             if e["side"] == self.side or (self.intraday and self.minute(last) + self.mins >= LAST_ENTRY):
                 continue                       # the next candle is too late for an entry: the order will never be filled
             a = self.atr[last] if math.isfinite(self.atr[last]) else None
