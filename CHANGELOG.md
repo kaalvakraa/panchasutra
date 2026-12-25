@@ -52,6 +52,8 @@
   works after "too many requests"; Upstox's half-hour and Angel One's hourly limits are kept; FYERS prices start before the open; the opening
   price found before 09:15 is kept; 5paisa
   uses its own limits; a wrong PC clock no longer stops live candles, and you are told about it.
+- **Small things:** Health says when Yahoo does not answer; a paper trade follows its stock to a new symbol; an impossible indicator
+  length is put right and said.
 
 ### Trade plans: the right candle, valid prices and the reward after costs
 - **The plan uses the last whole 15-minute candle.** With a broker connected it read only the candles saved when the app

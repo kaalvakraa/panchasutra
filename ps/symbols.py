@@ -85,6 +85,11 @@ def daily(log=print):
     try:
         u = D.universe()
         r = check(sorted(set(u["cash"]) | set(u["fno"])))
+        inst = _instruments()
+        names = {x["old"]: x["new"] for x in r["renamed"] if x["old"] not in inst and x["new"] in inst}
+        if names:
+            from . import paper as PAPER
+            PAPER.follow_renames(names)
         if r["unmapped"]:
             log(f"panchasutra: {len(r['unmapped'])} stocks on the scan list are not on NSE's instrument list: "
                 f"{', '.join(x['symbol'] for x in r['unmapped'][:8])}")

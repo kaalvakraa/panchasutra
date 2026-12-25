@@ -175,6 +175,19 @@ $("setbox").addEventListener("click", e => {
   if (act === "reset") { ["precision", "label", "values", "spans", "hidden"].forEach(k => delete s[k]); s.inputs = {}; s.style = {}; if (SET.spec.kind && (PREFS.defaults || {})[SET.spec.kind]) { const d = {...PREFS.defaults}; delete d[SET.spec.kind]; prefSave({defaults: d}); } setDraw(); if (SET.spec.own && !SET.spec.only) pineRefresh(); else setLive(); }
   if (act === "default") { const {id, kind, hidden, ...rest} = s; prefSave({defaults: {...(PREFS.defaults || {}), [kind]: JSON.parse(JSON.stringify(rest))}}); toast(`New ${SET.spec.name} indicators start with these settings.`); }
 });
+function setFix(t) {                                                // a number outside what the indicator takes: put right, and said
+  if (!SET || t.type !== "number" || t.dataset.in == null || t.value === "") return;
+  const q = SET.spec.inputs.find(x => x.key === t.dataset.in); if (!q) return;
+  let v = +t.value;
+  if (q.type === "int") v = Math.round(v);
+  if (q.min != null) v = Math.max(+q.min, v);
+  if (q.max != null) v = Math.min(+q.max, v);
+  if (v === +t.value) return;
+  const span = q.min != null && q.max != null ? `from ${q.min} to ${q.max}` : q.min != null ? `${q.min} or more` : q.max != null ? `${q.max} or less` : "a whole number";
+  t.value = v; SET.spec.now.inputs[q.key] = v; toast(`${q.label} must be ${span}: set to ${v}.`);
+  clearTimeout(SETT); SETT = setTimeout(setLive, 30);
+}
+$("setbox").addEventListener("change", e => setFix(e.target));
 let SETT = 0;
 $("setbox").addEventListener("input", e => {
   if (!SET) return;
@@ -189,4 +202,4 @@ $("setbox").addEventListener("input", e => {
   else if (d.span) { const all = SPANS.map(x => x[0]), set = new Set(s.spans || all); if (value) set.add(d.span); else set.delete(d.span); s.spans = all.filter(k => set.has(k)); if (s.spans.length === all.length) delete s.spans; }
   clearTimeout(SETT); SETT = setTimeout(setLive, SET.spec.own ? 300 : 30);
 });
-$("setbox").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.tagName !== "BUTTON") { e.preventDefault(); setClose(true); } });
+$("setbox").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.tagName !== "BUTTON") { e.preventDefault(); setFix(e.target); setClose(true); } });

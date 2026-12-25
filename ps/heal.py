@@ -583,7 +583,8 @@ def source_state(name, state, why=None, now=None):
     old = cur["state"]
     cur.update(state=state, since=t, why=why)
     if state == "down":
-        event(f"{name}_down", why or f"{name} did not answer", "used Yahoo instead", source=name, now=t)
+        event(f"{name}_down", why or f"{name} did not answer", "used Yahoo instead" if name != "yahoo" else "it is tried again by itself",
+              source=name, now=t)
     elif old == "down":
         event(f"{name}_back", f"{name} is answering again", f"using {name} again", source=name, level="info", now=t)
 

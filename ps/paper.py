@@ -517,6 +517,18 @@ def open_symbols():
     return out
 
 
+def follow_renames(names):
+    """{old: new}: open and waiting trades go on under the stock's new symbol; the old one has no prices any more."""
+    with _LOCK:
+        moved = [t for t in _doc()["trades"] if t["status"] in ("open", "pending") and t["symbol"] in names]
+        for t in moved:
+            old, t["symbol"] = t["symbol"], names[t["symbol"]]
+            _event(t, "renamed", old=old, new=t["symbol"])
+        if moved:
+            _save()
+    return len(moved)
+
+
 def _make_live(sym):
     """A new paper trade's stock: make sure the broker carries it, and streams it if there is room."""
     AN = _an()
