@@ -82,21 +82,24 @@ def _with_live(stored, live_1m):
     return pd.concat([out, lv.loc[lv.index.difference(stored.index)]]).sort_index()
 
 
-def _seen_from_start(start, m5, live_from, stored):
-    """The first prices of a bar are in: the app was already open when it began, or the stored candles cover what came
-    before the first live price."""
-    if live_from is None or live_from <= start or live_from >= start + pd.Timedelta(minutes=15):
+def _nothing_missed(start, live, stored):
+    """The app was open for the whole of a bar, or the stored candles cover the part it was not (more than a minute of it)."""
+    if live is None or not ((live >= start) & (live < start + pd.Timedelta(minutes=15))).any():
+        return True                                          # all of it is from the stored candles
+    from . import live as LIVE
+    out = LIVE.missed(start.timestamp(), start.timestamp() + 900, M.now_ist().timestamp())
+    if len(out) < 2:
         return True
-    need = pd.date_range(start, live_from.floor("5min"), freq="5min")      # the slot the app was opened in included
+    need = {pd.Timestamp(m, unit="s", tz="UTC").tz_convert(M.IST).floor("5min") for m in out}
     return stored is not None and all(t in stored[2] for t in need)
 
 
-def _whole(m15, m5, live_until, stored, live_from=None):
+def _whole(m15, m5, live_until, stored, live=None):
     """The 15-minute bars without a last one whose prices are not all in. The clock alone does not tell: at 15:31 a file
     downloaded at 15:20 holds five of the last bar's fifteen minutes."""
     while len(m15):
         end = D.bar_end(m15.index[-1], 15)
-        if not _seen_from_start(m15.index[-1], m5, live_from, stored):
+        if not _nothing_missed(m15.index[-1], live, stored):
             m15 = m15.iloc[:-1]                         # the app was opened in the middle of it
             continue
         if m5.index[-1] >= end or (live_until is not None and live_until >= end):
@@ -141,7 +144,7 @@ def _bars(sym, tf):
     if df is None or len(df) < 3:
         return None
     if tf == "m15":
-        df = _whole(D.sealed(D._resample(df.iloc[-1500:], "15min"), 15, now), df, until, stored, lv.index[0] if lv is not None else None)
+        df = _whole(D.sealed(D._resample(df.iloc[-1500:], "15min"), 15, now), df, until, stored, lv.index if lv is not None else None)
     elif df.index[-1].date() == now.date() and (now.hour * 60 + now.minute < 15 * 60 + 30 or (
             stored and stored[1].date() == now.date() and stored[1].hour * 60 + stored[1].minute < 15 * 60 + 30)):
         df = df.iloc[:-1]                      # today's candle is still forming, or was when it was downloaded

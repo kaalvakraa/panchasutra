@@ -445,13 +445,15 @@ def _store(sym, k, src=None, via=None, asked=False):
         if cur is not None and not timed and all(cur.get(a) == v for a, v in k.items()):
             return                           # nothing new: do not wake the page
         cur = dict(cur or {})
-        if cur.get("rt") and _ist_day(cur["rt"]) != _ist_day(now):      # the app stayed open overnight: yesterday's day figures
-            for a in ("open", "high", "low", "vol", "prev"):
-                cur.pop(a, None)
-        elif cur.get("rt") and _before_open(cur["rt"]) and not _before_open(now):       # what came before 09:15 may be yesterday's still
-            for a in ("open", "high", "low", "vol"):
+        if cur.get("rt") and _ist_day(cur["rt"]) != _ist_day(now):      # the app stayed open overnight
+            cur.pop("prev", None)
+        day = any(a in k for a in _DAY_FIGURES)
+        if _of_an_earlier_day(cur.get("day_t"), now, day):              # yesterday's open, high, low and volume
+            for a in _DAY_FIGURES:
                 cur.pop(a, None)
         cur.update(k)
+        if day:
+            cur["day_t"] = now
         if not timed and moved:
             cur["t"] = now
         cur["seq"] = STATUS["ticks"]
@@ -472,8 +474,20 @@ def _store(sym, k, src=None, via=None, asked=False):
     _hand_on(sym, k, "poll" if asked else src, via)
 
 
-def _before_open(t):
-    return int(t + 19800) % 86400 < 9 * 3600 + 15 * 60
+_DAY_FIGURES = ("open", "high", "low", "vol")
+PRE_OPEN = 9 * 3600 + 7 * 60           # the pre-open session has found the day's opening price (about 09:08); before it brokers
+OPEN = 9 * 3600 + 15 * 60              # still send yesterday's figures
+
+
+def _of_an_earlier_day(told, now, new):
+    """Do the day's figures received at `told` belong to an earlier day? Those of before the pre-open session do, and they go
+    when new ones come (`new`) or the market opens, whichever is first."""
+    if not told:
+        return False
+    if _ist_day(told) != _ist_day(now):
+        return True
+    a, b = int(told + 19800) % 86400, int(now + 19800) % 86400
+    return a < PRE_OPEN <= b and (new or b >= OPEN)
 
 
 def _ist_day(t):

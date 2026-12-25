@@ -45,10 +45,12 @@
 - **Forms:** a mistyped stop is said, not dropped; a refused value keeps the box and what you typed; changing the target leaves a trailed stop
   alone; a pasted Chartink clause is read before it is tried or saved; Enter in a search never opens an earlier result; Sell brings the
   sell levels; the ticket shows the plan's own warnings.
-- **A plan is never made from a candle the app only partly saw** (opened in the middle of it, before the broker's candles are in).
+- **A plan is never made from a candle the app only partly saw** (opened, or closed and opened again, in the middle of it, before the
+  broker's candles are in). A stock that just did not trade for some minutes keeps its candle.
 - **The Pine editor asks** before it throws away code that is not saved. Small windows keep room for the lists.
 - **Brokers:** a lost connection is retried in half a minute, not an hour; scans no longer wait minutes for the morning download; a login
-  works after "too many requests"; Upstox's half-hour and Angel One's hourly limits are kept; FYERS prices start before the open; 5paisa
+  works after "too many requests"; Upstox's half-hour and Angel One's hourly limits are kept; FYERS prices start before the open; the opening
+  price found before 09:15 is kept; 5paisa
   uses its own limits; a wrong PC clock no longer stops live candles, and you are told about it.
 
 ### Trade plans: the right candle, valid prices and the reward after costs

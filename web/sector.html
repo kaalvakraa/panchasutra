@@ -239,6 +239,8 @@ document.addEventListener("click", e => { if (!e.composedPath().includes($("resu
 
 // ---------- loading ----------
 let LOADS = 0;                      // counts what was asked for: an answer for a view you have left is dropped
+let STUCK = [null, 0];                     // what the map last said it was doing, and since when
+function mapStuck(p) { p = String(p || ""); if (STUCK[0] !== p) STUCK = [p, performance.now()]; return performance.now() - STUCK[1] > 120000; }
 async function load(fresh) {
   const mine = ++LOADS;
   if (fresh && PLAY) { clearInterval(PLAY); PLAY = null; }      // the replay belongs to the view that is going
@@ -246,7 +248,7 @@ async function load(fresh) {
   try {
     const st = await (await fetch("/api/status")).json();
     if (mine !== LOADS) return;
-    if (!st.classified) { $("view").innerHTML = `<div class="loading">Preparing the map: ${esc(st.progress || "starting")}…${performance.now() > 120000 ? " Still nothing: is the internet connected? It goes on by itself." : ""}</div>`; setTimeout(() => load(true), 4000); return; }
+    if (!st.classified) { $("view").innerHTML = `<div class="loading">Preparing the map: ${esc(st.progress || "starting")}…${mapStuck(st.progress) ? " Nothing has come for two minutes: is the internet connected? It goes on by itself." : ""}</div>`; setTimeout(() => load(true), 4000); return; }
     const url = ST.view === "horizon" ? `/api/horizon?range=${ST.range}` : ST.view === "sector" ? `/api/sector?name=${encodeURIComponent(ST.sector)}&range=${ST.range}` : `/api/stock?sym=${encodeURIComponent(ST.stock)}`;
     const d = await (await fetch(url)).json();
     if (mine !== LOADS) return;

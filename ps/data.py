@@ -187,8 +187,9 @@ def bootstrap(u, log=print):
     """First run: daily (5 years), hourly (6 months) and 5-minute (1 month) history for every stock the filters use."""
     STATE["bootstrap"] = "running"
     try:
-        have = {p.stem for p in (B.ROOT / "1d").glob("*.pkl")}
-        syms = sorted((set(u["cash"]) | {"NIFTY"}) - have)          # what is still missing: a second try does not start over
+        # what is still missing: a second try does not start over. A stock counts once all three of its histories are in
+        have = set.intersection(*({p.stem for p in (B.ROOT / tf).glob("*.pkl")} for tf in ("1d", "60m", "5m")))
+        syms = sorted((set(u["cash"]) | {"NIFTY"}) - have)
         fetch_many(syms, [("1d", "5y"), ("60m", "6mo"), ("5m", "1mo")], label="Downloading price history (first run)", log=log)
         STATE["bootstrap"] = "done"
     except Exception as e:

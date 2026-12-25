@@ -193,8 +193,10 @@ def test_the_precheck_prints_for_github_output(monkeypatch, capsys, tmp_path):
 # ---------------------------------------------------------------- --eod-once end to end (fixture data, the fake relay)
 
 @pytest.fixture
-def eod(monkeypatch):
-    from ps import data as D, scanner as SC
+def eod(monkeypatch, tmp_path):
+    from ps import data as D, scanner as SC, store as S
+    monkeypatch.setattr(S, "DB", tmp_path / "scans.db")            # its own: an older scan of another test is not today's
+    monkeypatch.setattr(S, "_READY", False)
     calls = {"scan": 0, "logs": []}
     monkeypatch.setattr(EO, "trading_day", lambda day: True)
     monkeypatch.setattr(EO, "_universe", lambda log: {"cash": ["A", "B"], "fno": []})
