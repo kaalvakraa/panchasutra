@@ -137,11 +137,13 @@ def test_the_tools_and_candle_kinds_the_page_offers_can_be_saved():
 
 NOTES = r"""
 const fs = require("fs"), src = fs.readFileSync(process.argv[1], "utf8");
-const el = {}, $ = id => el[id] = el[id] || {value: "", textContent: "", className: "", innerHTML: "", on: {}, addEventListener(t, f) { this.on[t] = f; }};
-const sent = [], kept = {B: {side: "long", buy: 10, target: 12, stop: 9, text: "note of B"}}, left = {};
-const jget = async u => kept[decodeURIComponent(u.split("symbol=")[1])] || {};
-const jpost = async (path, body, last) => { sent.push([body.symbol, body.text, body.buy, !!last]); return {ok: true}; };
-const addEventListener = (t, f) => { left[t] = f; }, KC = {ready: false}, rrbar = () => "", CV = x => x;
+const el = {}, $ = id => el[id] = el[id] || {value: "", textContent: "", className: "", innerHTML: "", disabled: false, on: {}, focus() {}, addEventListener(t, f) { this.on[t] = f; }};
+const document = {querySelectorAll: () => []}, MTF = "1d", esc = x => x, SQ = new URLSearchParams();
+const plan = (entry, targets, note) => ({side: "buy", entry, stop: 9, targets: targets.map(price => ({price, percent: 50})), own_shares: false, note, complete: true, updated: "2026-12-01T10:00:00+05:30"});
+const sent = [], kept = {B: {eod: plan(10, [12, 14], "note of B"), intraday: plan(11, [13], "today")}}, left = {};
+const jget = async u => ({calls: kept[decodeURIComponent(u.split("symbol=")[1])] || {}});
+const jpost = async (path, body, last) => { sent.push([body.symbol, body.kind, body.note, body.entry, body.targets.map(t => t.price), !!last]); return {ok: true, call: {...body, complete: true}}; };
+const addEventListener = (t, f) => { left[t] = f; }, KC = {ready: false}, CV = x => x;
 let MSYM = "A", DRAWN = null, TR = null;
 const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
 eval(cut("const num = ", "const money") + cut("let PLAN = ", '$("pfill").onclick') + ";(" + async function () {
@@ -151,7 +153,12 @@ eval(cut("const num = ", "const money") + cut("let PLAN = ", '$("pfill").onclick
   MSYM = "B"; await planLoad(); await wait(900);              // another stock before the pause is over
   const shown = $("pnote").value;
   type("pnote", "about B"); left.pagehide(); await wait(900); // the window closes before the pause is over
-  console.log(JSON.stringify({sent, shown}));
+  const click = data => $("ptgts").on.click({target: {closest: () => ({dataset: data})}}), box = (t, k, v) => $("ptgts").on.input({target: {dataset: {t, k}, value: v}});
+  click({add: "1"}); box(2, "price", "1,600"); await wait(900); // a third target
+  const kind = v => { $("pkind").value = v; $("pkind").on.input(); };
+  kind("intraday"); const other = [$("pnote").value, $("pbuy").value, PLAN.tg.map(t => t.price)];
+  type("pbuy", "11.5"); kind("eod"); const back = PLAN.tg.map(t => t.price); kind("intraday"); const kept2 = $("pbuy").value; await wait(900);
+  console.log(JSON.stringify({sent, shown, other, back, kept2}));
 } + ")()");
 """
 
@@ -159,8 +166,11 @@ eval(cut("const num = ", "const money") + cut("let PLAN = ", '$("pfill").onclick
 @pytest.mark.skipif(NODE is None, reason="needs Node to run the chart's own code")
 def test_a_note_is_kept_for_the_stock_it_was_typed_on():
     r = node(NOTES, WEB / "stockwin.js")
-    assert r["sent"] == [["A", "an idea about A", 1235.5, False], ["B", "about B", 10, True]]      # once each, B's own never overwritten
+    assert r["sent"][:2] == [["A", "eod", "an idea about A", 1235.5, [None], False], ["B", "eod", "about B", 10, [12, 14], True]]      # once each, B's own never overwritten
     assert r["shown"] == "note of B"
+    assert r["sent"][2] == ["B", "eod", "about B", 10, [12, 14, 1600], False]                # any number of targets
+    assert r["other"] == ["today", 11, ["13"]] and r["back"] == ["12", "14", "1600"] and r["kept2"] in (11.5, "11.5")      # each kind keeps its own
+    assert r["sent"][3:] == [["B", "intraday", "today", 11.5, [13], False]]
 
 
 def test_only_the_chart_asked_for_last_is_drawn():
@@ -174,11 +184,12 @@ def test_only_the_chart_asked_for_last_is_drawn():
 
 EARLY = r"""
 const fs = require("fs"), src = fs.readFileSync(process.argv[1], "utf8");
-const el = {}, $ = id => el[id] = el[id] || {value: "", textContent: "", className: "", innerHTML: "", disabled: false, on: {}, addEventListener(t, f) { this.on[t] = f; }};
+const el = {}, $ = id => el[id] = el[id] || {value: "", textContent: "", className: "", innerHTML: "", disabled: false, on: {}, focus() {}, addEventListener(t, f) { this.on[t] = f; }};
+const document = {querySelectorAll: () => []}, MTF = "1d", esc = x => x, SQ = new URLSearchParams();
 const sent = [], said = [], loaded = []; let up = false, drew = null;
-const jget = async u => { if (!up) throw 1; return u.includes("drawings") ? {items: ["saved"]} : {text: "the saved note"}; };
+const jget = async u => { if (!up) throw 1; return u.includes("drawings") ? {items: ["saved"]} : {calls: {eod: {side: "buy", note: "the saved note", targets: []}}}; };
 const jpost = async (path, body) => { sent.push(path); return {ok: true}; };
-const addEventListener = () => {}, rrbar = () => "", CV = x => x, toolbar = () => {}, toast = t => said.push(t), HIDDEN = false;
+const addEventListener = () => {}, CV = x => x, toolbar = () => {}, toast = t => said.push(t), HIDDEN = false;
 const KC = {ready: false, onDraw: f => { drew = f; }, drawLoad: i => loaded.push(...i)}, setTimeout = (f, ms) => globalThis.setTimeout(f, ms / 20);
 let MSYM = "A", TR = null, DSAVE = 0, DRAWN = null, DRAWN_OK = null;
 const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));

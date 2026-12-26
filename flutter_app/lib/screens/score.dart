@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../presence.dart';
 import '../scroll.dart';
 import '../stock_window.dart';
 import '../state.dart';
@@ -12,6 +13,9 @@ import '../theme.dart';
 import '../trade.dart';
 import '../ui_state.dart';
 import '../widgets.dart';
+import 'calls.dart';
+import 'calls_export.dart';
+import 'calls_table.dart';
 
 class ScoreScreen extends StatefulWidget {
   const ScoreScreen({super.key});
@@ -32,6 +36,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       app.scansDone.addListener(load);
+      AppPresence.stockWindowsOpen.addListener(_chartClosed);
       load();
     });
   }
@@ -45,6 +50,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
   @override
   void dispose() {
     app.scansDone.removeListener(load);
+    AppPresence.stockWindowsOpen.removeListener(_chartClosed);
     _again?.cancel();
     listFocus.dispose();
     live.dispose();
@@ -62,6 +68,49 @@ class _ScoreScreenState extends State<ScoreScreen> {
 
   String? _only(Map e) => e['plan_kind'] == 'intraday' ? (data?['info_only'] as String?) : null;
 
+  /// The user's own calls, by stock and kind ("TCS|eod"), and the trailing stops' usual numbers.
+  Map<String, Map<String, dynamic>> calls = const {};
+  Map? trailDefaults;
+
+  /// The kind of plan a stock of this list has: in "Both", the one it came from.
+  String _kindOf(Map e) => kind == 'combined' ? (e['plan_kind'] == 'intraday' ? 'intraday' : 'eod') : kind;
+  String _callKey(Map e) => '${e['symbol']}|${_kindOf(e)}';
+
+  Future<void> loadCalls() async {
+    if (!mounted) return;
+    try {
+      final d = await app.engine.get('/api/ps/calls', {'kind': 'all'});
+      if (!mounted) return;
+      setState(() {
+        calls = {for (final c in d['calls'] as List? ?? const []) '${(c as Map)['symbol']}|${c['kind']}': Map<String, dynamic>.from(c)};
+        trailDefaults = d['defaults'] as Map?;
+      });
+    } catch (_) {
+      // the list stands without them; the buttons say what is wrong when they are used
+    }
+  }
+
+  void _chartClosed() {
+    if (AppPresence.stockWindowsOpen.value == 0) loadCalls();
+  }
+
+  /// The table for these stocks. The rows are made here, once: a scan that finishes while it is open does not touch them.
+  Future<void> enterLevels(List stocks) async {
+    await loadCalls();
+    if (!mounted || stocks.isEmpty) return;
+    final rows = [
+      for (final e in stocks)
+        CallRow(
+            symbol: '${(e as Map)['symbol']}',
+            kind: _kindOf(e),
+            plan: e['plan'] is Map ? Map<String, dynamic>.from(e['plan'] as Map) : null,
+            price: (live.quotes['${e['symbol']}']?['ltp'] as num?) ?? (e['close'] as num?),
+            saved: calls[_callKey(e)])
+    ];
+    await showCallsTable(context, rows, title: rows.length == 1 ? '${rows.first.symbol}: my levels' : 'Enter my levels: Top 10', defaults: trailDefaults);
+    await loadCalls();
+  }
+
   int _run = 0;            // counts what was asked for: a late answer for a list you have left is dropped
 
   /// Asks again while the engine still works out why each stock is here (the list itself does not wait for that).
@@ -72,6 +121,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
     _again?.cancel();
     final run = ++_run;
     setState(() => loading = true);
+    unawaited(loadCalls());
     try {
       final d = await app.engine.get('/api/ps/score', {'kind': kind});
       if (mounted && run == _run) {
@@ -88,6 +138,8 @@ class _ScoreScreenState extends State<ScoreScreen> {
       if (mounted && run == _run) setState(() => loading = false);
     }
   }
+
+  static const _tight = ButtonStyle(visualDensity: VisualDensity.compact);
 
   /// The stock shown on the right (wide windows), by symbol so it survives a reload.
   String? picked;
@@ -128,6 +180,26 @@ class _ScoreScreenState extends State<ScoreScreen> {
         IconButton(tooltip: 'Reload', onPressed: loading ? null : load, icon: const Icon(Icons.refresh)),
       ]),
       const MarketLine(),
+      Padding(
+        padding: EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, lowWindow(context) ? 2 : Gap.sm),
+        child: Wrap(spacing: Gap.sm, runSpacing: Gap.xs, children: [
+          FilledButton.tonalIcon(
+              style: _tight, onPressed: top.isEmpty ? null : () => enterLevels(top), icon: const Icon(Icons.edit_note, size: 18), label: const Text('Enter my levels')),
+          OutlinedButton.icon(
+              style: _tight,
+              onPressed: () => showCallsExport(context, kind: kind),
+              icon: const Icon(Icons.picture_as_pdf_outlined, size: 17),
+              label: const Text('Export all calls to PDF')),
+          TextButton.icon(
+              style: _tight,
+              onPressed: () async {
+                await showMyCalls(context, kind: kind, top: {for (final e in top) _callKey(e as Map)});
+                await loadCalls();
+              },
+              icon: const Icon(Icons.list_alt, size: 17),
+              label: Text(calls.isEmpty ? 'My calls' : 'My calls (${calls.length})')),
+        ]),
+      ),
       if (loading) const LinearProgressIndicator(minHeight: 2) else const SizedBox(height: 2),
       Expanded(
         child: error != null
@@ -153,7 +225,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
                                     margin: EdgeInsets.zero,
                                     child: Padding(
                                         padding: const EdgeInsets.all(Gap.lg),
-                                        child: _Detail(entries[i], compact: true, kindTf: kind == 'eod' ? '1d' : '5m', quote: live.quotes['${entries[i]['symbol']}'], infoOnly: _only(entries[i]), onTrade: () => trade(entries[i])))),
+                                        child: _Detail(entries[i], compact: true, kindTf: kind == 'eod' ? '1d' : '5m', quote: live.quotes['${entries[i]['symbol']}'], infoOnly: _only(entries[i]), onTrade: () => trade(entries[i]), call: calls[_callKey(entries[i])], onCall: () => enterLevels([entries[i]])))),
                               ),
                             ),
                           );
@@ -203,6 +275,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
                                       itemBuilder: (_, i) => _RankRow(
                                         entries[i],
                                         quote: live.quotes['${entries[i]['symbol']}'],
+                                        call: calls[_callKey(entries[i])],
                                         selected: identical(entries[i], sel),
                                         onTap: () {
                                           listFocus.requestFocus();
@@ -223,7 +296,7 @@ class _ScoreScreenState extends State<ScoreScreen> {
                                     key: PageStorageKey('detail-${sel['symbol']}'),
                                     controller: sc,
                                     padding: const EdgeInsets.all(Gap.xl),
-                                    child: _Detail(sel, kindTf: kind == 'eod' ? '1d' : '5m', quote: live.quotes['${sel['symbol']}'], infoOnly: _only(sel), onTrade: () => trade(sel)),
+                                    child: _Detail(sel, kindTf: kind == 'eod' ? '1d' : '5m', quote: live.quotes['${sel['symbol']}'], infoOnly: _only(sel), onTrade: () => trade(sel), call: calls[_callKey(sel)], onCall: () => enterLevels([sel])),
                                   ),
                                 ),
                               ),
@@ -238,7 +311,10 @@ class _ScoreScreenState extends State<ScoreScreen> {
 
 /// One stock in the ranked list: rank, name, price, the bullish and bearish count, and how many filters it matched.
 class _RankRow extends StatelessWidget {
-  const _RankRow(this.e, {required this.selected, required this.onTap, this.quote});
+  const _RankRow(this.e, {required this.selected, required this.onTap, this.quote, this.call});
+
+  /// The user's own call on this stock, when there is one.
+  final Map<String, dynamic>? call;
   final Map<String, dynamic>? quote;
   final Map<String, dynamic> e;
   final bool selected;
@@ -284,6 +360,13 @@ class _RankRow extends StatelessWidget {
                     const SizedBox(width: Gap.sm),
                     if (quote != null) ...[SourceDot.of(quote), const SizedBox(width: 5)],
                     TickingPrice((quote?['ltp'] as num?) ?? (e['close'] as num?), prefix: '₹', style: t.textTheme.bodySmall),
+                    if (call != null) ...[
+                      const SizedBox(width: Gap.sm),
+                      Tooltip(
+                        message: call!['complete'] == true ? 'My call: ${callLine(call!)}' : 'My call is not complete: ${call!['problem']}',
+                        child: Text('my call', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: call!['complete'] == true ? Palette.accent : Palette.warn)),
+                      ),
+                    ],
                   ]),
                   const SizedBox(height: 5),
                   _Meter(matched.toDouble(), of.toDouble(), bull: (e['bull'] as num?) ?? 0, bear: (e['bear'] as num?) ?? 0),
@@ -351,7 +434,11 @@ class _Meter extends StatelessWidget {
 /// then why it ranks here (each matched filter with its two main conditions, all of them on a click), and the
 /// model's view (SHAP), folded.
 class _Detail extends StatelessWidget {
-  const _Detail(this.e, {this.compact = false, this.quote, this.onTrade, this.kindTf = '1d', this.infoOnly});
+  const _Detail(this.e, {this.compact = false, this.quote, this.onTrade, this.kindTf = '1d', this.infoOnly, this.call, this.onCall});
+
+  /// The user's own levels for this stock, and what opens their boxes.
+  final Map<String, dynamic>? call;
+  final VoidCallback? onCall;
 
   /// Why no paper trade can be opened now (after the intraday cutoff), as in the Intraday list; null when one can.
   final String? infoOnly;
@@ -439,6 +526,7 @@ class _Detail extends StatelessWidget {
           Expanded(child: Text('No trade plan: no stored bars for this stock yet.', style: t.textTheme.bodySmall)),
           if (onTrade != null) FilledButton.tonalIcon(onPressed: onTrade, icon: const Icon(Icons.science_outlined, size: 18), label: const Text('Paper trade')),
         ]),
+      if (onCall != null) Padding(padding: const EdgeInsets.only(top: Gap.md), child: _MyCall(call, onEdit: onCall!)),
       const SectionLabel('Why it ranks here'),
       for (final f in filters) _FilterReason(f),
       if (near.isNotEmpty)
@@ -478,6 +566,40 @@ class _Detail extends StatelessWidget {
         ),
       ),
     ]);
+  }
+}
+
+/// The user's own call under the app's plan, or the way to make one.
+class _MyCall extends StatelessWidget {
+  const _MyCall(this.c, {required this.onEdit});
+  final Map<String, dynamic>? c;
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context), call = c;
+    if (call == null) {
+      return Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: onEdit, icon: const Icon(Icons.edit_note, size: 18), label: const Text('Enter my own levels for this stock')));
+    }
+    final full = call['complete'] == true;
+    final rs = [for (final x in (call['targets'] as List?) ?? const []) if ((x as Map)['r_net'] is num) '${(x['r_net'] as num) > 0 ? '+' : ''}${fmtNum(x['r_net'])}R'];
+    return Container(
+      padding: const EdgeInsets.fromLTRB(Gap.lg, Gap.sm, Gap.sm, Gap.sm),
+      decoration: BoxDecoration(color: Palette.card2, borderRadius: BorderRadius.circular(Radii.md), border: Border.all(color: full ? Palette.accent : Palette.warn)),
+      child: Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('My call: ${callLine(call)}', style: t.textTheme.titleSmall?.copyWith(fontFeatures: tabular)),
+            Text(
+                full
+                    ? '${rs.isEmpty ? '' : 'Targets at ${rs.join(', ')} · '}${call['qty_used'] is num ? '${call['qty_used']} shares, ${fmtInr(call['risk_rupees'], digits: 0)} at risk' : call['qty_note'] ?? ''} · ${call['trail_words']}'
+                    : 'Not complete: ${call['problem']}',
+                style: t.textTheme.bodySmall?.copyWith(color: full ? null : Palette.warn)),
+          ]),
+        ),
+        TextButton(onPressed: onEdit, child: const Text('Edit')),
+      ]),
+    );
   }
 }
 
