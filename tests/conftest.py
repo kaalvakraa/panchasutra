@@ -54,6 +54,9 @@ def _block_network(monkeypatch):
     # the paper-trading loop asks for prices in the background; tests drive fills themselves
     from ps import paper as _paper
     monkeypatch.setattr(_paper, "_ensure_loop", lambda: None)
+    # STOCKS IN RADAR runs your scripts on every stock in the background after a save; tests run it themselves
+    from ps import radar as _radar
+    monkeypatch.setattr(_radar, "_start", lambda: None)
     # NSE's holiday list: known to be empty unless a test says otherwise (background threads asked NSE for it)
     from sm import market as _market
     monkeypatch.setattr(_market, "_HOLI_MEM", {"days": set(), "until": float("inf")})

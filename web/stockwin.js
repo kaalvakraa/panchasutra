@@ -804,7 +804,9 @@ $("ppdf").onclick = $("ppdftop").onclick = exportPdf;
   const sym = (SQ.get("sym") || "").toUpperCase().replace(/[^A-Z0-9&_\-^.]/g, "");
   const tf = SQ.get("tf");
   if (SQ.get("trades") === "1") LAY.trades = true;
-  if (SQ.get("strat") && SQ.get("strat") !== "new") { TSTRAT = SQ.get("strat"); LAY.trades = true; }       // one that is not in the list: the usual system
+  const look = /^pine:(\d+)$/.exec(SQ.get("strat") || "");                 // from STOCKS IN RADAR: this indicator is on for this look, whatever was saved
+  if (look) { if (PINE.list.some(s => s.id === +look[1])) PINE.on.add(+look[1]); bar(); }
+  else if (SQ.get("strat") && SQ.get("strat") !== "new") { TSTRAT = SQ.get("strat"); LAY.trades = true; }       // one that is not in the list: the usual system
   const change = /^edit:/.test(TSTRAT); if (change) TSTRAT = TSTRAT.slice(5) || "candidate";       // from the dashboard's list: "Change this strategy"
   if (SQ.get("strat") === "new") setTimeout(() => pineOpen(null, true), 0);
   if (!sym) { $("mname").textContent = "No stock chosen"; return; }

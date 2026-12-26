@@ -144,6 +144,9 @@ def jobs():
         if SC.RUNNING[k]:
             p = SC.PROGRESS[k]
             add(f"scan-{k}", label, p["done"], p["total"] or 1)
+    from . import nse2000 as N2
+    if N2.STATE["job"]:
+        add("nse2000", "NSE cash 2000: " + ("daily files from NSE" if N2.STATE["job"] == "download" else "checking the stocks"), N2.STATE["done"], N2.STATE["total"])
     from . import ai_intraday as AI
     if AI.STATE.get("training"):
         add("ai", f"Training the AI intraday model ({AI.STATE.get('progress') or 'starting'})", AI.STATE.get("done", 0), AI.STATE.get("total", 0) or 1)
@@ -166,6 +169,10 @@ def chartink_match():
 def filter_list():
     out = []
     m = chartink_match().get("filters") or {}
+    fams = {}                                        # which of them is the last of its family in the Top 10 score
+    for f in SC.filters(all_=True):
+        if f.get("in_score", True) and not f.get("custom"):
+            fams.setdefault(SCORE.family(f), []).append(f["id"])
     try:
         last = S.last_hit_times()
     except Exception:
@@ -176,10 +183,17 @@ def filter_list():
                     "in_score": f.get("in_score", True), "note": f.get("note"), "fixed": f.get("fixed", False), "source": f.get("source"),
                     "conditions": [_cond_text(c) for c in f["all"]] + [f"one of: {_cond_text(c)}" for c in f.get("any") or []],
                     "problems": E.validate(f, SC.FIELDS), "custom": bool(f.get("custom")),
+                    "last_of": SCORE.family_label(SCORE.family(f)) if fams.get(SCORE.family(f)) == [f["id"]] else None,
                     "family": f.get("family"), "last_hit": last.get(f["id"]), "custom_tf": bool(f.get("custom_tf")),
                     "base_timeframe": f.get("timeframe") if not f.get("custom_tf") else None,
                     "match": None if f.get("custom_tf") else m.get(str(f["id"]))})
     return out
+
+
+def removed_list():
+    """The screeners you removed, to bring back: the built-in ones, then your own deleted ones."""
+    return [{"id": f["id"], "title": f["title"], "bias": f["bias"], "scan": f["scan"], "timeframe": TFL.get(f["timeframe"], f["timeframe"]),
+             "custom": bool(f.get("custom"))} for f in SC.removed_filters()]
 
 
 def _cond_text(c):
@@ -204,7 +218,7 @@ def scan_view(kind, scan_id=None):
         s = next((x for x in S.scans(kind, 500) if x["id"] == int(scan_id)), None)
     s = s or S.latest_scan(kind)
     if not s:
-        return {"scan": None, "filters": []}
+        return {"scan": None, "filters": [], "none_left": not any(f["scan"] == kind for f in SC.filters(all_=True))}
     hits = S.hits(s["id"])
     groups = []
     ps = PAPER.settings()
@@ -219,11 +233,13 @@ def scan_view(kind, scan_id=None):
         return MC.sized(PLAN.for_symbol(h["symbol"], kind, f["bias"], ps), mk)
     extra = {st["symbol"]: st.get("extra") or {} for st in S.stats(s["id"])}
     from . import adjust as ADJ
-    for f in SC.filters(all_=True):
+    here = SC.filters(all_=True)
+    took = {h["filter_id"] for h in hits} if old else set()          # an earlier scan still shows what screeners removed since had found
+    for f in here + [{**x, "removed": True} for x in SC.removed_filters() if x["id"] in took]:
         if f["scan"] != kind:
             continue
         hs = [h for h in hits if h["filter_id"] == f["id"]]
-        groups.append({"id": f["id"], "title": f["title"], "bias": f["bias"], "timeframe": TFL.get(f["timeframe"]), "tf": f["timeframe"], "enabled": f["enabled"],
+        groups.append({"id": f["id"], "title": f["title"], "bias": f["bias"], "timeframe": TFL.get(f["timeframe"]), "tf": f["timeframe"], "enabled": f["enabled"], "removed": bool(f.get("removed")),
                        "rank_by": f.get("rank_by"), "hits": [{"symbol": h["symbol"], "close": h["details"].get("close"), "rank_value": h["rank_value"],
                                                              "is_new": bool(h["is_new"]), "conditions": h["details"]["conditions"],
                                                              "bar_time": h["details"].get("bar_time"),
@@ -240,7 +256,7 @@ def scan_view(kind, scan_id=None):
         s["took"] = round(s["finished"] - s["started"], 1)          # how long the scan ran, in seconds
     bars = [h["details"].get("bar_time") for h in hits if isinstance(h.get("details"), dict) and h["details"].get("bar_time")]
     s["candle"] = max(bars) if bars else None                        # the newest candle the hits were found on
-    out = {"scan": s, "filters": groups, "history": S.scans(kind, 30), "paper": ps}
+    out = {"scan": s, "filters": groups, "history": S.scans(kind, 30), "paper": ps, "none_left": not any(f["scan"] == kind for f in here)}
     if kind == "intraday":
         out["info_only"] = intraday_info_only(ps)
         wait = first_candle_wait()
@@ -351,7 +367,7 @@ def get(path, q):
         from . import cpu
         return cpu.status()
     if path == "/api/ps/filters":
-        return {"filters": filter_list(), "match": {k: v for k, v in chartink_match().items() if k != "filters"}}
+        return {"filters": filter_list(), "removed": removed_list(), "match": {k: v for k, v in chartink_match().items() if k != "filters"}}
     if path == "/api/ps/scan":
         kind = q.get("kind", "eod")
         if kind not in ("eod", "intraday"):
@@ -491,6 +507,24 @@ def get(path, q):
     if path == "/api/ps/setups":                     # your own trade setups and their record over all stocks
         from . import setups as SU
         return SU.listing()
+    if path == "/api/ps/radar":                      # what your setups and indicators pick on every stock (one group in full: id)
+        from . import radar as RADAR
+        return RADAR.view(q.get("id") or None)
+    if path == "/api/ps/nse2000":                    # NSE cash 2000: what is downloaded, what can run, what the last run found
+        from . import nse2000 as N2
+        return N2.view()
+    if path == "/api/ps/nse2000/list":               # one list of the last run: everything together, or one item
+        from . import nse2000 as N2
+        try:
+            band, n = float(q.get("min") or 0), max(1, min(2000, int(q.get("limit") or 300)))
+        except ValueError:
+            raise ValueError("min and limit must be numbers") from None
+        if not math.isfinite(band) or q.get("side", "all") not in ("all", "long", "short"):
+            raise ValueError("side must be all, long or short, and min a number of crore")
+        return N2.rows(q.get("item") or "all", band, q.get("side", "all"), q.get("q", ""), n)
+    if path == "/api/ps/nse2000/why":                # one screener's conditions on one stock, with the numbers
+        from . import nse2000 as N2
+        return N2.why(str(q.get("sym") or "").upper(), str(q.get("item") or ""))
     if path == "/api/ps/changes":                    # the log of what you made, and its GitHub backup
         from . import changelog as CL
         return CL.view()
@@ -580,7 +614,7 @@ def post(path, body):
             raise ValueError("Send confirm: reset to clear every paper trade.")
         PAPER.reset()
         return {"ok": True}
-    if path in ("/api/ps/run", "/api/ps/ai/train", "/api/ps/forecast/train", "/api/ps/pdf", "/api/ps/calls/pdf/start", "/api/ps/calls/pdf/page", "/api/ps/pine/run", "/api/ps/setups/test"):
+    if path in ("/api/ps/run", "/api/ps/ai/train", "/api/ps/forecast/train", "/api/ps/pdf", "/api/ps/calls/pdf/start", "/api/ps/calls/pdf/page", "/api/ps/pine/run", "/api/ps/setups/test", "/api/ps/radar/run", "/api/ps/nse2000/run"):
         from . import cpu
         cpu.user_action()                             # you asked for this: the watchdog does not step down meanwhile
     if path == "/api/ps/run":
@@ -656,7 +690,9 @@ def post(path, body):
             if not 50 <= ch["eod_fresh_pct"] <= 100:
                 raise ValueError("eod_fresh_pct must be a percentage from 50 to 100")
         if "disabled" in ch:
-            ch["disabled"] = [int(x) for x in ch["disabled"]]
+            # the lists send what they show: a removed screener keeps its switch as it was
+            gone = {f["id"] for f in SC.removed_filters()}
+            ch["disabled"] = sorted({int(x) for x in ch["disabled"]} | {x for x in SC.settings()["disabled"] if x in gone})
         if "free_intraday_universe" in ch and ch["free_intraday_universe"] not in ("fno_stocks", "nse_cash"):
             raise ValueError("free_intraday_universe must be fno_stocks or nse_cash")
         if "eod_time" in ch:
@@ -729,13 +765,41 @@ def post(path, body):
         return NOTES.save(body) if path == "/api/ps/notes" else NOTES.export_pdf(body)
     if path == "/api/ps/chart/prefs":                # which layers and indicators every chart shows
         from . import chartprefs as CP
-        return {"ok": True, **CP.save(body)}
+        out = {"ok": True, **CP.save(body)}
+        if "pine_set" in body:                       # another setting of a script: its list in the radar is out of date
+            from . import radar as RADAR
+            RADAR.settings_changed()
+        return out
     if path == "/api/ps/chart/drawings":             # everything drawn on one stock, in place of what was saved
         from . import chartprefs as CP
         return {"ok": True, "items": CP.save_drawings(body.get("sym"), body.get("items"))}
     if path.startswith("/api/ps/pine/"):
         from . import pinestore as PS_
-        return PS_.post(path, body)
+        out = PS_.post(path, body)
+        if path in ("/api/ps/pine/save", "/api/ps/pine/delete") and out.get("ok"):
+            from . import radar as RADAR
+            RADAR.changed(out["id"] if path.endswith("save") else PS_.number(body["id"]))
+        return out
+    if path == "/api/ps/nse2000/download":           # about 260 daily files from NSE, one a second, only when this is pressed
+        from . import nse2000 as N2
+        return {"ok": True, "started": N2.download()}
+    if path == "/api/ps/nse2000/run":
+        from . import nse2000 as N2
+        return {"ok": True, "started": N2.run(body.get("picks"))}
+    if path == "/api/ps/nse2000/cancel":
+        from . import nse2000 as N2
+        N2.cancel()
+        return {"ok": True}
+    if path == "/api/ps/radar/run":                  # one group again, or all of them
+        from . import radar as RADAR
+        ids = [x["id"] for x in _scripts() if body.get("id") in (None, "") or x["id"] == _script_id(body["id"])]
+        if not ids and body.get("id") not in (None, ""):
+            raise ValueError("That script is no longer saved.")
+        RADAR.ask(ids)
+        return {"ok": True}
+    if path == "/api/ps/radar/rule":                 # the rule of an indicator without signals of its own (rule null: none)
+        from . import radar as RADAR
+        return {"ok": True, "rule": RADAR.set_rule(body.get("id"), body.get("rule"))}
     if path == "/api/ps/setups/test":                # run one setup on every stock's daily candles
         from . import setups as SU
         if SU.script(body.get("id") or 0) is None:
@@ -760,6 +824,16 @@ def post(path, body):
         threading.Thread(target=XAI.train_due, kwargs={"force": True}, daemon=True).start()
         return {"ok": True, "started": True}
     return None
+
+
+def _scripts():
+    from . import pinestore as PS_
+    return PS_.load()
+
+
+def _script_id(v):
+    from . import pinestore as PS_
+    return PS_.number(v)
 
 
 def _screeners(path, body):
@@ -790,6 +864,15 @@ def _screeners(path, body):
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "screener": UF.view(defn)}
+    if path == "/api/ps/screeners/remove":           # any screener, the 28 built-in ones too: out of lists, scans, score and alerts
+        ids = body.get("ids") if "ids" in body else [body.get("id")]
+        if not isinstance(ids, list) or not ids:
+            raise ValueError("ids must be a list of screener numbers")
+        return UF.remove(ids)
+    if path == "/api/ps/screeners/bring_back":       # one, or all of them
+        if body.get("all") is not True and body.get("id") is None:
+            raise ValueError("Send the number of the screener to bring back, or all: true.")
+        return UF.restore(None if body.get("all") is True else [body["id"]])
     if path == "/api/ps/screeners/delete":
         return {"ok": UF.delete(body.get("id"))}
     return None

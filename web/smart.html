@@ -1022,7 +1022,7 @@ function tsel(idx) {
 // AI intraday and the user's own Pine Script setups run in the full stock window, opened over this page
 let MINE = [];
 const readMine = () => fetch("/api/ps/setups").then(r => r.ok ? r.json() : {setups: []}).then(d => { MINE = d.setups || []; }).catch(() => {});
-const inFull = s => s === "ai_intraday" || s === "new" || /^edit/.test(s || "") || String(s || "").startsWith("custom:");
+const inFull = s => s === "ai_intraday" || s === "new" || /^edit/.test(s || "") || /^(custom|pine):/.test(s || "");
 function fullChart(sym, strat, tf) {
   document.getElementById("fullchart")?.remove();
   const w = document.createElement("div"); w.id = "fullchart";

@@ -77,6 +77,11 @@ table.lb{width:100%;border-collapse:collapse;font-size:11.5px}
 .flash{animation:fl 1s}@keyframes fl{0%{background:var(--x-fff3b0)}100%{background:transparent}}
 .btn2{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:5px 12px;font:600 12px Inter,sans-serif;cursor:pointer}.btn2:hover{background:var(--x-f0f5fd)}.btn2.main{background:var(--x-2563eb);border-color:var(--x-2563eb);color:var(--x-ffffff);padding:8px 14px}
 .tw{overflow-x:auto}
+#ownrad .card{animation:none}#ownrad .row .r{font-size:11.5px}.sub2{font-size:11px;color:var(--muted);margin-top:2px;line-height:1.45}.lh{font:700 10.5px Inter,sans-serif;color:var(--muted);letter-spacing:.4px;margin:9px 0 0}
+.bad{color:var(--down);font-size:11.5px;line-height:1.5;padding:8px 4px 2px;overflow-wrap:anywhere}
+.acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.rule{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;margin-top:8px;align-items:end}.rule label{font-size:10.5px;color:var(--muted);min-width:0}
+.rule select,.rule input{display:block;width:100%;margin-top:3px;box-sizing:border-box;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);padding:6px 8px;font:500 12px Inter,sans-serif}
 @media (max-width:1200px){.prof{grid-template-columns:repeat(3,minmax(0,1fr))}.find{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:1000px){.grid,.g3{grid-template-columns:1fr}.prof{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
@@ -124,6 +129,9 @@ table.lb{width:100%;border-collapse:collapse;font-size:11.5px}
       <div class="muted" style="font-size:11px;margin-top:2px">The system's own trades since 2022, 4+ trades each, average net per trade. Few trades each: a watchlist, not a promise.</div>
       <div class="list" id="best"></div></div>
   </div>
+  <div class="hrow" style="margin-top:16px;flex-wrap:wrap"><div class="h">Picked by your own setups and indicators</div><button class="btn2" id="ownall" style="display:none">Run all again</button></div>
+  <div class="sub2">Every stock's finished daily candles, checked by itself after each close and after you save, change or delete a script. Signals only: nothing is bought or sold.</div>
+  <div class="g3" id="ownrad"></div>
 
   <div class="sec">WHAT KIND OF STOCKS IT WORKS IN <small>average net per trade of the system's 2,300+ trades, by type</small></div>
   <div class="prof" id="prof"></div>
@@ -144,7 +152,7 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&
 const sg = v => v == null ? "–" : (v > 0 ? "+" : "") + v;
 // inside the dashboard the chart opens over the page; on its own this page has no chart, so the stock window takes its place
 const show = (sym, strat, tf) => window.labShow ? window.labShow(sym, strat || "candidate", tf || "1d") : location.href = "/stock.html?" + new URLSearchParams({sym, strat: strat || "candidate", tf: tf || "1d"});
-addEventListener("message", e => { if (e.origin === location.origin && e.data === "ps-close") mine(); });      // the chart was closed: a setup may be new, changed or gone
+addEventListener("message", e => { if (e.origin === location.origin && e.data === "ps-close") { mine(); own(); } });      // the chart was closed: a setup may be new, changed or gone
 // the user's own trade setups (Pine Script strategies): saved ones with their test over all stocks, and a new one
 async function mine() {
   let d;
@@ -162,6 +170,112 @@ async function mine() {
   document.querySelectorAll("#mine .row[data-c]").forEach(r => r.onclick = () => show(r.dataset.s, "custom:" + r.dataset.c));
   clearTimeout(mine.again); mine.again = setTimeout(mine, run ? 4000 : 30000);
 }
+// STOCKS IN RADAR, the user's part: a group for each of their setups and indicators, with the stocks it picks now (ps/radar.py)
+const OWN = {full: new Set(), rule: new Set(), got: new Map(), html: new Map(), seq: 0};
+const oday = t => t ? new Date(t * 1000).toLocaleDateString("en-IN", {timeZone: "Asia/Kolkata", day: "2-digit", month: "short"}) : "–";
+const oyear = t => new Date(t * 1000).toLocaleDateString("en-IN", {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric"});
+const owhen = t => new Date(t * 1000).toLocaleString("en-IN", {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"});
+const rs = v => v == null ? "–" : v >= 1e7 ? "₹" + (v / 1e7).toFixed(v >= 1e9 ? 0 : 1) + " crore" : "₹" + (v / 1e5).toFixed(1) + " lakh";
+const pc = v => v == null ? "" : `<span class="${v >= 0 ? "up" : "down"}">${sg(v)}%</span>`;
+async function own() {
+  clearTimeout(own.again);
+  const seq = ++OWN.seq;
+  let d; try { const r = await fetch("/api/ps/radar"); if (!r.ok) throw 0; d = await r.json(); } catch (e) {
+    if (!OWN.got.size) $("ownrad").innerHTML = '<div class="card"><div class="empty">This list could not be read. It is tried again in a moment.</div></div>';
+    own.again = setTimeout(own, 8000); return; }
+  await Promise.all(d.groups.filter(g => OWN.full.has(g.id)).map(async g => {            // "show all" was pressed: that group whole
+    try { const r = await fetch("/api/ps/radar?id=" + g.id); const x = r.ok && (await r.json()).groups[0]; if (x) g.result = x.result; } catch (e) {} }));
+  if (seq !== OWN.seq) return;                                                             // asked again meanwhile
+  const box = $("ownrad"), ids = new Set(d.groups.map(g => g.id));
+  if (!d.groups.length) box.innerHTML = '<div class="card"><div class="empty">You have no setups or indicators of your own yet. Save one in Pine Script (under MY TRADE SETUPS above, or in a chart\'s Pine menu) and the stocks it picks are listed here.</div></div>', OWN.html.clear();
+  else {
+    [...box.children].forEach(c => { if (!ids.has(+c.dataset.g)) { c.remove(); OWN.html.delete(+c.dataset.g); } });
+    d.groups.forEach(g => { OWN.got.set(g.id, g);
+      if (!box.querySelector(`[data-g="${g.id}"]`)) { const c = document.createElement("div"); c.className = "card"; c.dataset.g = g.id; box.appendChild(c); }
+      ownCard(g.id); });
+    d.groups.forEach((g, i) => { const c = box.querySelector(`[data-g="${g.id}"]`); if (box.children[i] !== c) box.insertBefore(c, box.children[i]); });        // in the engine's order
+  }
+  [...OWN.got.keys()].forEach(id => { if (!ids.has(id)) OWN.got.delete(id); });
+  $("ownall").style.display = d.groups.some(g => !g.note && !g.needs_rule) ? "" : "none"; $("ownall").disabled = d.running;
+  ownPrices();
+  own.again = setTimeout(own, d.running ? 3000 : 30000);
+}
+function ownCard(id, force) {
+  const g = OWN.got.get(id), c = $("ownrad").querySelector(`[data-g="${id}"]`); if (!g || !c) return;
+  if (OWN.rule.has(id) && !force && c.querySelector(".rule")) return;                      // the rule is being filled in: leave it alone
+  const h = ownHtml(g); if (h === OWN.html.get(id) && !force) return;
+  const at = [...c.querySelectorAll(".list")].map(l => l.scrollTop);
+  OWN.html.set(id, h); c.innerHTML = h;
+  c.querySelectorAll(".list").forEach((l, i) => { l.scrollTop = at[i] || 0; });
+}
+function ownHtml(g) {
+  const r = g.result, setup = g.kind === "strategy", strat = (setup ? "custom:" : "pine:") + g.id;
+  const last = x => `candle ${oday(x.day || (r && r.last_day))} · close ₹${x.close ?? "–"} ${pc(x.chg)} · traded ${rs(x.value)}`;
+  const now = x => `<span class="r" data-q="${esc(x.sym)}"></span>`;
+  const row = (x, pill, more) => `<div class="row" data-s="${esc(x.sym)}" data-c="${strat}" tabindex="0" role="button"><span class="s">${esc(x.sym)} ${pill}</span>${now(x)}<span class="m" style="white-space:normal">${more}<br>${last(x)}</span></div>`;
+  const news = x => setup ? row(x, '<span class="pill b">NEW ENTRY</span>', `${x.side < 0 ? "sell short" : "buy"} ${x.waits ? "when the price reaches" : "at the next open, about"} ₹${x.p_in} · stop ${x.stop ? "₹" + x.stop : "none"} · target ${x.target ? "₹" + x.target : "none"}`)
+    : row(x, '<span class="pill b">NEW</span>', sigs(x));
+  const olds = x => setup ? row(x, '<span class="pill g">IN A TRADE</span>', `since ${oyear(x.t_in)} · in at ₹${x.p_in} · stop now ${x.trail ?? x.stop ? "₹" + (x.trail ?? x.stop) : "none"}`)
+    : row(x, `<span class="pill n">ON FOR ${Math.min(...x.signals.map(s => s.for))} CANDLES</span>`, sigs(x));
+  const sigs = x => x.signals.map(s => esc(s.title) + (x.signals.length > 1 ? (s.for === 1 ? " (new)" : ` (${s.for} candles)`) : "")).join(" · ");
+  const part = (title, n, list, f, none) => `<div class="lh">${title} · ${n}</div>${n ? `<div class="list">${list.map(f).join("")}</div>` : `<div class="empty" style="padding:4px">${none}</div>`}`;
+  let body = "";
+  if (g.note) body = `<div class="empty">${esc(g.note)}</div>`;
+  else if (g.error) body = `<div class="bad"><b>Could not be run, so it is not known what it picks.</b><br>${esc(g.error)}</div>`;
+  else if (g.needs_rule) body = '<div class="empty"><b>This script has no signal: choose a rule.</b><br>It has no alertcondition() and no plotshape(), so the app does not know when it picks a stock. Say which line has to cross what.</div>';
+  else if (!r) body = `<div class="empty">${g.running || g.waiting ? "" : "Not run on the stocks yet. It runs by itself after the market closes, or press Run now."}</div>`;
+  else {
+    body = part(setup ? "New entries" : "New on the last candle", r.n_new, r.new, news, "None on the last finished candle.")
+      + part(setup ? "Already in a trade" : "Still on from earlier candles", r.n_on, r.on, olds, "None.");
+    const cut = r.n_new + r.n_on > r.new.length + r.on.length;
+    if (cut || OWN.full.has(g.id)) body += `<div class="acts"><button class="btn2" data-do="full">${OWN.full.has(g.id) ? "Show fewer" : `Show all ${r.n_new + r.n_on}`}</button></div>`;
+  }
+  const facts = r && !g.error ? [`${r.stocks} stocks checked on the candle of ${oday(r.last_day)}`, r.n_failed ? `<span class="down" title="${esc(r.failed || "")}">${r.n_failed} could not run</span>` : "", r.n_short ? `${r.n_short} with too few candles` : "", r.n_behind ? `${r.n_behind} without that day's candle` : ""].filter(Boolean).join(" · ") : "";
+  const state = g.running ? `Running now: ${g.done} of ${g.total || "…"} stocks` : g.waiting ? "Waiting for its turn" : g.old ? "The script changed since this list was made" : "";
+  const lines = g.lines || [], opt = (v, t, on) => `<option value="${esc(v)}" ${on ? "selected" : ""}>${esc(t)}</option>`, q = g.rule || {}, level = typeof q.b === "number";
+  const form = !setup && OWN.rule.has(g.id) ? `<form class="rule"><label>When<select name="a">${lines.map(l => opt(l, l, q.a === l)).join("")}${opt("$close", "The stock's close", q.a === "$close")}</select></label>
+      <label>crosses<select name="op">${opt("crosses_above", "above", q.op !== "crosses_below")}${opt("crosses_below", "below", q.op === "crosses_below")}</select></label>
+      <label>this<select name="b">${opt("", "A level (type it)", level)}${lines.map((l, i) => opt(l, l, q.b ? q.b === l : i === 1)).join("")}${opt("$close", "The stock's close", q.b === "$close")}</select></label>
+      <label>Level<input name="n" inputmode="decimal" autocomplete="off" value="${level ? q.b : (g.levels || [])[0] ?? ""}"></label>
+      <button class="btn2 main" type="submit">Use this rule</button><button class="btn2" type="button" data-do="norule">Cancel</button></form><div class="bad" data-say></div>` : "";
+  return `<div class="hrow"><h3 style="overflow-wrap:anywhere">${esc(g.name)}</h3><span class="pill ${setup ? "b" : "n"}" style="flex:none">${g.base ? "MY VERSION" : setup ? "TRADE SETUP" : "INDICATOR"}</span></div>
+    ${g.rule_words ? `<div class="sub2">Rule: ${esc(g.rule_words)}</div>` : ""}${facts ? `<div class="sub2">${facts}</div>` : ""}
+    ${state || r || g.time ? `<div class="sub2">${[state, (r || g).time ? "last run " + owhen((r || g).time) : ""].filter(Boolean).join(" · ")}</div>` : ""}${body}${form}
+    <div class="acts">${g.note || g.needs_rule || g.running || g.waiting ? "" : `<button class="btn2" data-do="run">${r || g.error ? "Run again" : "Run now"}</button>`}
+    ${!setup && !g.error && !OWN.rule.has(g.id) ? `<button class="btn2" data-do="rule">${g.rule ? "Change the rule" : g.needs_rule ? "Choose a rule" : "Add a rule"}</button>` : ""}${g.rule && !OWN.rule.has(g.id) ? '<button class="btn2" data-do="drop">Remove the rule</button>' : ""}</div>`;
+}
+const osend = async (path, body) => { try { const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Requested-With": "marketlab"}, body: JSON.stringify(body)}); return await r.json(); } catch (e) { return {error: "The engine did not answer. Try again."}; } };
+$("ownrad").onclick = async e => {
+  const c = e.target.closest("[data-g]"); if (!c) return;
+  const id = +c.dataset.g, b = e.target.closest("[data-do]"), row = e.target.closest(".row[data-s]");
+  if (row) return show(row.dataset.s, row.dataset.c);
+  if (!b) return;
+  if (b.dataset.do === "full") { OWN.full.has(id) ? OWN.full.delete(id) : OWN.full.add(id); return own(); }
+  if (b.dataset.do === "rule") { OWN.rule.add(id); return ownCard(id, true); }
+  if (b.dataset.do === "norule") { OWN.rule.delete(id); return ownCard(id, true); }
+  b.disabled = true;
+  if (b.dataset.do === "drop") await osend("/api/ps/radar/rule", {id, rule: null});
+  if (b.dataset.do === "run") await osend("/api/ps/radar/run", {id});
+  own();
+};
+$("ownrad").onkeydown = e => { const row = e.target.closest(".row[data-s]"); if (row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); show(row.dataset.s, row.dataset.c); } };
+$("ownrad").onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target, id = +f.closest("[data-g]").dataset.g, v = n => f.elements[n].value, level = v("n").trim().replace(/,/g, "");
+  const say = t => { f.parentElement.querySelector("[data-say]").textContent = t; };
+  if (!v("b") && (level === "" || !isFinite(level))) return say("Type the level as a number, like 60.");
+  const r = await osend("/api/ps/radar/rule", {id, rule: {a: v("a"), op: v("op"), b: v("b") || +level}});
+  if (!r.ok) return say(r.error || "The rule was not saved.");
+  OWN.rule.delete(id); OWN.html.delete(id); own();
+};
+$("ownall").onclick = async () => { $("ownall").disabled = true; await osend("/api/ps/radar/run", {}); own(); };
+async function ownPrices() {                                                               // the price now, beside each stock
+  const els = [...$("ownrad").querySelectorAll("[data-q]")], syms = [...new Set(els.map(x => x.dataset.q))].slice(0, 500);
+  if (!syms.length) return;
+  let q; try { q = (await (await fetch("/api/ps/quotes?symbols=" + encodeURIComponent(syms.join(",")))).json()).quotes || {}; } catch (e) { return; }
+  $("ownrad").querySelectorAll("[data-q]").forEach(x => { const p = q[x.dataset.q]; x.innerHTML = p ? `now ₹${p.ltp} ${pc(p.chg_pct)}` : '<span class="muted">no price now</span>'; });
+}
+setInterval(ownPrices, 5000);
 let SWD = null, SWC = null, SWH = null, PREV = "";
 
 async function load() {
@@ -292,7 +406,7 @@ $("swcv").onmousemove = e => {
 };
 $("swcv").onmouseleave = () => { SWH = null; $("swtip").style.display = "none"; redraw(); };
 requestAnimationFrame(draw);
-load(); mine();
+load(); mine(); own();
 setInterval(async () => {
   try { const s = await (await fetch("/api/lab/swing")).json(); if (!SWD || !s.live) return;
     const key = JSON.stringify(s.live); if (key !== PREV) { const first = !PREV; PREV = key; SWD.live = s.live; radar();

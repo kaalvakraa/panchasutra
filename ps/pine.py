@@ -21,7 +21,8 @@ What it understands
     nifty.: close change sma ema roc;  daily.: open high low close sma ema narrowest  (this app's own: ps/pinedata.py)
     math.: abs max min round sqrt pow log log10 exp sign floor ceil avg sum pi e;  nz, na, fixnan
     color.new, color.rgb and the named colors;  str.tostring
-    plot, plotshape, plotchar, hline, bgcolor, barcolor  (fill, alertcondition and the like are skipped)
+    plot, plotshape, plotchar, hline, bgcolor, barcolor  (fill, alert and the like are skipped)
+    alertcondition: nothing is drawn; STOCKS IN RADAR reads it (ps/radar.py)
 
 strategy() scripts run too, as your own trade setups (ps/pinestrat.py).
 What it does not: request.security (other symbols or timeframes), drawings (line.new, label.new,
@@ -655,6 +656,7 @@ class Run:
         self.lazy = False         # version 6 skips the right side of and / or when the left side decides
         self.book = None          # the simulated position of a strategy() script (ps/pinestrat.py)
         self.data = None          # Nifty's and the daily prices (ps/pinedata.py)
+        self.signals = {}         # each alertcondition() and plotshape() of the script -> its title and where it was true
 
     # -- helpers
     def warn(self, msg):
@@ -667,6 +669,16 @@ class Run:
         if s is None:
             s = self.state[key] = make()
         return s
+
+    def signal(self, node, kind, title, on, part=""):
+        """An alert or a marker of the script, true or not on this candle. Kept apart from `shapes`, which stops at 5000
+        (oldest first) and holds where a marker is drawn, not the candle its condition was true on."""
+        s = self.signals.get((self.ctx, node.id, part))
+        if s is None:
+            s = self.signals[(self.ctx, node.id, part)] = {"kind": kind, "title": title, "line": node.line, "on": bytearray(self.n)}
+        s["title"] = title or s["title"]
+        if on:
+            s["on"][self.i] = 1
 
     def series(self, node, slot=0):
         return self.st(node, lambda: {}).setdefault(slot, Series())
@@ -1365,6 +1377,9 @@ def _plotshape(r, x):
         series, title, colorup, colordown, offset = r.argv(x, ["series", "title", "colorup", "colordown", "offset", "minheight", "maxheight", "editable",
                                                                "show_last", "display", "format", "precision", "force_overlay"], 1)[:5]
         v, at = num(series), r.i + _offset(offset)
+        name = title if isinstance(title, str) and title else "Arrow"
+        r.signal(x, "shape", f"{name} up", bool(v and v > 0), "up")
+        r.signal(x, "shape", f"{name} down", bool(v and v < 0), "down")
         if v and 0 <= at < r.n:
             r.shapes.append({"i": at, "position": "belowBar" if v > 0 else "aboveBar", "shape": "arrowUp" if v > 0 else "arrowDown",
                              "color": (colorup if v > 0 else colordown).css() if isinstance(colorup if v > 0 else colordown, Color) else
@@ -1374,6 +1389,7 @@ def _plotshape(r, x):
         series, title, style, location, color, offset, text = r.argv(x, ["series", "title", "style", "location", "color", "offset", "text", "textcolor",
                                                                          "editable", "size", "show_last", "display", "format", "precision",
                                                                          "force_overlay"], 1)[:7]
+    r.signal(x, "shape", next((t for t in (title, text) if isinstance(t, str) and t.strip()), ""), truthy(series))
     at = r.i + _offset(offset)
     if truthy(series) and len(r.shapes) < 5000 and 0 <= at < r.n:
         r.shapes.append({"i": at, "position": location or ("aboveBar" if (style or "") == "arrowDown" else "belowBar"),
@@ -1408,7 +1424,14 @@ def _barcolor(r, x):
     return None
 
 
-@handler("fill", "alertcondition", "alert", "max_bars_back", "library")
+@handler("alertcondition")
+def _alertcondition(r, x):
+    on, title, message = r.argv(x, ["condition", "title", "message"], 1)
+    r.signal(x, "alert", next((t for t in (title, message) if isinstance(t, str) and t.strip()), ""), truthy(on))
+    return None
+
+
+@handler("fill", "alert", "max_bars_back", "library")
 def _skip(r, x):
     if x.fn == "fill":
         r.warn("fill() is not drawn yet; the lines it fills between are")
@@ -1986,9 +2009,18 @@ def check(src):
         if not _calls(tree, "strategy.entry", "strategy.order"):
             return ["the setup never enters a trade: add strategy.entry(\"Long\", strategy.long)"]
         return []
-    if not any(_calls(tree, "plot", "plotshape", "plotchar", "plotarrow", "hline", "bgcolor", "barcolor")):
+    if not any(_calls(tree, "plot", "plotshape", "plotchar", "plotarrow", "hline", "bgcolor", "barcolor", "alertcondition")):
         return ["the script draws nothing: add plot(), plotshape(), hline() or bgcolor()"]
     return []
+
+
+def signal_calls(src):
+    """How many alertcondition() calls and how many markers (plotshape, plotchar, plotarrow) a script has."""
+    try:
+        tree = parse(src)
+    except (PineError, RecursionError):
+        return {"alerts": 0, "shapes": 0}
+    return {"alerts": len(_calls(tree, "alertcondition")), "shapes": len(_calls(tree, "plotshape", "plotchar", "plotarrow"))}
 
 
 def _calls(tree, *names):
@@ -2032,11 +2064,31 @@ def is_strategy(src):
     return any(re.search(r"(?<![\w.])strategy\s*\(", _code(ln)) for ln in (src or "").split("\n"))
 
 
-def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None, data=None, now=None):
+def _latest(r):
+    """What the script says on its last candle: {"signals": [...], "lines": [...]}.
+    signals: each alertcondition() and marker, {"kind", "title", "now", "for"}: true on the last candle, and for how many
+    candles in a row up to it. lines: each plot() by a name of its own, with its last two values where they were worked
+    out (an offset only moves the drawing)."""
+    signals = []
+    for s in r.signals.values():
+        n = 0
+        while n < r.n and s["on"][r.n - 1 - n]:
+            n += 1
+        signals.append({"kind": s["kind"], "title": s["title"] or f"{'Alert' if s['kind'] == 'alert' else 'Marker'} on line {s['line']}", "now": n > 0, "for": n})
+    lines, seen = [], {}
+    for pid in r.order:
+        p = r.plots[pid]
+        k = seen[p["title"]] = seen.get(p["title"], 0) + 1
+        lines.append({"name": p["title"] if k == 1 else f"{p['title']} ({k})", "last": ([None, None] + p["data"][-2:])[-2:]})
+    return {"signals": signals, "lines": lines, "levels": [h["price"] for h in r.hlines.values()]}
+
+
+def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None, data=None, now=None, latest=False):
     """Run a script on the chart's candles. Returns what to draw:
     {"ok", "title", "overlay", "inputs", "plots": [{"id", "title", "type", "color", "colors", "linewidth", "data"}], "shapes": [...],
      "hlines": [...], "bgcolors", "barcolors", "times", "warnings"} or {"ok": False, "error": "line 4: ..."}.
-    With `now` (seconds), a last candle that has not closed by then gives a setup no new signal."""
+    With `now` (seconds), a last candle that has not closed by then gives a setup no new signal.
+    With `latest`, the answer also has "latest": what the script says on the last candle (_latest)."""
     vp = _version_problem(src) or unsupported(src)
     if vp:
         return {"ok": False, "error": vp, "version": version(src)}
@@ -2059,6 +2111,7 @@ def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None, data=Non
         return {"ok": False, "error": "the script is nested too deeply"}
     except OverflowError:
         return {"ok": False, "error": "a number in the script became too large"}
+    extra = {"latest": _latest(r)} if latest else {}
     plots = []
     for pid in r.order:
         p = r.plots[pid]
@@ -2070,9 +2123,8 @@ def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None, data=Non
         p["colors"] = cols if len(set(named)) > 1 else None
         p.pop("line", None)
         plots.append(p)
-    if r.book is None and not plots and not r.shapes and not r.hlines and not r.bg and not r.barc:
+    if r.book is None and not plots and not r.shapes and not r.hlines and not r.bg and not r.barc and not any(latest or s["kind"] == "alert" for s in r.signals.values()):
         return {"ok": False, "error": "the script ran but drew nothing: add plot(), plotshape(), hline() or bgcolor()"}
-    extra = {}
     if r.book is not None:
         extra["strategy"] = r.book.result()
         if r.book.skipped_shorts:
