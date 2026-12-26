@@ -144,6 +144,9 @@ def jobs():
         if SC.RUNNING[k]:
             p = SC.PROGRESS[k]
             add(f"scan-{k}", label, p["done"], p["total"] or 1)
+    from . import nse2000 as N2
+    if N2.STATE["job"]:
+        add("nse2000", "NSE cash 2000: " + ("daily files from NSE" if N2.STATE["job"] == "download" else "checking the stocks"), N2.STATE["done"], N2.STATE["total"])
     from . import ai_intraday as AI
     if AI.STATE.get("training"):
         add("ai", f"Training the AI intraday model ({AI.STATE.get('progress') or 'starting'})", AI.STATE.get("done", 0), AI.STATE.get("total", 0) or 1)
@@ -489,6 +492,21 @@ def get(path, q):
     if path == "/api/ps/radar":                      # what your setups and indicators pick on every stock (one group in full: id)
         from . import radar as RADAR
         return RADAR.view(q.get("id") or None)
+    if path == "/api/ps/nse2000":                    # NSE cash 2000: what is downloaded, what can run, what the last run found
+        from . import nse2000 as N2
+        return N2.view()
+    if path == "/api/ps/nse2000/list":               # one list of the last run: everything together, or one item
+        from . import nse2000 as N2
+        try:
+            band, n = float(q.get("min") or 0), max(1, min(2000, int(q.get("limit") or 300)))
+        except ValueError:
+            raise ValueError("min and limit must be numbers") from None
+        if not math.isfinite(band) or q.get("side", "all") not in ("all", "long", "short"):
+            raise ValueError("side must be all, long or short, and min a number of crore")
+        return N2.rows(q.get("item") or "all", band, q.get("side", "all"), q.get("q", ""), n)
+    if path == "/api/ps/nse2000/why":                # one screener's conditions on one stock, with the numbers
+        from . import nse2000 as N2
+        return N2.why(str(q.get("sym") or "").upper(), str(q.get("item") or ""))
     if path == "/api/ps/changes":                    # the log of what you made, and its GitHub backup
         from . import changelog as CL
         return CL.view()
@@ -578,7 +596,7 @@ def post(path, body):
             raise ValueError("Send confirm: reset to clear every paper trade.")
         PAPER.reset()
         return {"ok": True}
-    if path in ("/api/ps/run", "/api/ps/ai/train", "/api/ps/forecast/train", "/api/ps/pdf", "/api/ps/pine/run", "/api/ps/setups/test", "/api/ps/radar/run"):
+    if path in ("/api/ps/run", "/api/ps/ai/train", "/api/ps/forecast/train", "/api/ps/pdf", "/api/ps/pine/run", "/api/ps/setups/test", "/api/ps/radar/run", "/api/ps/nse2000/run"):
         from . import cpu
         cpu.user_action()                             # you asked for this: the watchdog does not step down meanwhile
     if path == "/api/ps/run":
@@ -741,6 +759,16 @@ def post(path, body):
             from . import radar as RADAR
             RADAR.changed(out["id"] if path.endswith("save") else PS_.number(body["id"]))
         return out
+    if path == "/api/ps/nse2000/download":           # about 260 daily files from NSE, one a second, only when this is pressed
+        from . import nse2000 as N2
+        return {"ok": True, "started": N2.download()}
+    if path == "/api/ps/nse2000/run":
+        from . import nse2000 as N2
+        return {"ok": True, "started": N2.run(body.get("picks"))}
+    if path == "/api/ps/nse2000/cancel":
+        from . import nse2000 as N2
+        N2.cancel()
+        return {"ok": True}
     if path == "/api/ps/radar/run":                  # one group again, or all of them
         from . import radar as RADAR
         ids = [x["id"] for x in _scripts() if body.get("id") in (None, "") or x["id"] == _script_id(body["id"])]

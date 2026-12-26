@@ -444,6 +444,7 @@ def tick(st, now, log=print, clock=time.time):
     if clock() - st.get("radar_looked", 0.0) > 120 and not SC.RUNNING["eod"]:
         st["radar_looked"] = clock()
         _bg(_radar, log)
+        _bg(_nse2000, log)
     st_ = SC.settings()
     if (st_.get("intraday_on") is False and st_.get("intraday_auto_on") and M.is_trading_day(now.date())
             and now.hour * 60 + now.minute >= OPEN_M and (st_.get("intraday_off_day") or "") < now.date().isoformat()):
@@ -496,6 +497,16 @@ def _radar(log=print):
         RADAR.look(log=log)
     except Exception as e:
         log(f"panchasutra: stocks in radar: {e}")
+
+
+def _nse2000(log=print):
+    """Now and then: the evening's file for the NSE cash 2000 list, once you have switched it on (ps/nse2000.py)."""
+    try:
+        from . import nse2000 as N2
+        N2.look(log=log)
+        N2.let_go()
+    except Exception as e:
+        log(f"panchasutra: NSE cash 2000: {e}")
 
 
 def _models(log=print):

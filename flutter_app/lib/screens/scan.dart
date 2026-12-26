@@ -10,6 +10,7 @@ import '../trade.dart';
 import '../ui_state.dart';
 import '../intraday_switch.dart';
 import '../widgets.dart';
+import 'nse2000.dart';
 import 'score.dart' show TradeTag;
 
 class ScanScreen extends StatefulWidget {
@@ -26,6 +27,9 @@ class _ScanScreenState extends State<ScanScreen> {
   bool loading = false;
   late final AppState app = AppScope.read(context);
   late final LiveQuotes live = LiveQuotes(app.engine);
+
+  /// End of day only: the NSE cash 2000 list is on show instead of this one.
+  late bool big = widget.kind == 'eod' && UniverseSwitch.saved;
 
   String get title => widget.kind == 'eod' ? 'End-of-day scan' : 'Intraday scan';
   String get about =>
@@ -128,6 +132,7 @@ class _ScanScreenState extends State<ScanScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (big) return Nse2000Screen(onUniverse: (v) => setState(() => big = v));
     final t = Theme.of(context);
     final s = data?['scan'] as Map?;
     final groups = [for (final g in (data?['filters'] as List?) ?? const []) Map<String, dynamic>.from(g as Map)];
@@ -168,6 +173,7 @@ class _ScanScreenState extends State<ScanScreen> {
           info: info,
           icon: widget.kind == 'eod' ? Icons.nights_stay : Icons.bolt,
           actions: [
+            if (widget.kind == 'eod') UniverseSwitch(big: false, onChanged: (v) => setState(() => big = v)),
             if (history.length > 1)
               DropdownButtonHideUnderline(
                 child: Container(
