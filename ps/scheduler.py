@@ -441,6 +441,9 @@ def tick(st, now, log=print, clock=time.time):
             if st.get("deep_due") and LIVE.active():   # the deep history comes from your broker
                 st["deep_due"] = False
                 _bg(_deep_history, u, log)
+    if clock() - st.get("radar_looked", 0.0) > 120 and not SC.RUNNING["eod"]:
+        st["radar_looked"] = clock()
+        _bg(_radar, log)
     st_ = SC.settings()
     if (st_.get("intraday_on") is False and st_.get("intraday_auto_on") and M.is_trading_day(now.date())
             and now.hour * 60 + now.minute >= OPEN_M and (st_.get("intraday_off_day") or "") < now.date().isoformat()):
@@ -481,11 +484,18 @@ def tick(st, now, log=print, clock=time.time):
 
 
 def _setups(log=print):
-    """After the end-of-day scan: your own trade setups, checked on every stock for tomorrow's entries."""
-    from . import setups as SU
-    todo = SU.stale()
-    if todo:
-        SU.test_in_background(todo, log=log)
+    """After the end-of-day scan: your own trade setups and indicators, checked on every stock (STOCKS IN RADAR)."""
+    from . import radar as RADAR
+    RADAR.after_close(log=log)
+
+
+def _radar(log=print):
+    """Now and then: a setup or an indicator whose list is out of date (a missed evening, an update of the app)."""
+    try:
+        from . import radar as RADAR
+        RADAR.look(log=log)
+    except Exception as e:
+        log(f"panchasutra: stocks in radar: {e}")
 
 
 def _models(log=print):

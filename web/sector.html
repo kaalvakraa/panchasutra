@@ -763,7 +763,7 @@ let MINE = [];
 const readMine = () => fetch("/api/ps/setups").then(r => r.ok ? r.json() : {setups: []}).then(d => { MINE = d.setups || []; }).catch(() => {});
 readMine();
 addEventListener("message", e => { if (e.origin === location.origin && e.data === "ps-close") readMine().then(() => { if (MSYM && $("modal").style.display === "flex") tsel(isIdx(MSYM)); }); });
-const inFull = s => s === "ai_intraday" || s === "new" || /^edit/.test(s || "") || String(s || "").startsWith("custom:");
+const inFull = s => s === "ai_intraday" || s === "new" || /^edit/.test(s || "") || /^(custom|pine):/.test(s || "");
 $("tstrat").onchange = e => {
   const v = e.target.value === "edit" ? "edit:" + TSTRAT : e.target.value;
   if (!inFull(v)) { TSTRAT = v; tload(); return; }

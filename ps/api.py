@@ -473,6 +473,9 @@ def get(path, q):
     if path == "/api/ps/setups":                     # your own trade setups and their record over all stocks
         from . import setups as SU
         return SU.listing()
+    if path == "/api/ps/radar":                      # what your setups and indicators pick on every stock (one group in full: id)
+        from . import radar as RADAR
+        return RADAR.view(q.get("id") or None)
     if path == "/api/ps/changes":                    # the log of what you made, and its GitHub backup
         from . import changelog as CL
         return CL.view()
@@ -562,7 +565,7 @@ def post(path, body):
             raise ValueError("Send confirm: reset to clear every paper trade.")
         PAPER.reset()
         return {"ok": True}
-    if path in ("/api/ps/run", "/api/ps/ai/train", "/api/ps/forecast/train", "/api/ps/pdf", "/api/ps/pine/run", "/api/ps/setups/test"):
+    if path in ("/api/ps/run", "/api/ps/ai/train", "/api/ps/forecast/train", "/api/ps/pdf", "/api/ps/pine/run", "/api/ps/setups/test", "/api/ps/radar/run"):
         from . import cpu
         cpu.user_action()                             # you asked for this: the watchdog does not step down meanwhile
     if path == "/api/ps/run":
@@ -708,13 +711,31 @@ def post(path, body):
         return NOTES.save(body) if path == "/api/ps/notes" else NOTES.export_pdf(body)
     if path == "/api/ps/chart/prefs":                # which layers and indicators every chart shows
         from . import chartprefs as CP
-        return {"ok": True, **CP.save(body)}
+        out = {"ok": True, **CP.save(body)}
+        if "pine_set" in body:                       # another setting of a script: its list in the radar is out of date
+            from . import radar as RADAR
+            RADAR.settings_changed()
+        return out
     if path == "/api/ps/chart/drawings":             # everything drawn on one stock, in place of what was saved
         from . import chartprefs as CP
         return {"ok": True, "items": CP.save_drawings(body.get("sym"), body.get("items"))}
     if path.startswith("/api/ps/pine/"):
         from . import pinestore as PS_
-        return PS_.post(path, body)
+        out = PS_.post(path, body)
+        if path in ("/api/ps/pine/save", "/api/ps/pine/delete") and out.get("ok"):
+            from . import radar as RADAR
+            RADAR.changed(out["id"] if path.endswith("save") else PS_.number(body["id"]))
+        return out
+    if path == "/api/ps/radar/run":                  # one group again, or all of them
+        from . import radar as RADAR
+        ids = [x["id"] for x in _scripts() if body.get("id") in (None, "") or x["id"] == _script_id(body["id"])]
+        if not ids and body.get("id") not in (None, ""):
+            raise ValueError("That script is no longer saved.")
+        RADAR.ask(ids)
+        return {"ok": True}
+    if path == "/api/ps/radar/rule":                 # the rule of an indicator without signals of its own (rule null: none)
+        from . import radar as RADAR
+        return {"ok": True, "rule": RADAR.set_rule(body.get("id"), body.get("rule"))}
     if path == "/api/ps/setups/test":                # run one setup on every stock's daily candles
         from . import setups as SU
         if SU.script(body.get("id") or 0) is None:
@@ -739,6 +760,16 @@ def post(path, body):
         threading.Thread(target=XAI.train_due, kwargs={"force": True}, daemon=True).start()
         return {"ok": True, "started": True}
     return None
+
+
+def _scripts():
+    from . import pinestore as PS_
+    return PS_.load()
+
+
+def _script_id(v):
+    from . import pinestore as PS_
+    return PS_.number(v)
 
 
 def _screeners(path, body):
