@@ -402,8 +402,8 @@ class _PaperTicketState extends State<PaperTicket> {
   /// Sets the product, and the trailing stop usual for it unless one was chosen here.
   void _product(String p) {
     product = p;
+    levels.kind = _kind;                         // the candles a trail reads: 15 minutes or days
     if (levels.trailTouched) return;
-    levels.kind = _kind;
     final d = _trails[p];
     if (d != null) levels.load(trail: d);
   }

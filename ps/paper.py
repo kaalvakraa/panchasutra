@@ -732,10 +732,13 @@ def place(body):
     st = settings()
     if body.get("trail") is not None:
         trail = LV.trail(body["trail"], stop, kind)
+        _needs_candles(trail, sym, product)
     else:
         trail = st["trail_intraday" if kind == "intraday" else "trail_delivery"]
         if stop is None and trail["mode"] not in ("off", "smart"):
             trail = {"mode": "off"}                          # the usual trail is measured from a stop, and this order has none
+        elif trail["mode"] in ("atr", "candle") and _atr_for(sym, product) is None:
+            trail = {"mode": "smart"}                        # your usual one needs candles this stock does not have
     after = _after_choice(body["after_t1"]) if body.get("after_t1") is not None else st["after_t1"]
     if product == "intraday" and M.market_status() == "open":
         now = M.now_ist()
@@ -1124,7 +1127,7 @@ def modify(body):
             raise ValueError("A target was hit while you were changing them. Nothing was saved: open the box again.")
         at = {**{k: t.get(k) for k in ("stop", "price")}, **new}
         q = quote(t["symbol"]) or {}
-        ref = (q.get("ltp") if fresh(q) else None) or t.get("fill_price") if is_open else at["price"] or q.get("ltp")
+        ref = (q.get("ltp") if fresh(q) or M.market_status() != "open" else None) or t.get("fill_price") if is_open else at["price"] or q.get("ltp")
         word = "price now" if is_open else "entry"
         if rows is None and "price" in new:
             rows = now_rows                              # the same targets against another entry
@@ -1146,6 +1149,7 @@ def modify(body):
         after = _after_choice(body["after_t1"]) if body.get("after_t1") is not None else t.get("after_t1")
         said = dict(new)
         if cfg != was:
+            _needs_candles(cfg, t["symbol"], t["product"])
             t["trail"] = said["trail"] = cfg
             if not t.get("atr"):
                 t["atr"] = _atr_for(t["symbol"], t["product"])
@@ -1523,6 +1527,8 @@ def _check(t, lo, hi, gap, px, src, when=None, note=None):
     if gap is not None and stop is not None and sgn * (gap - stop) <= 0:
         _close(t, gap, "stop hit at the open (the price opened past the stop)", src, note=note, when=when and when[:10] + " 09:15:00")
         return True
+    if gap is not None and stop is not None and f.get("past"):
+        f["past"] = False                                    # the day opened on the good side of the stop: it was in the market from there
     hit = False
     if gap is not None:
         for n, g in _open_targets(t):
@@ -1588,6 +1594,26 @@ def _missed(t, now_ist):
     return c, days
 
 
+def _days_of(sym):
+    """(a stock's daily candles, True when they are its own stored ones). A stock outside the usual lists has them in NSE's
+    daily files only (ps/nse2000.py), where every day is whole."""
+    df = D._load(sym, "1d")
+    if df is not None and len(df):
+        return df, True
+    try:
+        from . import nse2000
+        return nse2000.frame(sym), False
+    except Exception:
+        return None, False
+
+
+def _needs_candles(cfg, sym, product):
+    """An ATR or candle trail cannot be worked out for a stock without any stored candles: refused, never made up."""
+    if cfg["mode"] in ("atr", "candle") and _atr_for(sym, product) is None:
+        raise ValueError(f"There are no {'15-minute' if product == 'intraday' else 'daily'} candles of {sym} on this computer, so this trailing stop cannot be worked out. "
+                         "Choose percent, rupees or steps instead.")
+
+
 def _has_day(sym, d):
     x = D._load(sym, "1d")
     return x is not None and len(x) > 0 and x.index[-1].date() >= d
@@ -1644,10 +1670,10 @@ def _replay(t, now_ist, live, at_once=False):
     c, days = _missed(t, now_ist)
     if not days:
         return False
-    df = D._load(t["symbol"], "1d")
+    df, own = _days_of(t["symbol"])
     import datetime as _dt
     end = _dt.date.fromisoformat(days[-1])
-    if df is None or not len(df) or df.index[-1].date() < end or (df.index[-1].date() == end and not D.whole_day(t["symbol"], "1d", end)):
+    if df is None or not len(df) or df.index[-1].date() < end or (own and df.index[-1].date() == end and not D.whole_day(t["symbol"], "1d", end)):
         if not live:
             return False                                       # the evening download brings them
         if df is not None and len(df) and _wait_days(t, days[0], now_ist):

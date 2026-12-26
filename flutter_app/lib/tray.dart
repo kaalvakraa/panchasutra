@@ -182,8 +182,14 @@ class AppTray with WindowListener, TrayListener {
     try {
       await trayManager.destroy();
     } catch (_) {}
-    await windowManager.setPreventClose(false);
-    await windowManager.destroy();
+    try {
+      await windowManager.setPreventClose(false);
+    } catch (_) {}
+    try {
+      await windowManager.destroy();
+    } catch (_) {
+      exit(0);                                   // hidden and with nothing left to do: never stay behind
+    }
   }
 
   void dispose() {

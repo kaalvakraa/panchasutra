@@ -548,7 +548,7 @@ def pdf_start(body):
             if v and v["complete"]:
                 calls.append(v)
             else:
-                left.append(s)
+                left.append(f"{s} ({'intraday' if k == 'intraday' else 'end of day'})")
         if not calls:
             raise ValueError("None of these calls is complete, so there is nothing to put in the PDF.")
         name, title, subject = "Panchasutra_calls", "My trade calls", ", ".join(c["symbol"] for c in calls)

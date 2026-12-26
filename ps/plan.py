@@ -135,6 +135,12 @@ def _bars(sym, tf):
             _CACHE.move_to_end(key)
             return hit
     df = D._load(sym, src)
+    if df is None and tf == "d":             # a stock outside the usual lists: NSE's daily files have it
+        try:
+            from . import nse2000
+            df = nse2000.frame(sym)
+        except Exception:
+            df = None
     try:                                     # the newest stored candle, and when the file was written
         stored = (df.index[-1], pd.Timestamp(int(stamp[0]), unit="ns", tz="UTC").tz_convert(M.IST), df.index)
     except (TypeError, ValueError, AttributeError, IndexError):

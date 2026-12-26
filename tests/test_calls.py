@@ -235,7 +235,7 @@ def test_only_complete_calls_go_in():
     C.save(row(symbol="BAD", stop="", draft=True))
     C.save(row())
     j = C.pdf_start({"keys": [["BAD", "eod"], ["TCS", "eod"], ["tcs", "eod"], ["GONE", "eod"]]})
-    assert [c["symbol"] for c in j["calls"]] == ["TCS"] and j["left_out"] == ["BAD", "GONE"]
+    assert [c["symbol"] for c in j["calls"]] == ["TCS"] and j["left_out"] == ["BAD (end of day)", "GONE (end of day)"]
     for keys in ([["BAD", "eod"]], [], None, ["TCS"], [["TCS"]]):
         with pytest.raises(ValueError):
             C.pdf_start({"keys": keys})

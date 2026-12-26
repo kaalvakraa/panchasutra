@@ -988,7 +988,7 @@ def _base(sym, ltp, prev, last):
     if not ltp or not prev:
         return prev
     hit = _BASES.get((sym, last))
-    if hit is None or time.time() - hit[0] > 900:
+    if hit is None or time.time() - hit[0] > (900 if hit[1] and hit[2] else 60):
         from lab import bars
         this = before = None
         try:
@@ -996,7 +996,10 @@ def _base(sym, ltp, prev, last):
             days = [t.date() for t in c.index]
             this = next((float(x) for t, x in zip(days, c) if t == last), None)
             old = [(t, float(x)) for t, x in zip(days, c) if t < last]
-            if old and (last - old[-1][0]).days <= 12:
+            d, hol = last - dt.timedelta(days=1), M.holidays()
+            while not M.is_trading_day(d, hol) and (last - d).days < 12:
+                d -= dt.timedelta(days=1)
+            if old and old[-1][0] == d:                    # the session before, not one from last week: that would show several days' move
                 before = old[-1][1]
         except Exception:
             pass

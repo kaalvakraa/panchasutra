@@ -186,6 +186,7 @@ async function own() {
   await Promise.all(d.groups.filter(g => OWN.full.has(g.id)).map(async g => {            // "show all" was pressed: that group whole
     try { const r = await fetch("/api/ps/radar?id=" + g.id); const x = r.ok && (await r.json()).groups[0]; if (x) g.result = x.result; } catch (e) {} }));
   if (seq !== OWN.seq) return;                                                             // asked again meanwhile
+  OWN.behind = d.behind;
   const box = $("ownrad"), ids = new Set(d.groups.map(g => g.id));
   if (!d.groups.length) box.innerHTML = '<div class="card"><div class="empty">You have no setups or indicators of your own yet. Save one in Pine Script (under MY TRADE SETUPS above, or in a chart\'s Pine menu) and the stocks it picks are listed here.</div></div>', OWN.html.clear();
   else {
@@ -231,7 +232,7 @@ function ownHtml(g) {
     if (cut || OWN.full.has(g.id)) body += `<div class="acts"><button class="btn2" data-do="full">${OWN.full.has(g.id) ? "Show fewer" : `Show all ${r.n_new + r.n_on}`}</button></div>`;
   }
   const facts = r && !g.error ? [`${r.stocks} stocks checked on the candle of ${oday(r.last_day)}`, r.n_failed ? `<span class="down" title="${esc(r.failed || "")}">${r.n_failed} could not run</span>` : "", r.n_short ? `${r.n_short} with too few candles` : "", r.n_behind ? `${r.n_behind} without that day's candle` : ""].filter(Boolean).join(" · ") : "";
-  const state = g.running ? `Running now: ${g.done} of ${g.total || "…"} stocks` : g.waiting ? "Waiting for its turn" : g.old ? "The script changed since this list was made" : "";
+  const state = (g.running && !g.done || g.waiting) && OWN.behind ? `Waiting for ${esc(OWN.behind)} to finish (Stop is in End of day)` : g.running ? `Running now: ${g.done} of ${g.total || "…"} stocks` : g.waiting ? "Waiting for its turn" : g.old ? "The script changed since this list was made" : "";
   const lines = g.lines || [], opt = (v, t, on) => `<option value="${esc(v)}" ${on ? "selected" : ""}>${esc(t)}</option>`, q = g.rule || {}, level = typeof q.b === "number";
   const form = !setup && OWN.rule.has(g.id) ? `<form class="rule"><label>When<select name="a">${lines.map(l => opt(l, l, q.a === l)).join("")}${opt("$close", "The stock's close", q.a === "$close")}</select></label>
       <label>crosses<select name="op">${opt("crosses_above", "above", q.op !== "crosses_below")}${opt("crosses_below", "below", q.op === "crosses_below")}</select></label>

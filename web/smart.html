@@ -707,7 +707,7 @@ async function load() {
     D = nd;
     $("live").innerHTML = (D.market === "open" ? '<span class="dot"></span>LIVE · ' : `MARKET ${esc(D.market).toUpperCase()} · `) + new Date(D.time).toLocaleTimeString("en-GB", {timeZone: "Asia/Kolkata"}) + (D.errors ? ' <span class="down">· retrying</span>' : "");
     // the same prices again (the market is closed, or nothing traded): nothing to draw
-    const now = JSON.stringify([D.market, D.indices, D.stocks.map(s => [s.sym, s.ltp, s.pct, s.from_open, s.disp, s.rank, s.read])]);
+    const now = JSON.stringify([D.market, Object.values(D.indices || {}).map(i => ({...i, delay: 0})), D.stocks]);
     if (now === DRAWN) return;
     if (!document.querySelector("#modal[style*=flex]")) { DRAWN = now; render(); }
   } catch (e) { $("live").textContent = "server not reachable"; }
@@ -786,6 +786,7 @@ function relist() {
 // a tick only changes numbers: rebuild the tiles only when the top-20 line-up changes, otherwise patch them in place
 let SIG = "";
 function fastRender() {
+  DRAWN = "";                // what is on screen now came from ticks
   G = geometry(); BY = Object.fromEntries(D.stocks.map(s => [s.sym, s]));
   const sig = D.bull.slice(0, 20).join() + "|" + D.bear.slice(0, 20).join();
   if (sig !== SIG) { SIG = sig; render(); return; }

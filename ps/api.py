@@ -390,7 +390,7 @@ def get(path, q):
         if not str(n).isdigit() or not 1 <= int(n) <= 2000:
             raise ValueError("n must be a number from 1 to 2000")
         tid = q.get("trade")
-        if tid is not None and not str(tid).isdigit():
+        if tid is not None and not (str(tid).isdigit() and len(str(tid)) <= 12):
             raise ValueError("trade must be a trade's number")
         return {"journal": PAPER.journal(int(n), int(tid) if tid else None)}
     if path == "/api/ps/paper/search":

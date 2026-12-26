@@ -350,6 +350,12 @@ def _work(log=print):
             log(f"panchasutra: stocks in radar: {type(e).__name__}: {e}")
 
 
+def _behind():
+    """What the lists wait for when they do not move: one big job runs at a time."""
+    from . import nse2000
+    return "the NSE cash 2000 run" if nse2000.STATE["job"] == "scan" else None
+
+
 def run_one(sid, symbols=None, loader=None, log=print):
     """One script on every stock: a setup through its test (ps/setups.py), an indicator through scan()."""
     from . import cpu
@@ -421,4 +427,4 @@ def view(sid=None):
         elif s["id"] in waiting and not g["note"] and not g["needs_rule"]:
             g["waiting"] = True
         groups.append(g)
-    return {"groups": groups, "running": now is not None or bool(waiting), "show": SHOW}
+    return {"groups": groups, "running": now is not None or bool(waiting), "behind": _behind(), "show": SHOW}
