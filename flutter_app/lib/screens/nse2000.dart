@@ -48,6 +48,7 @@ const _groups = [
 String crore(Object? v) {
   if (v is! num) return '–';
   final c = v / 1e7;
+  if (c < 1) return '₹${(v / 1e5).toStringAsFixed(v < 1e6 ? 1 : 0)} lakh';
   return '₹${c >= 100 ? c.toStringAsFixed(0) : c.toStringAsFixed(1)} crore';
 }
 

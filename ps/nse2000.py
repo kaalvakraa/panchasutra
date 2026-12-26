@@ -10,7 +10,7 @@ NSE does not adjust its files, so splits and bonus issues are put right each tim
 rules of ps/adjust.py. A renamed share goes on under its new symbol (same ISIN).
 
 What is left out, and counted: no candle on the last day; traded on fewer than 18 of the last 20 days; half of the last
-20 days under Rs 1 crore; a price under Rs 10; the SME board; exchange traded funds. NSE's surveillance lists (ASM, GSM,
+20 days under Rs 5 lakh; a price under Rs 10; the SME board; exchange traded funds. NSE's surveillance lists (ASM, GSM,
 ESM) are not read, and every answer says so."""
 import datetime as dt
 import io
@@ -39,7 +39,7 @@ OUT_AT = 18 * 60 + 15                       # minutes: NSE's file of the day is 
 RETRY = 20 * 60
 PACE = 1.0                                  # seconds between two files (twice that while the market is open)
 CRORE = 1e7
-MIN_TRADED, WINDOW, MIN_VALUE, MIN_PRICE = 18, 20, 1 * CRORE, 10.0
+MIN_TRADED, WINDOW, MIN_VALUE, MIN_PRICE = 18, 20, 0.05 * CRORE, 10.0       # Rs 5 lakh: at 1 crore only about 1,450 shares were left (NSE's files of Sept and Dec 2026)
 THIN, NORMAL = 5 * CRORE, 20 * CRORE        # under 5 crore a day very thin, under 20 thin
 STATE = {"job": None, "done": 0, "total": 0, "error": None, "text": "", "cancel": False}
 _LOCK = threading.Lock()
@@ -435,7 +435,7 @@ def frame(sym):
 # ----------------------------------------------------------------------------- which stocks
 WHY_OUT = (("sme", "on the SME board"), ("fund", "exchange traded funds"), ("no_candle", "no candle on the last day"),
            ("rarely", f"traded on fewer than {MIN_TRADED} of the last {WINDOW} days"), ("cheap", f"price under ₹{MIN_PRICE:g}"),
-           ("small", "half of the last 20 days under ₹1 crore traded"), ("beyond", f"below the {SIZE} most traded"))
+           ("small", "half of the last 20 days under ₹5 lakh traded"), ("beyond", f"below the {SIZE} most traded"))
 
 
 def choose(p, size=SIZE):

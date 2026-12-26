@@ -268,7 +268,7 @@ def market(n=25, extra=lambda k, day: []):
 
 def test_what_is_left_out_is_counted_with_its_reason():
     def extra(k, day):
-        out = [line(day, "SME1", 50, series="SM"), line(day, "GOLDFUND", 60, isin="INF204KB17I5"), line(day, "PENNY", 9.99), line(day, "POOR", 40, value=0.5 * CR),
+        out = [line(day, "SME1", 50, series="SM"), line(day, "GOLDFUND", 60, isin="INF204KB17I5"), line(day, "PENNY", 9.99), line(day, "POOR", 40, value=0.02 * CR),
                line(day, "TFT", 70, series="BE")]
         if k < 24:
             out.append(line(day, "GONE", 30))
@@ -289,7 +289,7 @@ def test_what_is_left_out_is_counted_with_its_reason():
 
 
 def test_one_huge_day_does_not_make_a_stock_traded():
-    market(25, lambda k, day: [line(day, "SPIKE", 50, value=5000 * CR if k == 20 else 0.2 * CR)])
+    market(25, lambda k, day: [line(day, "SPIKE", 50, value=5000 * CR if k == 20 else 0.02 * CR)])
     p = N.panel()
     assert "SPIKE" not in [p.stocks[j]["sym"] for j in N.choose(p)[0]]
 
