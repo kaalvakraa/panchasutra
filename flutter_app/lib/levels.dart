@@ -90,6 +90,21 @@ String trailWords(Object? trail, {String kind = 'eod'}) {
   return 'Trails $what, $when';
 }
 
+/// The same in two or three words, for a table.
+String trailShort(Object? trail) {
+  final d = trail is Map ? trail : {'mode': trail == true ? 'smart' : (trail is String ? trail : 'off')};
+  final v = d['value'] is num ? _g(d['value'] as num) : '?';
+  return switch ('${d['mode']}') {
+    'smart' => 'smart',
+    'percent' => '$v% behind',
+    'rupees' => '₹$v behind',
+    'atr' => '$v ATR behind',
+    'step' => 'steps of ${v}R',
+    'candle' => 'last $v candle${v == '1' ? '' : 's'}',
+    _ => 'off',
+  };
+}
+
 /// One target as typed. A [done] one was reached already: it is shown and cannot change.
 class TargetRow {
   TargetRow({String price = '', String percent = '', this.done = false, this.shares})
@@ -123,6 +138,8 @@ class Levels extends ChangeNotifier {
   bool sharesTouched = false;
   bool _trailTouched = false;
 
+  /// The trailing stop was changed by hand since it was loaded.
+  bool get trailTouched => _trailTouched;
   String get mode => _mode;
   String get start => _start;
   String get afterT1 => _afterT1;
@@ -331,7 +348,8 @@ class Levels extends ChangeNotifier {
 /// The boxes for targets, the stop after target 1 and the trailing stop. The entry and stop boxes stay with the caller,
 /// which gives their numbers so each target can show its shares and its R (1R is the distance from the entry to the stop).
 class LevelsEditor extends StatelessWidget {
-  const LevelsEditor({super.key, required this.levels, required this.buy, this.entry, this.stop, this.qty = 0, this.left, this.atr, this.showTargets = true, this.showNote = true});
+  const LevelsEditor({super.key, required this.levels, required this.buy, this.entry, this.stop, this.qty = 0, this.left, this.atr, this.risk, this.showTargets = true, this.showAfter = true, this.showNote = true,
+      this.trailLabel = 'Trailing stop'});
   final Levels levels;
   final bool buy;
   final double? entry, stop;
@@ -343,8 +361,12 @@ class LevelsEditor extends StatelessWidget {
   /// The stock's usual move in one candle, to warn of a trail that is too close.
   final double? atr;
 
+  /// The trade's first risk per share (1R), when its stop has moved since; else the distance from entry to stop.
+  final double? risk;
+  final String trailLabel;
+
   /// Off for the settings' defaults, which have no prices.
-  final bool showTargets;
+  final bool showTargets, showAfter;
 
   /// The line that trailing works only while the app is open.
   final bool showNote;
@@ -385,7 +407,7 @@ class LevelsEditor extends StatelessWidget {
       );
 
   Widget _body(ThemeData t) {
-    final risk = entry != null && stop != null ? (entry! - stop!).abs() : null;
+    final risk = this.risk ?? (entry != null && stop != null ? (entry! - stop!).abs() : null);
     final shares = levels.shares(qty, left: left);
     final open = levels.open;
     var i = -1;
@@ -415,9 +437,11 @@ class LevelsEditor extends StatelessWidget {
         ]),
         const SizedBox(height: Gap.sm),
       ],
-      _pick('After target 1, the stop', afterT1Choices, levels.afterT1, (v) => levels.afterT1 = v, key: const Key('after-t1')),
-      const SizedBox(height: Gap.md),
-      _pick('Trailing stop', trailModes, levels.mode, (v) => levels.mode = v, key: const Key('trail-mode')),
+      if (showAfter) ...[
+        _pick('After target 1, the stop', afterT1Choices, levels.afterT1, (v) => levels.afterT1 = v, key: const Key('after-t1')),
+        const SizedBox(height: Gap.md),
+      ],
+      _pick(trailLabel, trailModes, levels.mode, (v) => levels.mode = v, key: const Key('trail-mode')),
       if (levels.mode != 'off' && levels.mode != 'smart') ...[
         const SizedBox(height: Gap.md),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
