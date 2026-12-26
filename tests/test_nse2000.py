@@ -468,6 +468,17 @@ def test_stop_ends_a_run_and_keeps_the_last_result(year, monkeypatch):
     assert N.result() == before and N.STATE["job"] is None and N.STATE["text"] == "stopped" and N.STATE["error"] is None
 
 
+def test_stop_while_the_files_are_read_leaves_nothing_half_read():
+    d = bday(3)
+    for day in d:
+        keep(day, [line(day, "A", 10)])
+    N.STATE.update(job="scan", cancel=True)
+    with pytest.raises(InterruptedError):
+        N.panel()
+    N.STATE.update(job=None)
+    assert len(N.panel().days) == 3
+
+
 def test_the_normal_stores_are_not_touched(year):
     N.scan(["f:6"])
     assert D._load("FLAT", "1d") is None and ADJ._read() == []

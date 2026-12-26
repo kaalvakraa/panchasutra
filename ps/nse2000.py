@@ -295,6 +295,8 @@ def _build(days):
     ids, by_sym, by_isin, got = [], {}, {}, []
     for day in days:
         cpu.gate()                                             # inside the run: gives way like the rest of it
+        if STATE["job"] == "scan" and STATE["cancel"]:
+            raise InterruptedError
         d = _read_day(day)
         if d is None:
             continue
@@ -408,8 +410,9 @@ def panel():
             return None
         key = (days[0], days[-1], len(days), _path(days[-1]).stat().st_mtime_ns)
         if _PANEL["key"] != key:
-            _PANEL.update(key=key, p=None)
+            _PANEL.update(key=None, p=None)                    # the old one goes first: two would not both fit a small computer
             _PANEL["p"] = _build(days)
+            _PANEL["key"] = key
         _PANEL["used"] = time.time()
         return _PANEL["p"] if _PANEL["p"].days else None
 
@@ -755,7 +758,7 @@ def _run(picks, log=print):
             files.write(RESULT, json.dumps(r, ensure_ascii=False))
         log(f"panchasutra: NSE cash 2000: {len(r['picks'])} things run on {r['stocks']} stocks in {r['seconds']} s")
     except InterruptedError:
-        STATE["text"] = "stopped"
+        STATE.update(text="stopped", done=0, total=0)
     except Exception as e:
         STATE["error"] = f"The run stopped: {str(e)[:200]}"
         log(f"panchasutra: NSE cash 2000: {STATE['error']}")
