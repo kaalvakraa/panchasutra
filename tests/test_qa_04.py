@@ -85,3 +85,11 @@ def test_the_day_change_is_one_days_move(monkeypatch):
     monkeypatch.setattr(bars, "load", lambda s, tf: hol)
     assert AN.day_base("ABC", 100.0, 100.0, dt.datetime(2026, 12, 28, 23, 0, tzinfo=M.IST)) == 90.0    # over a holiday and a weekend
     AN._BASES.clear()
+
+
+def test_a_target_without_a_whole_share_still_counts_for_the_stop(book):
+    t = buy(book, qty=1, targets=[{"price": 110, "percent": 50}], trail={"mode": "rupees", "value": 5, "start": "t1"})
+    assert t["targets"][0]["qty"] == 0
+    book["AAA"] = {"ltp": 111.0, "high": 111.0, "low": 100.0, "open": 100.0}
+    P.step(DAY)
+    assert t["status"] == "open" and not t["parts"] and t["targets"][0]["done"] and t["stop"] == 106

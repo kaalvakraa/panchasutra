@@ -1071,6 +1071,8 @@ def boot(scanner_only=False):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = 256            # connections that may wait to be taken. Python's 5 made a page with many requests wait a second for
+                                        # some of them (Windows tries again after half a second) and lose others: a page without one of its scripts
 
     def handle_error(self, request, client_address):
         import sys

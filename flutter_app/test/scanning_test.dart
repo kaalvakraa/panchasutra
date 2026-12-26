@@ -244,6 +244,21 @@ void main() {
     expect(find.textContaining('could not be run, so it is not known'), findsOneWidget);
   });
 
+  testWidgets('a run that started by itself shows up, also after a request that failed', (t) async {
+    var done = false, down = false;
+    final (asked, _) = await big(t, () => down ? throw Exception('no answer') : nse(result: done));
+    expect(asked, isEmpty);
+    down = true;
+    await t.pump(const Duration(seconds: 16));
+    await t.pumpAndSettle();
+    down = false;
+    done = true;
+    await t.pump(const Duration(seconds: 40));
+    await t.pumpAndSettle();
+    expect(asked, isNotEmpty);
+    expect(find.text('ALPHA'), findsOneWidget);
+  });
+
   testWidgets('what to run is chosen, with the reason beside what cannot', (t) async {
     final (_, sent) = await big(t, nse);
     await t.tap(find.text('Choose what to run (2)'));

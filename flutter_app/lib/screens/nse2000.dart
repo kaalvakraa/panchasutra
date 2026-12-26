@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../presence.dart';
 import '../scroll.dart';
 import '../state.dart';
 import '../stock_window.dart';
@@ -115,8 +116,14 @@ class _Nse2000ScreenState extends State<Nse2000Screen> with ReadsOnShow {
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
     }
+    _again();
+  }
+
+  /// Looks again: soon while something runs, else now and then. The evening's run starts by itself, and a request may fail once.
+  void _again() {
     if (!mounted || !TickerMode.valuesOf(context).enabled) return;
-    if (busy) _poll = Timer(const Duration(milliseconds: 1500), load);
+    _poll?.cancel();
+    _poll = Timer(busy && error == null ? const Duration(milliseconds: 1500) : const Duration(seconds: 15), () => AppPresence.shown ? load() : _again());
   }
 
   Future<void> list() async {

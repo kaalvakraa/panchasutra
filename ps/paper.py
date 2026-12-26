@@ -658,9 +658,10 @@ def _left(t):
     return 0 if t["status"] in ("closed", "cancelled") else t["qty"] - sum(p["qty"] for p in t.get("parts") or [])
 
 
-def _open_targets(t):
-    """[(number, target)] of the targets still to be hit, nearest first. One without a whole share is never hit."""
-    return [(n, g) for n, g in enumerate(t.get("targets") or [], 1) if not g.get("done") and g.get("qty")]
+def _open_targets(t, empty=False):
+    """[(number, target)] of the targets still to be hit, nearest first; empty: also those whose share is less than one whole
+    share. Nothing is sold at such a one, but the price reaching it counts for the stop and the trail."""
+    return [(n, g) for n, g in enumerate(t.get("targets") or [], 1) if not g.get("done") and (g.get("qty") or empty)]
 
 
 def _allot(t):
@@ -1531,12 +1532,12 @@ def _check(t, lo, hi, gap, px, src, when=None, note=None):
         f["past"] = False                                    # the day opened on the good side of the stop: it was in the market from there
     hit = False
     if gap is not None:
-        for n, g in _open_targets(t):
+        for n, g in _open_targets(t, True):
             if sgn * (gap - g["price"]) >= 0:
                 _target_hit(t, n, g, gap, src, when and when[:10] + " 09:15:00", note, " at the open (the price opened past the target)")
                 hit = True
     far, near = (hi, lo) if sgn > 0 else (lo, hi)
-    todo = _open_targets(t) if t["status"] == "open" else []
+    todo = _open_targets(t, True) if t["status"] == "open" else []
     if t["status"] == "open" and stop is not None and sgn * (near - stop) <= 0:
         if f.get("past"):                                    # the stop was never in the market at that price
             stop = min(stop, px) if sgn > 0 else max(stop, px)
@@ -1559,6 +1560,10 @@ def _check(t, lo, hi, gap, px, src, when=None, note=None):
 def _target_hit(t, n, g, px, src, when, note, how=""):
     for x in t["targets"][:n]:                               # a nearer one without a whole share was passed on the way
         x["done"] = True
+    if not g["qty"]:
+        _next_target(t)
+        _event(t, "target reached", target=n, price=g["price"], note="Its share is less than one whole share: nothing was sold.")
+        return
     many = len(t["targets"]) > 1
     _close(t, px, f"target {n} hit{how}" if many else f"target hit{how}", src, slip=False, note=note, qty=g["qty"], target=n, when=when)
 

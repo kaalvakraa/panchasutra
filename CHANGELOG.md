@@ -17,7 +17,9 @@
 - **Stocks in radar** shows what each of your own trade setups and indicators picks, under its name.
 - **Fixed:** the app crashed every time it closed ("Not Responding" for up to 20 seconds); Market Lab used up to three processor
   cores and most of the graphics card while nothing changed; after a broker login on a closed day every stock showed 0.00%;
-  the Pine editor's Save button could be out of sight.
+  the Pine editor's Save button could be out of sight; pages with many requests at once waited a second or lost one of
+  their files; NSE cash 2000 did not show a run that started by itself; a first target too small for one whole share did
+  not move the stop.
 
 ### The app's own strategies can be changed
 - **Settings and Edit rules** on every built-in trade strategy: the 23 daily ones for stocks and the 39 five-minute ones for
