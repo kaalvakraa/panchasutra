@@ -477,7 +477,11 @@ def quotes(symbols):
     AN, now, out = _an(), _now(), {}
     live = AN is not None and AN.enabled()
     for s in symbols[:600]:
-        q = (broker_quote(s, _checked=True) if live else None) or _QUOTES.get(s) or _last_close_cached(s, now)
+        b = broker_quote(s, _checked=True) if live else None
+        if b:                                                  # closed market: the change of the last session, never 0%
+            from lab import prices as AN
+            b = {**b, "prev": AN.day_base(s, b["ltp"], b.get("prev"))}
+        q = b or _QUOTES.get(s) or _last_close_cached(s, now)
         if q:
             out[s] = _public_quote(q)
     return out

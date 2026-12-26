@@ -19,7 +19,7 @@ header h1{margin:0;font:700 19px "Barlow Condensed";letter-spacing:.6px}
 header .sub{color:var(--muted);font-size:11.5px}
 header .sp{flex:1}
 .live{font-size:11.5px;font-weight:700;display:flex;align-items:center;gap:6px}
-.dot{width:7px;height:7px;border-radius:50%;background:var(--up);animation:pl 1.2s infinite}@keyframes pl{50%{opacity:.25}}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--up);animation:pl 1.6s steps(2) infinite}@keyframes pl{50%{opacity:.25}}
 header a{font-size:11.5px;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:4px 10px;color:var(--ink);text-decoration:none}
 main{padding:4px 22px 24px}
 header button.rp{font:600 11.5px Inter,system-ui,sans-serif;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:4px 10px;color:var(--ink);cursor:pointer}
@@ -68,7 +68,7 @@ header button#themebtn{display:inline-flex;align-items:center;gap:6px}
 .tile{--gl:var(--upR);position:relative;flex:1;border:1px solid rgba(var(--gl),.38);background:linear-gradient(155deg,rgba(255,255,255,.82),rgba(var(--gl),.10) 60%,rgba(var(--gl),.16));border-radius:5px;overflow:hidden;cursor:pointer;min-height:0;box-shadow:0 0 0 .5px rgba(var(--gl),.15),0 3px 12px -6px rgba(var(--gl),.55),inset 0 1px 0 rgba(255,255,255,.95),inset 0 -8px 16px -12px rgba(var(--gl),.35);backdrop-filter:blur(8px) saturate(1.5);-webkit-backdrop-filter:blur(8px) saturate(1.5);transition:opacity .3s ease,filter .3s ease,box-shadow .3s ease,transform .3s cubic-bezier(.2,.8,.2,1),border-color .3s}
 .tile::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 35%,rgba(255,255,255,.7) 48%,transparent 62%);transform:translateX(-130%);pointer-events:none;z-index:4}
 .tile.hl::after{animation:sheen .9s cubic-bezier(.2,.8,.2,1)}@keyframes sheen{to{transform:translateX(130%)}}
-.tile.big{animation:breathe 3.6s ease-in-out infinite}@keyframes breathe{50%{box-shadow:0 0 0 .5px rgba(var(--gl),.3),0 0 16px -2px rgba(var(--gl),.5),inset 0 1px 0 rgba(255,255,255,.95),inset 0 -8px 16px -12px rgba(var(--gl),.45)}}
+
 .tile.bear{--gl:var(--downR)}
 .tile canvas{position:absolute;inset:0;width:100%;height:100%}
 .tile .lab{position:absolute;left:3px;top:3px;background:color-mix(in srgb,var(--card) 72%,transparent);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);box-shadow:0 1px 0 rgba(255,255,255,.9) inset;border-radius:2px;padding:1px 4px 2px;z-index:2;max-width:70%}
@@ -117,12 +117,12 @@ button.on{background:var(--x-eef2ff);border-color:var(--blue);color:var(--blue)}
 #tpanel .ts div{background:var(--x-f1f4f8);border-radius:6px;padding:4px 6px;font-size:10px;color:var(--muted)}#tpanel .ts b{display:block;font-size:13.5px;color:var(--ink);font-family:"JetBrains Mono",monospace}
 #tpanel .tr{display:flex;justify-content:space-between;gap:6px;font-size:10.5px;padding:3px 4px;border-radius:5px;cursor:pointer;transition:background .15s,transform .15s;font-family:"JetBrains Mono",monospace}
 #tpanel .tr:hover{background:var(--x-e9f0fb);transform:translateX(2px)}
-#tpanel .tr.live{animation:tpulse 1.4s infinite}@keyframes tpulse{50%{background:var(--x-e3ecfd)}}
+#tpanel .tr.live{animation:tpulse 1.6s steps(2) infinite}@keyframes tpulse{50%{background:var(--x-e3ecfd)}}
 #tpanel .warn{font-size:10.5px;color:var(--x-8a5a00);background:var(--x-fff6dc);border-radius:6px;padding:5px 7px;margin-top:6px;line-height:1.35}
 
 #tpanel .st{border-radius:7px;padding:6px 8px;margin:6px 0;font-size:11px;line-height:1.45}
 #tpanel .st b{font-size:10.5px;letter-spacing:.3px}
-#tpanel .st.forming{background:var(--x-eaf1fe);border:1px solid var(--x-bcd0fb);animation:tpulse2 1.8s infinite}@keyframes tpulse2{50%{border-color:var(--x-2563eb)}}
+#tpanel .st.forming{background:var(--x-eaf1fe);border:1px solid var(--x-bcd0fb);animation:tpulse2 2s steps(2) infinite}@keyframes tpulse2{50%{border-color:var(--x-2563eb)}}
 #tpanel .st.sig{background:var(--x-e8f6ee);border:1px solid var(--x-a7dcbc)}#tpanel .st.open{background:var(--x-e8f6ee);border:1px solid var(--x-a7dcbc)}
 #tpanel .st.none{background:var(--x-f4f6f9);border:1px solid var(--line)}
 #tpanel .chk{display:flex;flex-direction:column;gap:1px;margin:3px 0}
@@ -201,7 +201,7 @@ button.on{background:var(--x-eef2ff);border-color:var(--blue);color:var(--blue)}
 #sm.dark .chip.on{border-color:var(--blue);box-shadow:0 0 0 1px rgba(77,124,255,.7),0 0 18px rgba(77,124,255,.45)}
 #sm.dark .tile{background:linear-gradient(155deg,rgba(255,255,255,.035),rgba(var(--gl),.05) 55%,rgba(var(--gl),.11));border-color:rgba(var(--gl),.28);box-shadow:0 0 0 .5px rgba(var(--gl),.12),0 6px 22px -10px rgba(var(--gl),.55),inset 0 1px 0 rgba(255,255,255,.06)}
 #sm.dark .tile::after{background:linear-gradient(115deg,transparent 35%,rgba(255,255,255,.14) 48%,transparent 62%)}
-#sm.dark .tile.big{animation-name:breathe-d}@keyframes breathe-d{50%{box-shadow:0 0 0 .5px rgba(var(--gl),.4),0 0 26px -4px rgba(var(--gl),.6),inset 0 1px 0 rgba(255,255,255,.08)}}
+
 #sm.dark .tile.hl{animation:none;border-color:rgba(var(--gl),.95);box-shadow:0 0 0 1px rgba(var(--gl),.9),0 0 30px 2px rgba(var(--gl),.45),inset 0 1px 0 rgba(255,255,255,.12)}
 #sm.dark .tile .lab{background:color-mix(in srgb,var(--card) 78%,transparent);box-shadow:none}
 #sm.dark .tile.big .lab{background:none}
@@ -434,7 +434,14 @@ function FO(s) { const f = ANIM.from[s.sym]; if (!f) return s.from_open; const k
 function DP(s) { const f = ANIM.from[s.sym]; if (!f) return s.disp; const k = ease(animK()); return f[1] + (s.disp - f[1]) * k; }
 function animate() {
   ANIM.t0 = performance.now(); ANIM.from = PREV;
-  const step = () => { draw(); beads(); if (animK() < 1) requestAnimationFrame(step); };
+  if (ANIM.on) return;                       // the glide on screen goes on to the new numbers
+  ANIM.on = true;
+  let last = 0;
+  const step = now => {                      // 30 pictures a second, whatever the screen can do (144 Hz screens drew it 144 times)
+    const end = animK() >= 1 && REVEAL.done();
+    if (end || now - last >= 32) { last = now; draw(); beads(); }
+    if (end) ANIM.on = false; else requestAnimationFrame(step);
+  };
   requestAnimationFrame(step);
 }
 // ---------- the big canvas: lines, waterfall, connectors, zero line ----------
@@ -446,7 +453,7 @@ function smoothPath(x, pts) {
   for (let i = 1; i < pts.length - 1; i++) { const mx = (pts[i][0] + pts[i + 1][0]) / 2, my = (pts[i][1] + pts[i + 1][1]) / 2; x.quadraticCurveTo(pts[i][0], pts[i][1], mx, my); }
   x.lineTo(pts.at(-1)[0], pts.at(-1)[1]);
 }
-const REVEAL = {t0: 0, ms: 2200};
+const REVEAL = {t0: 0, ms: 2200, done() { return !this.t0 || performance.now() - this.t0 >= this.ms; }};
 function draw() {
   if (!D || !G) return;
   const g = G, cv = $("bg"), dpr = devicePixelRatio || 1;
@@ -672,6 +679,7 @@ $("stage").addEventListener("click", e => { if (e.target.closest(".tile") || e.t
 
 // ---------- data ----------
 const SEEN = {};
+let DRAWN = "";                // what the last drawing showed
 function flash() {
   document.querySelectorAll("[data-k]").forEach(el => { const k = el.dataset.k, v = +el.dataset.v; if (k in SEEN && SEEN[k] !== v) { el.classList.remove("flash-up", "flash-down"); void el.offsetWidth; el.classList.add(v > SEEN[k] ? "flash-up" : "flash-down"); } SEEN[k] = v; });
 }
@@ -698,7 +706,10 @@ async function load() {
     if (AT_MIN) nd.stocks.forEach(s => { s.path = PATHS[s.sym] || []; });
     D = nd;
     $("live").innerHTML = (D.market === "open" ? '<span class="dot"></span>LIVE · ' : `MARKET ${esc(D.market).toUpperCase()} · `) + new Date(D.time).toLocaleTimeString("en-GB", {timeZone: "Asia/Kolkata"}) + (D.errors ? ' <span class="down">· retrying</span>' : "");
-    if (!document.querySelector("#modal[style*=flex]")) render();
+    // the same prices again (the market is closed, or nothing traded): nothing to draw
+    const now = JSON.stringify([D.market, D.indices, D.stocks.map(s => [s.sym, s.ltp, s.pct, s.from_open, s.disp, s.rank, s.read])]);
+    if (now === DRAWN) return;
+    if (!document.querySelector("#modal[style*=flex]")) { DRAWN = now; render(); }
   } catch (e) { $("live").textContent = "server not reachable"; }
 }
 // ---------- the 40 stocks in the tiles: one slow light travels each thread from 09:15 to now, then on along its connector into its tile ----------
@@ -842,7 +853,7 @@ function rpStop() {
   REPLAY = null; RPSEQ++;
   $("rbar").classList.remove("on"); $("rpbtn").classList.remove("on");
   $("live").className = "live"; $("live").innerHTML = "back to live…";
-  PATHS = {}; LAST_FULL = 0; SIG = ""; load();
+  PATHS = {}; LAST_FULL = 0; SIG = DRAWN = ""; load();
 }
 $("rpbtn").addEventListener("click", () => REPLAY ? rpStop() : rpStart());
 $("rplive").addEventListener("click", rpStop);

@@ -956,9 +956,68 @@ def minute_closes(sym):
 
 
 def snapshot(since=-1):
-    """Ticks changed after sequence number `since` (all of them when since < 0)."""
+    """Ticks changed after sequence number `since` (all of them when since < 0), each with the previous close its day's
+    change is measured from (day_base)."""
     with _LOCK:
-        return {s: dict(v) for s, v in HUB.items() if v.get("ltp") and (since < 0 or v.get("seq", 0) > since)}
+        out = {s: dict(v) for s, v in HUB.items() if v.get("ltp") and (since < 0 or v.get("seq", 0) > since)}
+    last = _shown_session()
+    if last:
+        for s, v in out.items():
+            v["prev"] = _base(s, v["ltp"], v.get("prev"), last)
+    return out
+
+
+_BASES = {}            # (symbol, day) -> (when read, that day's close, the close before it)
+
+
+def _shown_session(now=None):
+    """The session on screen while none is on: the last one that has begun. None from 09:00 to 15:30 on a trading day."""
+    n = now or M.now_ist()
+    m, hol = n.hour * 60 + n.minute, M.holidays()
+    d = n.date()
+    if M.is_trading_day(d, hol) and m >= 540:
+        return None if m < 930 else d
+    for _ in range(15):
+        d -= dt.timedelta(days=1)
+        if M.is_trading_day(d, hol):
+            return d
+    return None
+
+
+def _base(sym, ltp, prev, last):
+    if not ltp or not prev:
+        return prev
+    hit = _BASES.get((sym, last))
+    if hit is None or time.time() - hit[0] > 900:
+        from lab import bars
+        this = before = None
+        try:
+            c = bars.load(sym, "1d")["close"].dropna().iloc[-8:]
+            days = [t.date() for t in c.index]
+            this = next((float(x) for t, x in zip(days, c) if t == last), None)
+            old = [(t, float(x)) for t, x in zip(days, c) if t < last]
+            if old and (last - old[-1][0]).days <= 12:
+                before = old[-1][1]
+        except Exception:
+            pass
+        if len(_BASES) > 5000:
+            _BASES.clear()
+        hit = _BASES[(sym, last)] = (time.time(), this, before)
+    _, this, before = hit
+    end = this or ltp                          # that session's close; without its candle, the last price
+    if abs(prev / end - 1) > (0.004 if this else 0.0005):
+        return prev                            # the broker still sends the close before the session shown
+    if before and abs(ltp / before - 1) <= 0.30:
+        return before if abs(prev - end) < abs(prev - before) else prev
+    return None                                # rolled on, and the close before is not known: no change is better than 0%
+
+
+def day_base(sym, ltp, prev, now=None):
+    """The close the day's change is measured from. Once a session is over (FYERS: after midnight, so all weekend) a
+    broker's "previous close" becomes that session's own close, and every stock would show 0.00%. While no session is on,
+    the change shown is the last session's, from the stored close before it."""
+    last = _shown_session(now)
+    return _base(sym, ltp, prev, last) if last else prev
 
 
 # ----------------------------------------------------------------------------- history from the broker

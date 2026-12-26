@@ -26,7 +26,7 @@ class AppTray with WindowListener, TrayListener {
   final AppState app;
   final GlobalKey<NavigatorState> navigator;
   Timer? _watch;
-  bool _hidden = false;
+  bool _hidden = false, _quitting = false;
 
   /// The tray is running, so [onWindowClose] decides whether closing the window quits the app (and stops the scanner).
   bool decides = false;
@@ -171,7 +171,12 @@ class AppTray with WindowListener, TrayListener {
   }
 
   Future<void> _quit() async {
+    if (_quitting) return;
+    _quitting = true;
     _watch?.cancel();
+    try {
+      await windowManager.hide();          // gone at once; what is left to put away is done out of sight
+    } catch (_) {}
     UiState.flush();
     app.engine.stop();
     try {
