@@ -1547,7 +1547,8 @@ def _check(t, lo, hi, gap, px, src, when=None, note=None):
 
 
 def _target_hit(t, n, g, px, src, when, note, how=""):
-    g["done"] = True
+    for x in t["targets"][:n]:                               # a nearer one without a whole share was passed on the way
+        x["done"] = True
     many = len(t["targets"]) > 1
     _close(t, px, f"target {n} hit{how}" if many else f"target hit{how}", src, slip=False, note=note, qty=g["qty"], target=n, when=when)
 
