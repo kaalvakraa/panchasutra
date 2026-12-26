@@ -28,7 +28,7 @@ from . import store as S
 BUILTIN = Path(__file__).resolve().parent / "filters" / "panchasutra_filters.json"
 USER_FILTERS = D.DIR / "filters.json"          # optional: your own edited copy, used instead of the built-in one
 SETTINGS = D.DIR / "settings.json"
-DEFAULTS = {"apply_fixes": False, "disabled": [], "free_intraday_universe": "fno_stocks", "eod_time": "16:15", "record_ticks": False,
+DEFAULTS = {"apply_fixes": False, "disabled": [], "removed": [], "free_intraday_universe": "fno_stocks", "eod_time": "16:15", "record_ticks": False,
             "heal": True, "heal_hold": False, "early_forming": False, "seal_grace": 20, "eod_fresh_pct": 95.0,
             "stream_all_brokers": True, "feed_apart_pct": 0.5, "market_sizing": True, "shap_expand_auc": 0.55,
             "tray_until_eod": True, "tray_notice_seen": False, "min_daily_bars": 200,
@@ -118,13 +118,31 @@ def save_settings(changes):
     return s
 
 
+def removed_ids(st=None):
+    """The built-in screeners you removed: in no list, scan, score or alert until you bring them back. Apart from the
+    switch ("disabled"), which leaves a screener in the lists."""
+    v = (st or settings()).get("removed")
+    return {x for x in v if isinstance(x, int) and not isinstance(x, bool)} if isinstance(v, list) else set()
+
+
+def removed_filters():
+    """Only the screeners you removed, your own deleted ones too: to bring them back, and to name them in old scans."""
+    return _definitions(True, True)
+
+
 def filters(all_=False):
-    """The filter definitions, with the known-quirk fixes applied when that setting is on."""
+    """The filter definitions, with the known-quirk fixes applied when that setting is on. all_: also those switched off."""
+    return _definitions(all_, False)
+
+
+def _definitions(all_, removed):
     p = USER_FILTERS if USER_FILTERS.exists() else BUILTIN
     fl = json.loads(p.read_text())
     st = settings()
-    out = []
+    out, gone = [], removed_ids(st)
     for f in fl:
+        if (f["id"] in gone) != removed:
+            continue
         f = dict(f)
         f["enabled"] = f["id"] not in st["disabled"]
         f["fixed"] = bool(st["apply_fixes"] and f.get("fix"))
@@ -133,9 +151,11 @@ def filters(all_=False):
         ov = (st.get("tf_override") or {}).get(str(f["id"]))
         if ov and f["scan"] == "intraday" and ov in OVERRIDE_TFS and ov != f["timeframe"]:
             f = override_tf(f, ov)
-        if all_ or f["enabled"]:
+        if all_ or removed or f["enabled"]:
             out.append(f)
     from . import userfilters as UF          # the screeners you built yourself
+    if removed:
+        return out + [{**f, "enabled": False, "fixed": False} for f in UF.deleted()]
     for f in UF.load():
         f = dict(f)
         f["enabled"] = f["id"] not in st["disabled"]
@@ -211,6 +231,8 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
             by_sym.setdefault(s, []).append(f)
     if symbols is not None:
         by_sym = {s: v for s, v in by_sym.items() if s in symbols}
+    if not fl and save:
+        return _scan_nothing(kind, started, today, source, need_today, frames_fn, u, real)
     hits, stats, fresh, missing, short = [], [], 0, [], []
     min_bars = int(cfg.get("min_daily_bars", MIN_DAILY_BARS)) if real else 0
     session = today if (kind != "eod" or need_today) else None
@@ -364,6 +386,22 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
         LED.STATE["error"] = f"could not record signals: {e}"[:200]
     return {"id": sid, "hits": len(hits), "symbols": len(stats), "held": len(held), "missing": len(missing),
             "seconds": round(time.time() - started, 1)}
+
+
+NO_FILTERS = {"eod": "every end-of-day screener is switched off or removed, so there was nothing to look for",
+              "intraday": "every intraday screener is switched off or removed, so there was nothing to look for"}
+
+
+def _scan_nothing(kind, started, today, source, need_today, frames_fn, u, real):
+    """A scan without one screener to run: kept, empty and saying why. The evening's other work (your setups, the email)
+    goes by the day's scan, and an empty list must not look like a computer without prices."""
+    if real and not D.have_any(u):
+        raise NoPrices("There are no stock prices on this computer yet. Is the internet connected? The download is tried again by itself.")
+    day = today if need_today or kind != "eod" else _session_day(frames_fn, D.members(u, "nse_cash"), today)
+    sid = S.save_scan(kind, started, M.now_ist().isoformat(timespec="seconds") if kind == "intraday" else str(day)[:10], source, [], [], note=NO_FILTERS[kind])
+    from . import events as EV
+    EV.publish("scan_done", {"scan": kind, "id": sid, "hits": 0, "new": 0})
+    return {"id": sid, "hits": 0, "symbols": 0, "held": 0, "missing": 0, "seconds": round(time.time() - started, 1)}
 
 
 def carry(kind, prev, note, now=None):

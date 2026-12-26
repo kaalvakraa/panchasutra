@@ -128,7 +128,8 @@ def gather(day, source, coverage, prices, partial=False, issues=None):
     from . import score as SCORE
     from . import store as S
     scan = S.latest_scan("eod", day.isoformat())
-    hits = S.hits(scan["id"]) if scan else []
+    gone = {f["id"] for f in SC.removed_filters()}               # screeners removed since the scan
+    hits = [h for h in S.hits(scan["id"]) if h["filter_id"] not in gone] if scan else []
     stats = {s["symbol"]: s for s in (S.stats(scan["id"]) if scan else [])}
     fl = {f["id"]: f for f in SC.filters(all_=True)}
     # yesterday: the last scan of an earlier day (a day can have several scans)

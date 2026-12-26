@@ -166,6 +166,10 @@ def chartink_match():
 def filter_list():
     out = []
     m = chartink_match().get("filters") or {}
+    fams = {}                                        # which of them is the last of its family in the Top 10 score
+    for f in SC.filters(all_=True):
+        if f.get("in_score", True) and not f.get("custom"):
+            fams.setdefault(SCORE.family(f), []).append(f["id"])
     try:
         last = S.last_hit_times()
     except Exception:
@@ -176,10 +180,17 @@ def filter_list():
                     "in_score": f.get("in_score", True), "note": f.get("note"), "fixed": f.get("fixed", False), "source": f.get("source"),
                     "conditions": [_cond_text(c) for c in f["all"]] + [f"one of: {_cond_text(c)}" for c in f.get("any") or []],
                     "problems": E.validate(f, SC.FIELDS), "custom": bool(f.get("custom")),
+                    "last_of": SCORE.family_label(SCORE.family(f)) if fams.get(SCORE.family(f)) == [f["id"]] else None,
                     "family": f.get("family"), "last_hit": last.get(f["id"]), "custom_tf": bool(f.get("custom_tf")),
                     "base_timeframe": f.get("timeframe") if not f.get("custom_tf") else None,
                     "match": None if f.get("custom_tf") else m.get(str(f["id"]))})
     return out
+
+
+def removed_list():
+    """The screeners you removed, to bring back: the built-in ones, then your own deleted ones."""
+    return [{"id": f["id"], "title": f["title"], "bias": f["bias"], "scan": f["scan"], "timeframe": TFL.get(f["timeframe"], f["timeframe"]),
+             "custom": bool(f.get("custom"))} for f in SC.removed_filters()]
 
 
 def _cond_text(c):
@@ -204,7 +215,7 @@ def scan_view(kind, scan_id=None):
         s = next((x for x in S.scans(kind, 500) if x["id"] == int(scan_id)), None)
     s = s or S.latest_scan(kind)
     if not s:
-        return {"scan": None, "filters": []}
+        return {"scan": None, "filters": [], "none_left": not any(f["scan"] == kind for f in SC.filters(all_=True))}
     hits = S.hits(s["id"])
     groups = []
     ps = PAPER.settings()
@@ -219,11 +230,13 @@ def scan_view(kind, scan_id=None):
         return MC.sized(PLAN.for_symbol(h["symbol"], kind, f["bias"], ps), mk)
     extra = {st["symbol"]: st.get("extra") or {} for st in S.stats(s["id"])}
     from . import adjust as ADJ
-    for f in SC.filters(all_=True):
+    here = SC.filters(all_=True)
+    took = {h["filter_id"] for h in hits} if old else set()          # an earlier scan still shows what screeners removed since had found
+    for f in here + [{**x, "removed": True} for x in SC.removed_filters() if x["id"] in took]:
         if f["scan"] != kind:
             continue
         hs = [h for h in hits if h["filter_id"] == f["id"]]
-        groups.append({"id": f["id"], "title": f["title"], "bias": f["bias"], "timeframe": TFL.get(f["timeframe"]), "tf": f["timeframe"], "enabled": f["enabled"],
+        groups.append({"id": f["id"], "title": f["title"], "bias": f["bias"], "timeframe": TFL.get(f["timeframe"]), "tf": f["timeframe"], "enabled": f["enabled"], "removed": bool(f.get("removed")),
                        "rank_by": f.get("rank_by"), "hits": [{"symbol": h["symbol"], "close": h["details"].get("close"), "rank_value": h["rank_value"],
                                                              "is_new": bool(h["is_new"]), "conditions": h["details"]["conditions"],
                                                              "bar_time": h["details"].get("bar_time"),
@@ -240,7 +253,7 @@ def scan_view(kind, scan_id=None):
         s["took"] = round(s["finished"] - s["started"], 1)          # how long the scan ran, in seconds
     bars = [h["details"].get("bar_time") for h in hits if isinstance(h.get("details"), dict) and h["details"].get("bar_time")]
     s["candle"] = max(bars) if bars else None                        # the newest candle the hits were found on
-    out = {"scan": s, "filters": groups, "history": S.scans(kind, 30), "paper": ps}
+    out = {"scan": s, "filters": groups, "history": S.scans(kind, 30), "paper": ps, "none_left": not any(f["scan"] == kind for f in here)}
     if kind == "intraday":
         out["info_only"] = intraday_info_only(ps)
         wait = first_candle_wait()
@@ -351,7 +364,7 @@ def get(path, q):
         from . import cpu
         return cpu.status()
     if path == "/api/ps/filters":
-        return {"filters": filter_list(), "match": {k: v for k, v in chartink_match().items() if k != "filters"}}
+        return {"filters": filter_list(), "removed": removed_list(), "match": {k: v for k, v in chartink_match().items() if k != "filters"}}
     if path == "/api/ps/scan":
         kind = q.get("kind", "eod")
         if kind not in ("eod", "intraday"):
@@ -641,7 +654,9 @@ def post(path, body):
             if not 50 <= ch["eod_fresh_pct"] <= 100:
                 raise ValueError("eod_fresh_pct must be a percentage from 50 to 100")
         if "disabled" in ch:
-            ch["disabled"] = [int(x) for x in ch["disabled"]]
+            # the lists send what they show: a removed screener keeps its switch as it was
+            gone = {f["id"] for f in SC.removed_filters()}
+            ch["disabled"] = sorted({int(x) for x in ch["disabled"]} | {x for x in SC.settings()["disabled"] if x in gone})
         if "free_intraday_universe" in ch and ch["free_intraday_universe"] not in ("fno_stocks", "nse_cash"):
             raise ValueError("free_intraday_universe must be fno_stocks or nse_cash")
         if "eod_time" in ch:
@@ -800,6 +815,15 @@ def _screeners(path, body):
         except ValueError as e:
             return {"ok": False, "error": str(e)}
         return {"ok": True, "screener": UF.view(defn)}
+    if path == "/api/ps/screeners/remove":           # any screener, the 28 built-in ones too: out of lists, scans, score and alerts
+        ids = body.get("ids") if "ids" in body else [body.get("id")]
+        if not isinstance(ids, list) or not ids:
+            raise ValueError("ids must be a list of screener numbers")
+        return UF.remove(ids)
+    if path == "/api/ps/screeners/bring_back":       # one, or all of them
+        if body.get("all") is not True and body.get("id") is None:
+            raise ValueError("Send the number of the screener to bring back, or all: true.")
+        return UF.restore(None if body.get("all") is True else [body["id"]])
     if path == "/api/ps/screeners/delete":
         return {"ok": UF.delete(body.get("id"))}
     return None

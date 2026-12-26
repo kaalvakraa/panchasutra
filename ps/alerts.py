@@ -128,8 +128,9 @@ def today(now=None):
         c.execute(SCHEMA)
         rows = c.execute("SELECT t, scan_id, filter_id, symbol, bias, title, line, info_only FROM alerts WHERE day = ? ORDER BY t DESC, symbol",
                          (day,)).fetchall()
+    gone = {f["id"] for f in SC.removed_filters()}               # a screener you removed since
     return [{"t": r[0], "scan_id": r[1], "filter_id": r[2], "symbol": r[3], "bias": r[4], "title": r[5], "line": r[6], "info_only": bool(r[7])}
-            for r in rows]
+            for r in rows if r[2] not in gone]
 
 
 def mute_today(now=None):

@@ -1,4 +1,4 @@
-// The 28 filters: each Chartink screener as the rules the app checks, with a switch to leave it out.
+// The 28 filters: each Chartink screener as the rules the app checks, with a switch to leave it out and a button to remove it.
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
@@ -15,7 +15,7 @@ class FiltersScreen extends StatefulWidget {
 }
 
 class _FiltersScreenState extends State<FiltersScreen> {
-  List<Map<String, dynamic>> filters = const [];
+  List<Map<String, dynamic>> filters = const [], removed = const [];
   Map<String, dynamic> record = const {};
   String? error;
   String query = '';
@@ -47,6 +47,7 @@ class _FiltersScreenState extends State<FiltersScreen> {
       if (mounted) {
         setState(() {
           filters = [for (final f in (d['filters'] as List)) Map<String, dynamic>.from(f as Map)];
+          removed = [for (final f in (d['removed'] as List?) ?? const []) Map<String, dynamic>.from(f as Map)];
           error = null;
         });
       }
@@ -85,26 +86,90 @@ class _FiltersScreenState extends State<FiltersScreen> {
     }
   }
 
+  /// Out of every list, scan, score and alert. A built-in one is only put away, one of your own is deleted; both can come back.
   Future<void> remove(Map<String, dynamic> f) async {
+    final own = f['custom'] == true;
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text('Delete "${f['title']}"?'),
-        content: const Text('Its past hits stay in the old scans; it will not run again.'),
+        title: Text('${own ? 'Delete' : 'Remove'} "${f['title']}"?'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Text([
+            'It goes out of the lists, the scans, the Top 10 score and the alerts. Scans you made before still show what it found.',
+            if (f['last_of'] != null) 'It is the last screener of "${f['last_of']}": the Top 10 will not look at that any more.',
+            'You can bring it back at any time under "Removed screeners".',
+          ].join('\n\n')),
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep it')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Delete')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(own ? 'Delete' : 'Remove')),
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !mounted) return;
+    final d = await _post('remove', {'id': f['id']});
+    if (d == null || !mounted) return;
+    final bar = ScaffoldMessenger.of(context);
+    bar.clearSnackBars();
+    bar.showSnackBar(SnackBar(
+      content: Text(['"${f['title']}" is ${own ? 'deleted' : 'removed'}.', if ('${d['text'] ?? ''}'.isNotEmpty) '${d['text']}'].join(' ')),
+      duration: const Duration(seconds: 10),
+      persist: false,
+      action: SnackBarAction(label: 'Undo', onPressed: () => _post('bring_back', {'id': f['id']})),
+    ));
+  }
+
+  /// One change to the list, then the list as it is now. Null when the engine refused it (said on screen).
+  Future<Map<String, dynamic>?> _post(String what, Map<String, dynamic> body) async {
     try {
-      await app.engine.post('/api/ps/screeners/delete', {'id': f['id']});
-      await load();
+      final d = await app.engine.post('/api/ps/screeners/$what', body);
+      app.scansDone.value++;                  // the scans and this list read again
+      await app.refresh();
+      return d;
     } on ApiError catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      return null;
     }
   }
+
+  Future<void> showRemoved() => showDialog<void>(
+        context: context,
+        builder: (c) => StatefulBuilder(
+          builder: (c, again) {
+            Future<void> back(Map<String, dynamic> body) async {
+              final d = await _post('bring_back', body);
+              if (d == null) return;
+              await load();
+              if (!c.mounted) return;
+              removed.isEmpty ? Navigator.pop(c) : again(() {});
+            }
+
+            return AlertDialog(
+              title: const Text('Removed screeners'),
+              content: SizedBox(
+                width: 520,
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final f in removed)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(f['custom'] == true ? '${f['title']}' : '#${f['id']} ${f['title']}'),
+                        subtitle: Text('${f['timeframe']} · ${f['scan'] == 'eod' ? 'end of day' : 'intraday'}${f['custom'] == true ? ' · yours, deleted' : ''}'),
+                        trailing: OutlinedButton(key: Key('back-${f['id']}'), onPressed: () => back({'id': f['id']}), child: const Text('Bring back')),
+                      ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(onPressed: () => back({'all': true}), child: const Text('Bring all back')),
+                FilledButton(onPressed: () => Navigator.pop(c), child: const Text('Close')),
+              ],
+            );
+          },
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -125,8 +190,12 @@ class _FiltersScreenState extends State<FiltersScreen> {
           info: filters.isEmpty
               ? null
               : '$on of ${filters.length} switched on. The Panchasutra screeners from Chartink, as the rules this app checks'
-                    '${mine > 0 ? ', and $mine of your own' : ''}. Switch a filter off to leave it out of the scans and the score.',
+                    '${mine > 0 ? ', and $mine of your own' : ''}. Switch a filter off to leave it out of the scans and the score, or remove it.',
           actions: [
+            if (removed.isNotEmpty) ...[
+              OutlinedButton.icon(onPressed: showRemoved, icon: const Icon(Icons.restore, size: 18), label: Text('Removed screeners (${removed.length})')),
+              const SizedBox(width: 8),
+            ],
             FilledButton.icon(onPressed: () => edit(), icon: const Icon(Icons.add, size: 18), label: const Text('Add screener')),
             const SizedBox(width: 8),
             SizedBox(
@@ -152,6 +221,18 @@ class _FiltersScreenState extends State<FiltersScreen> {
         Expanded(
           child: error != null
               ? Message(error!, error: true, onRetry: load)
+              : filters.isEmpty && !loading
+              ? Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      const Text('No screeners are left: every one was removed. The scans have nothing to look for, and the Top 10 and the alerts stay empty.',
+                          textAlign: TextAlign.center),
+                      const SizedBox(height: 12),
+                      if (removed.isNotEmpty) FilledButton(onPressed: showRemoved, child: const Text('Bring screeners back')),
+                    ]),
+                  ),
+                )
               : shown.isEmpty && !loading
               ? const Message('No filter matches that search. Clear the box to see them all.')
               : ScrollArea(
@@ -164,7 +245,7 @@ class _FiltersScreenState extends State<FiltersScreen> {
                       record: record['${shown[i]['id']}'] as Map?,
                       onToggle: (v) => toggle(shown[i], v),
                       onEdit: shown[i]['custom'] == true ? () => edit(id: shown[i]['id'] as int) : null,
-                      onDelete: shown[i]['custom'] == true ? () => remove(shown[i]) : null,
+                      onDelete: () => remove(shown[i]),
                     ),
                   ),
                 ),
@@ -228,11 +309,12 @@ class _TimeframeChoice extends StatelessWidget {
 }
 
 class _FilterCard extends StatelessWidget {
-  const _FilterCard(this.f, {this.record, required this.onToggle, this.onEdit, this.onDelete});
+  const _FilterCard(this.f, {this.record, required this.onToggle, this.onEdit, required this.onDelete});
   final Map<String, dynamic> f;
   final Map? record;
   final ValueChanged<bool> onToggle;
-  final VoidCallback? onEdit, onDelete;
+  final VoidCallback? onEdit;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -280,14 +362,13 @@ class _FilterCard extends StatelessWidget {
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (f['scan'] == 'intraday' && f['custom'] != true) _TimeframeChoice(f),
-          if (onEdit != null)
-            Padding(
+          Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Wrap(
                 spacing: 8,
                 children: [
-                  OutlinedButton.icon(onPressed: onEdit, icon: const Icon(Icons.edit_outlined, size: 16), label: const Text('Edit')),
-                  TextButton.icon(onPressed: onDelete, icon: const Icon(Icons.delete_outline, size: 16), label: const Text('Delete')),
+                  if (onEdit != null) OutlinedButton.icon(onPressed: onEdit, icon: const Icon(Icons.edit_outlined, size: 16), label: const Text('Edit')),
+                  TextButton.icon(onPressed: onDelete, icon: const Icon(Icons.delete_outline, size: 16), label: Text(f['custom'] == true ? 'Delete' : 'Remove this screener')),
                 ],
               ),
             ),

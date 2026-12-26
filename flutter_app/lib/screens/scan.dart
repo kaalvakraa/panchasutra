@@ -310,7 +310,7 @@ class _ScanScreenState extends State<ScanScreen> {
               : data == null
               ? const SizedBox.shrink()
               : s == null
-              ? Message('No ${widget.kind == 'eod' ? 'end-of-day' : 'intraday'} scan yet. Press Run now to start one.')
+              ? Message(data?['none_left'] == true ? _noneLeft : 'No ${widget.kind == 'eod' ? 'end-of-day' : 'intraday'} scan yet. Press Run now to start one.')
               : Padding(
                   padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.sm, Gap.xl, 0),
                   child: DecoratedBox(
@@ -326,7 +326,9 @@ class _ScanScreenState extends State<ScanScreen> {
                           const _ColumnLabels(),
                           Expanded(
                             child: rows.isEmpty
-                                ? Message(q.isNotEmpty
+                                ? Message(groups.isEmpty && data?['none_left'] == true
+                                    ? _noneLeft
+                                    : q.isNotEmpty
                                     ? 'No stock called "$query" in this scan.'
                                     : side != 'all'
                                     ? 'No ${side == 'long' ? 'long' : 'short'} signals in this scan.'
@@ -353,6 +355,9 @@ class _ScanScreenState extends State<ScanScreen> {
       ],
     );
   }
+
+  String get _noneLeft => 'Every ${widget.kind == 'eod' ? 'end-of-day' : 'intraday'} screener was removed, so there is nothing to scan for. '
+      'Bring one back in the 28 filters section, under "Removed screeners", or add your own.';
 
   /// " · next scan 10:25" for intraday while the market is open.
   String _next(BuildContext context) {
@@ -508,7 +513,7 @@ class _GroupHeading extends StatelessWidget {
                   children: [
                     Text('#${f['id']} ${f['title']}', style: t.textTheme.titleSmall),
                     BiasPill(f['bias']),
-                    Text('${f['timeframe'] ?? ''}${f['enabled'] == false ? ' · turned off' : ''}', style: t.textTheme.bodySmall),
+                    Text('${f['timeframe'] ?? ''}${f['enabled'] == false ? ' · turned off' : ''}${f['removed'] == true ? ' · removed since' : ''}', style: t.textTheme.bodySmall),
                   ],
                 ),
               ),
