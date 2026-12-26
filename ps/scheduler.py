@@ -441,7 +441,7 @@ def tick(st, now, log=print, clock=time.time):
             if st.get("deep_due") and LIVE.active():   # the deep history comes from your broker
                 st["deep_due"] = False
                 _bg(_deep_history, u, log)
-    if clock() - st.get("radar_looked", 0.0) > 120 and not SC.RUNNING["eod"]:
+    if clock() - st.setdefault("radar_looked", clock()) > 120 and not SC.RUNNING["eod"]:      # not in the first two minutes: the start has enough to do
         st["radar_looked"] = clock()
         _bg(_radar, log)
         _bg(_nse2000, log)

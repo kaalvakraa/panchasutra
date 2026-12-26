@@ -272,3 +272,14 @@ def test_a_script_of_markers_only_runs_on_a_stock_that_never_had_one(lab):
     sid = lab.save(IND + 'plotshape(close > 105, "Up")')
     row = lab.run(sid)
     assert row["n_failed"] == 0 and row["stocks"] == 3 and row["n_new"] == 1
+
+
+def test_the_scheduler_looks_every_two_minutes_and_not_at_the_start(monkeypatch):
+    from ps import scheduler as SCH
+    began, now = [], dt.datetime(2026, 12, 27, 12, 0, tzinfo=M.IST)                 # a Sunday
+    monkeypatch.setattr(SCH, "_bg", lambda fn, *a, **k: began.append(fn))
+    monkeypatch.setattr(SCH, "missed_evening", lambda now: None)
+    st = {"done": set(), "filled_day": now.date(), "eod_tried": 0.0, "u_day": now.date(), "u": {}, "symbols_day": now.date()}
+    for t in (1000, 1100, 1121, 1200, 1245):
+        SCH.tick(st, now, log=lambda m: None, clock=lambda: t)
+    assert began == [SCH._radar, SCH._nse2000] * 2
