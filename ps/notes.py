@@ -1,32 +1,27 @@
-"""Your trade notes on a stock, and the PDF of the chart with them.
+"""The PDF of a chart with your plan, and the plan of one stock as the first versions kept it.
 
-The stock window keeps, for each stock, your own commentary and the prices of your plan: buy, sell (target) and
-stop loss. They are saved in your data folder as you type and come back the next time you open that stock.
+A stock's plan and commentary are its calls now (ps/calls.py): any number of targets, for the end of day and intraday.
+get() and save() here still answer in the old words, with the first target of the end-of-day call.
 
-Export PDF: the stock window draws the report pages itself (the chart with its indicators and your buy, sell and
-stop lines, then your prices and your commentary, in any language your computer can show) and sends them here as
-pictures; this module puts them into a PDF file in Documents/Panchasutra and opens it. The PDF holds only what
-you wrote and the chart: no system text is added to your commentary."""
+Export PDF: the stock window (web/callpdf.js) draws the report pages itself, in any language your computer can show, and
+sends them as pictures; PdfWriter puts them into a PDF file in Documents/Panchasutra. The PDF holds only what you wrote,
+its numbers and the chart: nothing is added to your commentary."""
 import base64
-import json
+import io
 import os
 import re
+import struct
 import sys
-import threading
 import time
 from pathlib import Path
 
-from sm import market as M
-
 from . import data as D
-from . import files
 
 FILE = D.DIR / "notes.json"
 MAX_TEXT = 20000
 MAX_PAGES = 12
 MAX_PAGE_BYTES = 8 * 1024 * 1024
 SYMBOL = re.compile(r"^[A-Z0-9&_\-^.]{1,30}$")
-_LOCK = threading.Lock()
 
 
 def _clean_symbol(s):
@@ -36,16 +31,14 @@ def _clean_symbol(s):
     return s
 
 
-def _load():
-    d = files.load(FILE, {})
-    return d if isinstance(d, dict) else {}
-
-
 def get(symbol):
+    """A stock's end-of-day call in the words of the first versions (one target): text, side, buy, target, stop."""
+    from . import calls as CALLS
     sym = _clean_symbol(symbol)
-    n = _load().get(sym) or {}
-    return {"symbol": sym, "text": n.get("text", ""), "side": n.get("side", "long"), "buy": n.get("buy"), "target": n.get("target"),
-            "stop": n.get("stop"), "updated": n.get("updated")}
+    c = CALLS.one(sym, "eod") or {}
+    tg = c.get("targets") or []
+    return {"symbol": sym, "text": c.get("note", ""), "side": "short" if c.get("side") == "sell" else "long", "buy": c.get("entry"),
+            "target": tg[0]["price"] if tg else None, "stop": c.get("stop"), "updated": c.get("updated")}
 
 
 def _price(v, what):
@@ -61,25 +54,25 @@ def _price(v, what):
 
 
 def save(body):
+    """The first versions' save: it changes the first target of the end-of-day call and leaves the others alone."""
+    from . import calls as CALLS
     sym = _clean_symbol(body.get("symbol") or body.get("sym"))
     text = str(body.get("text") or "")
     if len(text) > MAX_TEXT:
         raise ValueError(f"notes can be up to {MAX_TEXT} characters")
-    side = body.get("side") if body.get("side") in ("long", "short") else "long"
     buy, target, stop = _price(body.get("buy"), "Buy"), _price(body.get("target"), "Sell (target)"), _price(body.get("stop"), "Stop loss")
+    side = body.get("side") if body.get("side") in ("long", "short") else "long"
+    old = CALLS.one(sym, "eod") or {}
+    rest = [t if old.get("own_shares") else {"price": t["price"]} for t in (old.get("targets") or [])]
+    first = [{**(rest[0] if rest else {}), "price": target}] if target else []
+    CALLS.save({**{k: old[k] for k in ("trail", "after_t1", "qty") if k in old}, "symbol": sym, "kind": "eod", "side": side, "entry": buy, "stop": stop,
+                "targets": first + rest[1:] if first else [], "note": text, "draft": True})
     problem = None
     if buy and target and stop:
         if side == "long" and not (stop < buy < target):
             problem = "for a long trade the stop loss sits below the buy price and the target above it"
         if side == "short" and not (target < buy < stop):
             problem = "for a short trade the stop loss sits above the sell price and the target below it"
-    with _LOCK:
-        d = _load()
-        if not text.strip() and buy is None and target is None and stop is None:
-            d.pop(sym, None)
-        else:
-            d[sym] = {"text": text, "side": side, "buy": buy, "target": target, "stop": stop, "updated": M.now_ist().isoformat(timespec="seconds")}
-        files.write(FILE, json.dumps(d, indent=1, ensure_ascii=False))
     return {"ok": True, **get(sym), "warning": problem}
 
 
@@ -91,17 +84,41 @@ def export_dir():
     return base
 
 
-def _jpeg(data_url):
-    m = re.fullmatch(r"data:image/jpeg;base64,([A-Za-z0-9+/=\s]+)", data_url or "")
+def picture(data_url):
+    """A page picture from the browser, ready for the PDF: (bytes, width, height, how they are packed)."""
+    m = re.fullmatch(r"data:image/(jpeg|png);base64,([A-Za-z0-9+/=\s]+)", data_url if isinstance(data_url, str) else "")
     if not m:
-        raise ValueError("each page must be a JPEG picture")
-    raw = base64.b64decode(m.group(1), validate=False)
+        raise ValueError("each page must be a JPEG or PNG picture")
+    try:
+        raw = base64.b64decode(m[2], validate=False)
+    except ValueError:
+        raise ValueError("a page picture could not be read") from None
     if len(raw) > MAX_PAGE_BYTES:
         raise ValueError("a page picture is too large")
+    if m[1] == "png":
+        return _png(raw)
     if raw[:2] != b"\xff\xd8":
         raise ValueError("a page is not a JPEG picture")
     w, h = _jpeg_size(raw)
-    return raw, w, h
+    return raw, w, h, b"/Filter /DCTDecode"
+
+
+def _png(raw):
+    """A PNG's own compressed rows go into the PDF as they are: no loss, and nothing to unpack here."""
+    if raw[:8] != b"\x89PNG\r\n\x1a\n" or raw[12:16] != b"IHDR":
+        raise ValueError("a page is not a PNG picture")
+    w, h, depth, colour, _, _, laced = struct.unpack(">IIBBBBB", raw[16:29])
+    if (depth, colour, laced) != (8, 2, 0) or not w or not h:
+        raise ValueError("a PNG page must be plain RGB, without see-through parts")
+    i, data = 8, []
+    while i + 8 <= len(raw):
+        n, name = struct.unpack(">I4s", raw[i:i + 8])
+        if name == b"IDAT":
+            data.append(raw[i + 8:i + 8 + n])
+        i += 12 + n
+    if not data:
+        raise ValueError("a page is not a PNG picture")
+    return b"".join(data), w, h, b"/Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns %d >>" % w
 
 
 def _jpeg_size(raw):
@@ -129,40 +146,77 @@ def _pdf_text(s):
     return "<FEFF" + str(s).encode("utf-16-be").hex().upper() + ">"
 
 
+class PdfWriter:
+    """An A4 PDF of page pictures, written to `f` as the pages come: only one of them is in memory at a time."""
+    W, H = 595.28, 841.89
+
+    def __init__(self, f):
+        self.f, self.at, self.offs, self.kids = f, 0, {}, []
+        self.next = 3                                    # 1 is the catalog and 2 the list of pages: both are written last
+        self._put(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+
+    def _put(self, b):
+        self.f.write(b)
+        self.at += len(b)
+
+    def _obj(self, body, i=None):
+        if i is None:
+            i, self.next = self.next, self.next + 1
+        self.offs[i] = self.at
+        self._put(b"%d 0 obj\n" % i + body + b"\nendobj\n")
+        return i
+
+    def page(self, pic, n):
+        """One picture filling a page, its shape kept. n: its place among the pages."""
+        raw, w, h, packed = pic
+        img = self._obj(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8 %s /Length %d >>\nstream\n"
+                        % (w, h, packed, len(raw)) + raw + b"\nendstream")
+        s = min(self.W / w, self.H / h)
+        dw, dh = w * s, h * s
+        content = f"q {dw:.2f} 0 0 {dh:.2f} {(self.W - dw) / 2:.2f} {self.H - dh:.2f} cm /Im Do Q".encode()
+        cid = self._obj(b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")
+        self.kids.append((n, self._obj(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {self.W} {self.H}] /Resources << /XObject << /Im {img} 0 R >> >> "
+                                       f"/Contents {cid} 0 R >>".encode())))
+
+    def finish(self, title="", subject=""):
+        self._obj(f"<< /Type /Pages /Kids [{' '.join(f'{p} 0 R' for _, p in sorted(self.kids))}] /Count {len(self.kids)} >>".encode(), 2)
+        self._obj(b"<< /Type /Catalog /Pages 2 0 R >>", 1)
+        info = self._obj(f"<< /Title {_pdf_text(title)} /Subject {_pdf_text(subject[:2000])} /Producer (Panchasutra) >>".encode())
+        xref, n = self.at, self.next
+        self._put(f"xref\n0 {n}\n0000000000 65535 f \n".encode() + b"".join(f"{self.offs[i]:010d} 00000 n \n".encode() for i in range(1, n))
+                  + f"trailer\n<< /Size {n} /Root 1 0 R /Info {info} 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
+
+
 def build_pdf(pages, title="", subject=""):
     """PDF bytes: one A4 page per picture, the picture filling the page (its shape kept)."""
-    W, H = 595.28, 841.89
-    objs = []
+    f = io.BytesIO()
+    w = PdfWriter(f)
+    for k, p in enumerate(pages):
+        w.page(p, k)
+    w.finish(title, subject)
+    return f.getvalue()
 
-    def add(b):
-        objs.append(b)
-        return len(objs)
-    catalog = add(None)
-    pages_id = add(None)
-    kids = []
-    for k, (raw, w, h) in enumerate(pages):
-        img = add(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n"
-                  % (w, h, len(raw)) + raw + b"\nendstream")
-        s = min(W / w, H / h)
-        dw, dh = w * s, h * s
-        x, y = (W - dw) / 2, H - dh
-        content = f"q {dw:.2f} 0 0 {dh:.2f} {x:.2f} {y:.2f} cm /Im{k} Do Q".encode()
-        cid = add(b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")
-        pid = add(f"<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 {W} {H}] /Resources << /XObject << /Im{k} {img} 0 R >> >> /Contents {cid} 0 R >>".encode())
-        kids.append(pid)
-    objs[catalog - 1] = f"<< /Type /Catalog /Pages {pages_id} 0 R >>".encode()
-    objs[pages_id - 1] = f"<< /Type /Pages /Kids [{' '.join(f'{p} 0 R' for p in kids)}] /Count {len(kids)} >>".encode()
-    info = add(f"<< /Title {_pdf_text(title)} /Subject {_pdf_text(subject[:2000])} /Producer (Panchasutra) >>".encode())
-    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
-    offs = []
-    for i, b in enumerate(objs, 1):
-        offs.append(len(out))
-        out += f"{i} 0 obj\n".encode() + b + b"\nendobj\n"
-    xref = len(out)
-    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
-    out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offs)
-    out += f"trailer\n<< /Size {len(objs) + 1} /Root {catalog} 0 R /Info {info} 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
-    return bytes(out)
+
+def new_path(name, folder=None):
+    """A free file name for a PDF made now, in the folder for exports."""
+    base, folder = f"{re.sub(r'[^A-Za-z0-9_-]', '_', name)}_{time.strftime('%Y-%m-%d_%H%M', time.localtime())}", folder or export_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    path, k = folder / f"{base}.pdf", 1
+    while path.exists():
+        k += 1
+        path = folder / f"{base}_{k}.pdf"
+    return path
+
+
+def show(path):
+    """The PDF you asked for, in your PDF reader."""
+    if not sys.platform.startswith("win"):
+        return False
+    try:
+        os.startfile(str(path))
+        return True
+    except Exception:
+        return False
 
 
 def export_pdf(body):
@@ -172,21 +226,7 @@ def export_pdf(body):
         raise ValueError("there is nothing to put in the PDF")
     if len(pages) > MAX_PAGES:
         raise ValueError(f"a PDF can have up to {MAX_PAGES} pages")
-    pics = [_jpeg(p) for p in pages]
-    note = get(sym)
-    pdf = build_pdf(pics, title=f"{sym} trade note", subject=note.get("text", ""))
-    stamp = time.strftime("%Y-%m-%d_%H%M", time.localtime())
-    path = export_dir() / f"{re.sub(r'[^A-Z0-9_-]', '_', sym)}_{stamp}.pdf"
-    k = 1
-    while path.exists():
-        k += 1
-        path = path.with_name(f"{re.sub(r'[^A-Z0-9_-]', '_', sym)}_{stamp}_{k}.pdf")
-    path.write_bytes(pdf)
-    opened = False
-    if body.get("open", True) and sys.platform.startswith("win"):
-        try:
-            os.startfile(str(path))          # noqa: the PDF you asked for, in your PDF reader
-            opened = True
-        except Exception:
-            pass
-    return {"ok": True, "path": str(path), "pages": len(pics), "opened": opened}
+    pics = [picture(p) for p in pages]
+    path = new_path(sym)
+    path.write_bytes(build_pdf(pics, title=f"{sym} trade note", subject=get(sym).get("text", "")))
+    return {"ok": True, "path": str(path), "pages": len(pics), "opened": show(path) if body.get("open", True) else False}

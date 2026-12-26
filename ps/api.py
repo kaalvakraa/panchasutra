@@ -454,6 +454,9 @@ def get(path, q):
     if path == "/api/ps/screeners":
         from . import userfilters as UF
         return {"screeners": [UF.view(f) for f in UF.load()], "limit": UF.MAX_SCREENERS}
+    if path in ("/api/ps/calls", "/api/ps/calls/pdf"):       # your own levels for a stock, and a PDF of them being made
+        from . import calls as CALLS
+        return CALLS.get(path, q)
     if path == "/api/ps/notes":
         from . import notes as NOTES
         return NOTES.get(q.get("symbol") or q.get("sym") or "")
@@ -562,7 +565,7 @@ def post(path, body):
             raise ValueError("Send confirm: reset to clear every paper trade.")
         PAPER.reset()
         return {"ok": True}
-    if path in ("/api/ps/run", "/api/ps/ai/train", "/api/ps/forecast/train", "/api/ps/pdf", "/api/ps/pine/run", "/api/ps/setups/test"):
+    if path in ("/api/ps/run", "/api/ps/ai/train", "/api/ps/forecast/train", "/api/ps/pdf", "/api/ps/calls/pdf/start", "/api/ps/calls/pdf/page", "/api/ps/pine/run", "/api/ps/setups/test"):
         from . import cpu
         cpu.user_action()                             # you asked for this: the watchdog does not step down meanwhile
     if path == "/api/ps/run":
@@ -703,6 +706,9 @@ def post(path, body):
         return {"ok": True, "started": AI.train_in_background()}
     if path.startswith("/api/ps/screeners/"):
         return _screeners(path, body)
+    if path.startswith("/api/ps/calls/"):
+        from . import calls as CALLS
+        return CALLS.post(path, body)
     if path in ("/api/ps/notes", "/api/ps/pdf"):
         from . import notes as NOTES
         return NOTES.save(body) if path == "/api/ps/notes" else NOTES.export_pdf(body)
