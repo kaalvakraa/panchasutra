@@ -699,7 +699,7 @@ function planLines() {                         // the entry, the stop and every 
   if (!KC.ready) return;
   PLAN.lines.forEach(KC.unline);
   PLAN.lines = [];
-  const p = planVals(), long = p.side !== "sell", add = (v, title, color) => { if (typeof v === "number" && v > 0) PLAN.lines.push(KC.line(v, {color, width: 2, title})); };
+  const p = planVals(), long = p.side !== "sell", drawn = [], add = (v, title, color) => { if (typeof v === "number" && v > 0) { PLAN.lines.push(KC.line(v, {color, width: 2, title, before: drawn.slice()})); drawn.push([v, title]); } };
   add(p.entry, long ? "MY BUY" : "MY SELL", CV("--x-2563eb")); add(p.stop, "MY STOP LOSS", CV("--x-dc2626"));
   p.targets.forEach((t, i) => add(t.price, p.targets.length > 1 ? "MY TARGET " + (i + 1) : "MY TARGET", CV("--x-16a34a")));
 }
