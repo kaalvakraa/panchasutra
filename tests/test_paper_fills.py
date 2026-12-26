@@ -24,6 +24,7 @@ def book(monkeypatch, tmp_path):
     P._STATE["backup_day"] = None
     P._QUOTES.clear()
     P._MARK.clear()
+    P.D.B.path("AAA", "1d").unlink(missing_ok=True)        # another test's candles: this stock has none
     quotes = {}
 
     def q(sym, fetch=False):
