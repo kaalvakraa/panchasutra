@@ -446,7 +446,7 @@ class LevelsEditor extends StatelessWidget {
         const SizedBox(height: Gap.md),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
-            child: _box(levels.value, const {'percent': 'Distance', 'rupees': 'Distance', 'atr': 'Distance', 'step': 'For every gain of', 'candle': 'Candles'}[levels.mode]!,
+            child: _box(levels.value, const {'percent': 'Distance', 'rupees': 'Distance', 'atr': 'Distance', 'step': 'For every', 'candle': 'Candles'}[levels.mode]!,
                 key: const Key('trail-value'),
                 prefix: levels.mode == 'rupees' ? '₹ ' : null,
                 suffix: const {'percent': '%', 'atr': 'ATR', 'step': 'R'}[levels.mode],
@@ -454,7 +454,7 @@ class LevelsEditor extends StatelessWidget {
           ),
           if (levels.mode == 'step') ...[
             const SizedBox(width: Gap.sm),
-            Expanded(child: _box(levels.by, 'Stop moves by', key: const Key('trail-by'), suffix: 'R', typed: () => levels.typed(trail: true))),
+            Expanded(child: _box(levels.by, 'Move by', key: const Key('trail-by'), suffix: 'R', typed: () => levels.typed(trail: true))),
           ],
           const SizedBox(width: Gap.sm),
           Expanded(
