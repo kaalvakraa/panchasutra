@@ -665,6 +665,13 @@ def _sum_up(t, capital=None):
         assert P._left(t) == 0 and sum(p["qty"] for p in parts) == t["qty"]
         assert t["pnl"] == pytest.approx(t["gross_pnl"] - t["costs"]["total"], abs=.006)
         assert t["pnl"] == pytest.approx(sum(p["gross"] for p in parts) - sum(p["costs"]["total"] for p in parts), abs=.01)
+        if t["costs"]["total"]:                              # the entry charged once, each exit as an order of its own
+            entry, out, slack = t["fill_price"] * t["qty"], [p["price"] * p["qty"] for p in parts], .006 * len(parts) + .006
+            legs = (entry, sum(out)) if sgn > 0 else (sum(out), entry)
+            want = COST.charges(t["product"], *legs)
+            for k in ("stt", "stamp", "exchange", "sebi"):
+                assert t["costs"][k] == pytest.approx(want[k], abs=slack), k
+            assert t["costs"]["brokerage"] == pytest.approx(sum(COST.charges(t["product"], x, 0)["brokerage"] for x in [entry, *out]), abs=2 * slack)
         if t["risk"]:
             assert P._result_r(t) == round(t["pnl"] / (t["qty"] * t["risk"]), 2)
     stops = [k for k, p in enumerate(parts) if p["target"] is None]
@@ -728,6 +735,9 @@ def test_many_random_trades_add_up(book, monkeypatch, seed):
                 P._CANDLES.clear()
             own = r.random() < .05
             P.step()
+            if n % 7 == 0:
+                booked = sum(p["pnl"] for x in P._doc()["trades"] for p in x["parts"])
+                assert P.free_capital() == pytest.approx(100000 + booked - t["fill_price"] * P._left(t), abs=.02)
             if t["status"] == "open" and stop is not None:
                 assert sgn * (t["stop"] - stop) >= 0, "a stop loosened by itself"
             new = t["parts"][parts:]
