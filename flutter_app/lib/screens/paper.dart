@@ -1,11 +1,13 @@
 // Paper trading: search any stock, place pretend trades at real prices, and watch the profit or loss move every
 // second. Nothing here ever sends an order to a broker; the trades are kept on this computer.
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../levels.dart';
 import '../presence.dart';
 import '../scroll.dart';
 import '../state.dart';
@@ -115,58 +117,86 @@ class _PaperScreenState extends State<PaperScreen> {
     }
   }
 
+  void details(Map<String, dynamic> tr) => showDialog<void>(
+        context: context,
+        builder: (_) => _Details(tr, app.engine.get('/api/ps/paper/journal', {'trade': '${tr['id']}'}).then(
+            (d) => [for (final e in (d['journal'] as List? ?? const [])) Map<String, dynamic>.from(e as Map)])),
+      );
+
   Future<void> editLevels(Map<String, dynamic> tr) async {
+    final open = tr['status'] == 'open', buy = tr['side'] != 'sell';
     final stop = TextEditingController(text: tr['stop'] is num ? (tr['stop'] as num).toStringAsFixed(2) : '');
-    final target = TextEditingController(text: tr['target'] is num ? (tr['target'] as num).toStringAsFixed(2) : '');
-    final stopWas = stop.text, targetWas = target.text;
-    var trail = tr['trail'] == true;
+    final levels = Levels(
+      targets: tr['targets'] as List? ?? [if (tr['target'] is num) {'price': tr['target'], 'percent': 100}],
+      trail: tr['trail'] ?? false,
+      afterT1: tr['after_t1'] as String?,
+      kind: _kindOf(tr),
+    );
+    final stopWas = stop.text, targetsWas = jsonEncode(levels.targets()), trailWas = jsonEncode(levels.trail()), afterWas = levels.afterT1;
+    final from = ((open ? tr['ltp'] ?? tr['fill_price'] : tr['price'] ?? tr['ltp']) as num?)?.toDouble();
+    final entry = ((open ? tr['fill_price'] : tr['price'] ?? tr['ltp']) as num?)?.toDouble();
     String? problem;
     String n(TextEditingController c) => c.text.replaceAll(',', '').trim();
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => Owns([stop, target], child: AlertDialog(
-        title: Text('Stop and target for ${tr['symbol']}'),
+      builder: (ctx) => Owns([stop, levels], child: AlertDialog(
+        title: Text('Stop and targets for ${tr['symbol']}'),
         content: SizedBox(
-          width: 380,
-          child: StatefulBuilder(builder: (ctx, setDialog) => Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(controller: stop, decoration: const InputDecoration(labelText: 'Stop (empty for none)', prefixText: '₹ ')),
-            const SizedBox(height: Gap.md),
-            TextField(controller: target, decoration: const InputDecoration(labelText: 'Target (empty for none)', prefixText: '₹ ')),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              value: trail,
-              onChanged: (v) => setDialog(() => trail = v),
-              title: const Text('Smart trailing stop'),
-              subtitle: Text(tr['trail_note'] is String ? '${tr['trail_note']}' : 'Moves the stop behind the price as the trade gains, never back'),
+          width: 520,
+          child: StatefulBuilder(builder: (ctx, setDialog) => SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (tr['trail_note'] is String) Padding(padding: const EdgeInsets.only(bottom: Gap.md), child: Text('Trailing stop now: ${tr['trail_note']}', style: Theme.of(ctx).textTheme.bodySmall)),
+            TextField(
+              controller: stop,
+              decoration: const InputDecoration(labelText: 'Stop (empty for none)', prefixText: '₹ ', helperText: 'A stop you loosen stays there until the trade makes a new best price'),
+              onChanged: (_) => setDialog(() {}),
             ),
-            if (problem != null) Text(problem!, style: TextStyle(color: Palette.warn)),
-            Align(
-              alignment: Alignment.centerRight,
-              child: FilledButton(
-                onPressed: () async {
-                  try {
-                    // only what was changed: the box shows the stop of when it was opened, and it may have trailed since
-                    await app.engine.post('/api/ps/paper/modify', {
-                      'id': tr['id'],
-                      if (stop.text != stopWas) 'stop': n(stop),
-                      if (target.text != targetWas) 'target': n(target),
-                      'trail': trail,
-                    });
-                    if (ctx.mounted) Navigator.pop(ctx, true);
-                  } on ApiError catch (e) {
-                    if (ctx.mounted) setDialog(() => problem = e.message);
-                  }
-                },
-                child: const Text('Save'),
-              ),
+            const SizedBox(height: Gap.md),
+            LevelsEditor(
+              levels: levels,
+              buy: buy,
+              entry: entry,
+              stop: Levels.number(stop.text),
+              risk: (tr['first_risk'] as num?)?.toDouble(),
+              qty: (tr['qty'] as num?)?.toInt() ?? 0,
+              left: (tr['left'] as num?)?.toInt(),
+            ),
+          ]))),
+        ),
+        actions: [
+          StatefulBuilder(builder: (ctx, setActions) => Row(children: [
+            Expanded(child: problem == null ? const SizedBox.shrink() : Text(problem!, key: const Key('levels-problem'), style: TextStyle(color: Palette.warn))),
+            const SizedBox(width: Gap.sm),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            const SizedBox(width: Gap.sm),
+            FilledButton(
+              onPressed: () async {
+                final targets = jsonEncode(levels.targets()) != targetsWas;
+                final s = Levels.number(stop.text);
+                // targets that were not touched are not checked again: the price may stand anywhere by now
+                final wrong = levels.problem(buy: buy, entry: targets ? from : null, stop: stop.text.trim().isEmpty ? null : s ?? 0, from: open ? 'the price now' : 'the entry');
+                if (wrong != null) return setActions(() => problem = wrong);
+                try {
+                  // only what was changed: the box shows the levels of when it was opened, and the stop may have trailed since
+                  await app.engine.post('/api/ps/paper/modify', {
+                    'id': tr['id'],
+                    if (stop.text != stopWas) 'stop': n(stop),
+                    if (targets) ...{'targets': levels.targets(), 'filled': levels.filled},
+                    if (jsonEncode(levels.trail()) != trailWas) 'trail': levels.trail(),
+                    if (levels.afterT1 != afterWas) 'after_t1': levels.afterT1,
+                  });
+                  if (ctx.mounted) Navigator.pop(ctx, true);
+                } on ApiError catch (e) {
+                  if (ctx.mounted) setActions(() => problem = e.message);
+                }
+              },
+              child: const Text('Save'),
             ),
           ])),
-        ),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel'))],
+        ],
       )),
     );
     if (ok != true || !mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved the stop and target for ${tr['symbol']}.')));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved the stop and targets for ${tr['symbol']}.')));
     load();
   }
 
@@ -220,7 +250,8 @@ class _PaperScreenState extends State<PaperScreen> {
       ScreenHeader(
         title: 'Paper trading',
         icon: Icons.science,
-        info: 'Pretend trades at real prices; nothing is sent to your broker. ${feed['text'] ?? ''}',
+        info: 'Pretend trades at real prices; nothing is sent to your broker. Stops, targets and trailing stops are watched only while the app is open '
+            'and gets live prices; for days it was closed, a delivery trade is checked later on that day\'s candle. ${feed['text'] ?? ''}',
         actions: [
           if (market.isNotEmpty) Pill(market == 'open' ? 'market open' : 'market $market', color: market == 'open' ? Palette.bull : null),
           OutlinedButton.icon(onPressed: d == null ? null : editSettings, icon: const Icon(Icons.tune, size: 18), label: const Text('Capital and risk')),
@@ -272,6 +303,7 @@ class _PaperScreenState extends State<PaperScreen> {
                       head: const ['STOCK', 'QTY', 'ENTRY', 'PRICE NOW', 'P/L AFTER CHARGES', 'STOP', 'TARGET', ''],
                       widths: const [210, 70, 100, 150, 170, 90, 90, 0],
                       rows: [for (final tr in open) _openRow(t, tr)],
+                      onTap: (i) => details(open[i]),
                     ),
                   if (pending.isNotEmpty) ...[
                     const SectionLabel('Waiting orders'),
@@ -287,6 +319,7 @@ class _PaperScreenState extends State<PaperScreen> {
                       head: const ['STOCK', 'QTY', 'ENTRY', 'EXIT', 'P/L AFTER CHARGES', 'WHY IT ENDED', '', ''],
                       widths: const [210, 70, 100, 150, 170, 380, 1, 1],
                       rows: [for (final tr in (showAllHistory ? history : history.take(15))) _doneRow(t, tr)],
+                      onTap: (i) => details(history[i]),
                     ),
                     if (history.length > 15)
                       Align(
@@ -330,25 +363,44 @@ class _PaperScreenState extends State<PaperScreen> {
         Flexible(child: SourceDot.of(tr, label: true)),
       ]);
 
+  /// The next target, and which one it is when there are several.
+  Widget _nextTarget(ThemeData t, Map<String, dynamic> tr) {
+    final n = tr['next_target'] as Map?;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Text(fmtNum(tr['target']), style: TextStyle(color: Palette.bull, fontFeatures: tabular)),
+      if (n != null && (n['of'] as num) > 1) Text('T${n['n']} of ${n['of']}', style: t.textTheme.bodySmall),
+    ]);
+  }
+
+  Widget _stop(ThemeData t, Map<String, dynamic> tr) {
+    final on = trailShort(tr['trail']) != 'off';
+    return Tooltip(
+      message: on ? [tr['trail_words'] ?? trailWords(tr['trail'], kind: _kindOf(tr)), if (tr['trail_note'] != null) '${tr['trail_note']}'].join('\n') : 'Fixed stop',
+      child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (on) ...[Icon(Icons.trending_up, size: 14, color: Palette.text2), const SizedBox(width: 4)],
+        Text(fmtNum(tr['stop']), style: TextStyle(color: Palette.bear, fontFeatures: tabular)),
+      ])),
+    );
+  }
+
+  static bool _partly(Map<String, dynamic> tr) => tr['left'] is num && tr['left'] != tr['qty'];
+
   List<Widget> _openRow(ThemeData t, Map<String, dynamic> tr) => [
         _stock(t, tr),
-        Text('${tr['qty']}', style: const TextStyle(fontFeatures: tabular)),
+        Text(_partly(tr) ? '${tr['left']} of ${tr['qty']}' : '${tr['qty']}', style: const TextStyle(fontFeatures: tabular)),
         Text(fmtNum(tr['fill_price']), style: const TextStyle(fontFeatures: tabular)),
         _live(t, tr),
         Tooltip(
           message: 'If you closed now: ₹${fmtNum(tr['gross_pnl'])} on the price, less about ₹${fmtNum(tr['costs_est'] ?? 0)} in charges and slippage',
-          child: Pnl(tr['pnl'] as num?, pct: tr['pnl_pct'] as num?),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Pnl(tr['pnl'] as num?, pct: tr['pnl_pct'] as num?),
+            if (_partly(tr)) Text('booked ${fmtInr(tr['booked'])}', style: t.textTheme.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ]),
         ),
-        Tooltip(
-          message: tr['trail'] == true ? '${tr['trail_note'] ?? 'Smart trailing stop: on'}' : 'Fixed stop',
-          child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (tr['trail'] == true) ...[Icon(Icons.trending_up, size: 14, color: Palette.text2), const SizedBox(width: 4)],
-            Text(fmtNum(tr['stop']), style: TextStyle(color: Palette.bear, fontFeatures: tabular)),
-          ])),
-        ),
-        Text(fmtNum(tr['target']), style: TextStyle(color: Palette.bull, fontFeatures: tabular)),
+        _stop(t, tr),
+        _nextTarget(t, tr),
         Wrap(alignment: WrapAlignment.end, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          IconButton(tooltip: 'Change stop or target', onPressed: () => editLevels(tr), icon: const Icon(Icons.edit_outlined, size: 18)),
+          IconButton(tooltip: 'Change stop, targets or trailing', onPressed: () => editLevels(tr), icon: const Icon(Icons.edit_outlined, size: 18)),
           OutlinedButton(
             onPressed: () => act('/api/ps/paper/close', {'id': tr['id']}, 'Closed ${tr['symbol']} at the current price.'),
             child: const Text('Close'),
@@ -368,16 +420,10 @@ class _PaperScreenState extends State<PaperScreen> {
               )
             : Text(tr['away_pct'] == null ? '' : '${fmtNum((tr['away_pct'] as num).abs())}% ${(tr['away_pct'] as num) >= 0 ? 'above' : 'below'}',
                 style: t.textTheme.bodySmall),
-        Tooltip(
-          message: tr['trail'] == true ? '${tr['trail_note'] ?? 'Smart trailing stop: on'}' : 'Fixed stop',
-          child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (tr['trail'] == true) ...[Icon(Icons.trending_up, size: 14, color: Palette.text2), const SizedBox(width: 4)],
-            Text(fmtNum(tr['stop']), style: TextStyle(color: Palette.bear, fontFeatures: tabular)),
-          ])),
-        ),
-        Text(fmtNum(tr['target']), style: TextStyle(color: Palette.bull, fontFeatures: tabular)),
+        _stop(t, tr),
+        _nextTarget(t, tr),
         Wrap(alignment: WrapAlignment.end, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          IconButton(tooltip: 'Change stop or target', onPressed: () => editLevels(tr), icon: const Icon(Icons.edit_outlined, size: 18)),
+          IconButton(tooltip: 'Change stop, targets or trailing', onPressed: () => editLevels(tr), icon: const Icon(Icons.edit_outlined, size: 18)),
           OutlinedButton(onPressed: () => act('/api/ps/paper/cancel', {'id': tr['id']}, 'Cancelled the order for ${tr['symbol']}.'), child: const Text('Cancel')),
         ]),
       ];
@@ -396,7 +442,10 @@ class _PaperScreenState extends State<PaperScreen> {
               )
             : const SizedBox.shrink(),
         Text([
-          if ('${tr['exit_reason'] ?? tr['note'] ?? ''}'.isNotEmpty) '${tr['exit_reason'] ?? tr['note']}',
+          if ((tr['parts'] as List? ?? const []).length > 1)
+            [for (final p in tr['parts'] as List) '${(p as Map)['why']}'].join(', then ')
+          else if ('${tr['exit_reason'] ?? tr['note'] ?? ''}'.isNotEmpty) '${tr['exit_reason'] ?? tr['note']}',
+          if (tr['r'] is num) _r(tr['r'] as num),
           if (tr['exit_time'] != null) fmtWhen('${tr['exit_time']}'.substring(0, 16)),
         ].join(' · '),
             style: t.textTheme.bodySmall, maxLines: 2),
@@ -439,9 +488,110 @@ class _Empty extends StatelessWidget {
       );
 }
 
+String _r(num r) => '${r > 0 ? '+' : (r < 0 ? '−' : '')}${r.abs().toStringAsFixed(1)}R';
+
+String _kindOf(Map tr) => tr['product'] == 'intraday' ? 'intraday' : 'eod';
+
+/// Everything about one trade: its targets, the parts sold, where the stop stands, and its journal.
+class _Details extends StatelessWidget {
+  const _Details(this.tr, this.journal);
+  final Map<String, dynamic> tr;
+  final Future<List<Map<String, dynamic>>> journal;
+
+  static String _line(Map<String, dynamic> e) {
+    final px = e['price'] is num ? ' at ₹${fmtNum(e['price'])}' : '';
+    final was = e['was'] is num ? ' (it was ₹${fmtNum(e['was'])})' : '';
+    return switch ('${e['kind']}') {
+      'order' => 'Order placed',
+      'filled' => 'Filled$px',
+      'part closed' => '${e['qty']} shares out$px, ${e['reason']}; ${e['left']} left',
+      'closed' => 'Closed$px, ${e['reason']}',
+      'trailed' => 'The trailing stop moved to ₹${fmtNum(e['stop'])}$was',
+      'stop moved' => 'The stop moved to ₹${fmtNum(e['stop'])}$was, because ${e['why']}',
+      'changed' => 'You changed ${[
+          if (e.containsKey('stop')) 'the stop to ${e['stop'] == null ? 'none' : '₹${fmtNum(e['stop'])}'}',
+          if (e.containsKey('targets') || e.containsKey('target')) 'the targets',
+          if (e.containsKey('price')) 'the entry price',
+          if (e.containsKey('trail')) 'the trailing stop',
+          if (e.containsKey('after_t1')) 'what the stop does after target 1',
+        ].join(', ')}',
+      'missed days' => 'Checked for the time the app was closed, ${fmtWhen('${e['first']}')}${e['first'] == e['last'] ? '' : ' to ${fmtWhen('${e['last']}')}'}',
+      'split' => 'Split or bonus: ${e['was']} shares became ${e['qty']}',
+      'cancelled' => 'Cancelled',
+      _ => '${e['kind']}',
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final small = t.textTheme.bodySmall;
+    final open = tr['status'] == 'open', buy = tr['side'] != 'sell';
+    final parts = [for (final p in (tr['parts'] as List? ?? const [])) p as Map];
+    final targets = [for (final g in (tr['targets'] as List? ?? const [])) g as Map];
+    return AlertDialog(
+      title: Text('${buy ? 'Buy' : 'Sell'} ${tr['qty']} ${tr['symbol']}'),
+      content: SizedBox(
+        width: 560,
+        child: SingleChildScrollView(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Wrap(spacing: Gap.sm, runSpacing: Gap.sm, children: [
+              Stat('Entry', '₹${fmtNum(tr['fill_price'])}'),
+              if (open) Stat('Shares left', '${tr['left'] ?? tr['qty']} of ${tr['qty']}'),
+              if (open && parts.isNotEmpty) Stat('Booked', fmtInr(tr['booked']), color: (tr['booked'] as num? ?? 0) >= 0 ? Palette.bull : Palette.bear),
+              Stat(open ? 'Whole trade now' : 'Result', fmtInr(open ? tr['total_pnl'] ?? tr['pnl'] : tr['pnl']),
+                  color: ((open ? tr['total_pnl'] ?? tr['pnl'] : tr['pnl']) as num? ?? 0) >= 0 ? Palette.bull : Palette.bear),
+              if (tr['r'] is num) Stat('In R', _r(tr['r'] as num)),
+            ]),
+            const SizedBox(height: Gap.xs),
+            Text('After charges.${tr['r'] is num ? ' 1R is the ₹${fmtNum(tr['first_risk'])} a share first at risk.' : ''}', style: small),
+            if (targets.isNotEmpty) const SectionLabel('Targets'),
+            for (final (i, g) in targets.indexed)
+              Text('Target ${i + 1}: ₹${fmtNum(g['price'])}, ${g['qty']} share${g['qty'] == 1 ? '' : 's'}'
+                  '${g['done'] == true ? (g['qty'] == 0 ? ', passed' : ', hit') : (g['qty'] == 0 ? ': too few shares to sell a part here' : '')}'),
+            if (parts.isNotEmpty) const SectionLabel('Parts closed'),
+            for (final p in parts) ...[
+              Wrap(spacing: Gap.sm, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                Text('${p['qty']} at ₹${fmtNum(p['price'])}, ${p['why']}'),
+                Pnl(p['pnl'] as num?),
+                Text(fmtWhen('${p['time']}'.substring(0, 16)), style: small),
+              ]),
+              if (p['note'] != null) Text('${p['note']}', style: small),
+            ],
+            if (open) ...[
+              const SectionLabel('Stop'),
+              Text(tr['stop'] is num ? '₹${fmtNum(tr['stop'])}. ${tr['trail_words'] ?? trailWords(tr['trail'], kind: _kindOf(tr))}.' : 'No stop. ${tr['trail_words'] ?? ''}'),
+              if (tr['trail_note'] != null) Text('Now: ${tr['trail_note']}', style: small),
+              if (trailShort(tr['trail']) != 'off') Text('Trailing works only while the app is open and gets live prices.', style: small),
+            ],
+            const SectionLabel('What happened'),
+            FutureBuilder(
+              future: journal,
+              builder: (_, s) => s.hasError
+                  ? Text('The journal could not be read.', style: small)
+                  : s.data == null
+                      ? const LinearProgressIndicator(minHeight: 2)
+                      : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          for (final e in s.data!) ...[
+                            Text('${fmtWhen('${e['time']}'.substring(0, 16))}: ${_line(e)}', style: small),
+                            if (e['note'] != null) Text('   ${e['note']}', style: small),
+                          ],
+                        ]),
+            ),
+          ]),
+        ),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Done'))],
+    );
+  }
+}
+
 /// A simple table in a card: a header line and rows of cells; widths are each column's share (0 means 200).
 class _Table extends StatelessWidget {
-  const _Table({required this.head, required this.widths, required this.rows});
+  const _Table({required this.head, required this.widths, required this.rows, this.onTap});
+
+  /// A click on a row (its number), outside its buttons.
+  final ValueChanged<int>? onTap;
   final List<String> head;
   final List<double> widths;
   final List<List<Widget>> rows;
@@ -466,10 +616,16 @@ class _Table extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: Column(children: [
         Container(color: Palette.card2, child: _line([for (final h in head) Text(h, style: st)])),
-        for (final r in rows)
+        for (final (i, r) in rows.indexed)
           DecoratedBox(
             decoration: BoxDecoration(border: Border(top: BorderSide(color: Palette.line))),
-            child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 52), child: _line(r)),
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                onTap: onTap == null ? null : () => onTap!(i),
+                child: ConstrainedBox(constraints: const BoxConstraints(minHeight: 52), child: _line(r)),
+              ),
+            ),
           ),
       ]),
     );
@@ -545,7 +701,8 @@ Future<Map<String, dynamic>?> paperMoneyDialog(BuildContext context, Engine engi
   final cutoff = TextEditingController(text: '${s['intraday_cutoff'] ?? '15:15'}');
   var costs = s['costs'] != false;
   var slip = '${s['slippage'] ?? 'auto'}' != 'off';
-  var trail = '${s['trail'] ?? 'smart'}' != 'off';
+  final day = Levels(trail: s['trail_intraday'] ?? s['trail'] ?? 'smart', afterT1: s['after_t1'] as String?, kind: 'intraday');
+  final keep = Levels(trail: s['trail_delivery'] ?? s['trail'] ?? 'smart');
   Map<String, dynamic> body() => {
         'capital': cap.text.replaceAll(',', '').trim(),
         'risk_pct': risk.text.trim(),
@@ -553,11 +710,13 @@ Future<Map<String, dynamic>?> paperMoneyDialog(BuildContext context, Engine engi
         'intraday_cutoff': cutoff.text.trim(),
         'costs': costs,
         'slippage': slip ? 'auto' : 'off',
-        'trail': trail ? 'smart' : 'off',
+        'trail_intraday': day.trail(),
+        'trail_delivery': keep.trail(),
+        'after_t1': day.afterT1,
       };
   return showDialog<Map<String, dynamic>>(
     context: context,
-    builder: (ctx) => Owns([cap, risk, maxPos, cutoff], child: StatefulBuilder(builder: (ctx, setDialog) => AlertDialog(
+    builder: (ctx) => Owns([cap, risk, maxPos, cutoff, day, keep], child: StatefulBuilder(builder: (ctx, setDialog) => AlertDialog(
       title: const Text('Paper trading money'),
       content: SizedBox(
         width: 440,
@@ -594,13 +753,12 @@ Future<Map<String, dynamic>?> paperMoneyDialog(BuildContext context, Engine engi
               title: const Text('Allow for slippage'),
               subtitle: const Text('Market orders and stops fill a little worse, more on thinly traded stocks'),
             ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              value: trail,
-              onChanged: (v) => setDialog(() => trail = v),
-              title: const Text('Smart trailing stop on new trades'),
-              subtitle: const Text('Moves the stop behind the price as the trade gains, never back. Each ticket can change it'),
-            ),
+            const SizedBox(height: Gap.sm),
+            Text('What a new trade starts with. Each ticket can change it.', style: Theme.of(ctx).textTheme.bodySmall),
+            const SizedBox(height: Gap.md),
+            LevelsEditor(levels: day, buy: true, showTargets: false, showNote: false, trailLabel: 'Trailing stop, new intraday trades'),
+            const SizedBox(height: Gap.md),
+            LevelsEditor(levels: keep, buy: true, showTargets: false, showAfter: false, trailLabel: 'Trailing stop, new delivery trades'),
           ]),
         ),
       ),
@@ -609,6 +767,8 @@ Future<Map<String, dynamic>?> paperMoneyDialog(BuildContext context, Engine engi
         TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
         FilledButton(
           onPressed: () async {
+            final wrong = day.problem(buy: true, stop: 1) ?? keep.problem(buy: true, stop: 1);
+            if (wrong != null) return setDialog(() => problem = wrong);
             final b = body();
             try {
               await engine.post('/api/ps/paper/settings', b);

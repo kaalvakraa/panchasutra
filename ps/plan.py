@@ -153,7 +153,8 @@ def _bars(sym, tf):
         return None
     h, l, c = (df[k].to_numpy(dtype=float)[-120:] for k in ("high", "low", "close"))
     out = {"high": float(h[-1]), "low": float(l[-1]), "close": float(c[-1]), "atr": _atr(h, l, c),
-           "bar": str(df.index[-1])[:16]}
+           "bar": str(df.index[-1])[:16],
+           "highs": h[-50:].copy(), "lows": l[-50:].copy()}          # for a stop that follows the last candles (ps/levels.py)
     with _LOCK:
         _CACHE[key] = out
         while len(_CACHE) > _CACHE_MAX:

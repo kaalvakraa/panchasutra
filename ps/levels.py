@@ -48,17 +48,19 @@ def split(n):
     return base
 
 
-def targets(raw, sgn, entry, stop=None):
-    """The targets as saved: checked, in order, with a percent each. sgn 1 long, -1 short. Raises ValueError naming the box."""
+def targets(raw, sgn, entry, stop=None, first=1, used=0.0, ref="the entry"):
+    """The targets as saved: checked, in order, with a percent each. sgn 1 long, -1 short. Raises ValueError naming the box.
+    For a trade with targets already hit: `first` is the number of the first one here, `used` the percent already sold, and
+    `entry` the price they are measured from now, called `ref`."""
     rows = [t for t in (raw or []) if t not in (None, "") and not (isinstance(t, dict) and t.get("price") in (None, ""))]
-    if len(rows) > MAX_TARGETS:
+    if len(rows) + first - 1 > MAX_TARGETS:
         raise ValueError(f"At most {MAX_TARGETS} targets.")
     out, last = [], entry
-    for i, t in enumerate(rows, 1):
+    for i, t in enumerate(rows, first):
         d = t if isinstance(t, dict) else {"price": t}
         px = round(_num(d.get("price"), f"Target {i}"), 2)
         if last is not None and sgn * (px - last) <= 0:
-            than = "the entry" if i == 1 else f"target {i - 1}"
+            than = ref if i == first else f"target {i - 1}"
             raise ValueError(f"Target {i} must be {'above' if sgn > 0 else 'below'} {than} ({last:g}).")
         pct = d.get("percent")
         out.append({"price": px, "percent": None if pct in (None, "") else round(_num(pct, f"Target {i}'s share"), 2)})
@@ -67,8 +69,9 @@ def targets(raw, sgn, entry, stop=None):
         if any(t["percent"] is not None for t in out):
             raise ValueError("Give every target a share in percent, or none of them.")
         for t, p in zip(out, split(len(out))):
-            t["percent"] = float(p)
-    total = sum(t["percent"] for t in out)
+            t["percent"] = round(p * (100 - used) / 100, 2) if used else float(p)
+        out[0]["percent"] = round(out[0]["percent"] + 100 - used - sum(t["percent"] for t in out), 2)
+    total = used + sum(t["percent"] for t in out)
     if total > 100.01:
         raise ValueError(f"The targets' shares add up to {total:g}%: at most 100%.")
     if out and total < 99.99 and stop is None:
@@ -171,6 +174,11 @@ def away(price, sgn):
     return round((math.floor(n + 1e-9) if sgn > 0 else math.ceil(n - 1e-9)) * st, 2)
 
 
+def even(entry, sgn, cost):
+    """The entry plus what the trade costs, rounded so that a stop there really covers it (long up, short down)."""
+    return away(entry * (1 + sgn * cost), -sgn)
+
+
 def started(cfg, sgn, entry, risk, best, t1_done=False):
     s = cfg.get("start", "now")
     if s == "t1":
@@ -189,7 +197,10 @@ def move(cfg, sgn, entry, risk, stop, best, atr=None, cost=0.0, t1_done=False, e
         return stop
     if m == "smart":
         new = SMART.move(sgn, entry, risk, stop, best, atr, cost)
-        return stop if new is None or new == stop else tighter(sgn, stop, away(new, sgn))
+        if new is None or new == stop:
+            return stop
+        ev = even(entry, sgn, cost)
+        return tighter(sgn, stop, tighter(sgn, away(new, sgn), ev)) if sgn * (best - ev) > 0 else stop
     if not started(cfg, sgn, entry, risk, best, t1_done):
         return stop
     v = cfg["value"]
@@ -218,12 +229,11 @@ def after_target(choice, sgn, entry, risk, stop, tg, filled, cost=0.0):
     is at least 1R away; "step": to the target before the last filled one (after target 1: the entry plus costs)."""
     if choice == "leave" or filled < 1 or not tg:
         return stop
-    even = entry * (1 + sgn * cost)
     if choice == "step" and filled >= 2:
         return tighter(sgn, stop, away(tg[filled - 2]["price"], sgn))
     if not risk or sgn * (tg[0]["price"] - entry) < risk - 1e-9:
         return stop
-    return tighter(sgn, stop, away(even, sgn))
+    return tighter(sgn, stop, even(entry, sgn, cost))
 
 
 def words(cfg, kind="eod"):

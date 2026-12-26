@@ -232,7 +232,7 @@ void main() {
   });
 
   testWidgets('the ticket says what the plan says of its candle, and Sell brings the sell levels', (t) async {
-    final sell = {...plan, 'side': 'sell', 'entry': 4050.0, 'stop': 4100.0, 'target1': 3975.0};
+    final sell = {...plan, 'side': 'sell', 'entry': 4050.0, 'stop': 4100.0, 'target1': 3975.0, 'target2': 3900.0};
     await pump(t, (r) async {
       if (r.url.path == '/api/ps/scan') {
         final d = scan('intraday');
@@ -253,22 +253,162 @@ void main() {
     await t.pump(const Duration(seconds: 1));
     await t.pump(const Duration(seconds: 1));
     String box(String l) => (t.widget(find.widgetWithText(TextField, l)) as TextField).controller!.text;
-    expect((box('Entry price'), box('Stop loss (exit if wrong)'), box('Target T1 (exit with profit)')), ('4050.00', '4100.00', '3975.00'));
+    expect((box('Entry price'), box('Stop loss (exit if wrong)'), box('Target 1')), ('4050.00', '4100.00', '3975.00'));
     expect(find.byKey(const Key('ticket-problem')), findsNothing);
   });
 
   testWidgets('changing the target leaves a stop that has trailed since alone', (t) async {
     final base = fixture('ps_paper');
-    final tr = {...((base['open'] as List).first as Map), 'id': 7, 'symbol': 'TCS', 'side': 'buy', 'fill_price': 102.0, 'stop': 100.0, 'target': 120.0, 'trail': true};
+    final tr = {...((base['open'] as List).first as Map), 'id': 7, 'symbol': 'TCS', 'side': 'buy', 'fill_price': 102.0, 'ltp': 103.0, 'stop': 100.0, 'target': 120.0, 'trail': true};
     final (_, fake) = await pump(t, (r) async => r.url.path == '/api/ps/paper' ? answer({...base, 'open': [tr], 'pending': [], 'history': []}) : null);
     await go(t, 'Paper trading');
-    await t.tap(find.byTooltip('Change stop or target').first);
+    await t.tap(find.byTooltip('Change stop, targets or trailing').first);
     await t.pump();
     await t.pump(const Duration(milliseconds: 500));
-    await t.enterText(find.widgetWithText(TextField, 'Target (empty for none)'), '125');
+    await t.enterText(find.widgetWithText(TextField, 'Target 1'), '125');
     await t.tap(find.text('Save'));
     await t.pump(const Duration(seconds: 1));
-    expect(fake.posts['/api/ps/paper/modify'], {'id': 7, 'target': '125', 'trail': true});
+    expect(fake.posts['/api/ps/paper/modify'], {'id': 7, 'targets': [{'price': 125.0, 'percent': 100.0}], 'filled': 0});
+    await t.pump(const Duration(seconds: 6));
+  });
+
+  Map<String, dynamic> partly() => {
+        'id': 7, 'symbol': 'TCS', 'side': 'buy', 'qty': 10, 'left': 6, 'product': 'delivery', 'status': 'open', 'source': 'manual', 'origin': '',
+        'fill_price': 100.0, 'ltp': 112.0, 'src': 'live', 'stop': 100.3, 'target': 120.0, 'first_risk': 5.0, 'r': 2.2, 'booked': 38.0, 'pnl': 70.0, 'total_pnl': 108.0,
+        'pnl_pct': 12.0, 'gross_pnl': 72.0, 'costs_est': 2.0, 'after_t1': 'entry', 'trail': {'mode': 'percent', 'value': 6.0, 'start': 'r', 'start_r': 1.5},
+        'trail_words': 'Trails 6% behind the best price, after +1.5R', 'trail_note': 'waits for +1.5R (107.50) before it moves',
+        'next_target': {'n': 2, 'of': 3, 'price': 120.0, 'qty': 3},
+        'targets': [{'price': 110.0, 'percent': 40, 'qty': 4, 'done': true}, {'price': 120.0, 'percent': 30, 'qty': 3}, {'price': 130.0, 'percent': 30, 'qty': 3}],
+        'parts': [{'qty': 4, 'price': 110.0, 'time': '2026-12-15 11:05:00', 'why': 'target 1 hit', 'target': 1, 'pnl': 38.0, 'costs': {'total': 2.0},
+                   'note': 'The app was closed: worked out later from the candle of 2026-12-15, the stop first.'}],
+      };
+
+  testWidgets('a trade with parts sold: the next target, what is left, the details and its journal, also in a small window', (t) async {
+    final (_, fake) = await pump(t, (r) async {
+      if (r.url.path == '/api/ps/paper') return answer({...fixture('ps_paper'), 'open': [partly()], 'pending': [], 'history': []});
+      if (r.url.path != '/api/ps/paper/journal') return null;
+      expect(r.url.queryParameters['trade'], '7');
+      return answer({'journal': [
+        {'kind': 'stop moved', 'time': '2026-12-15 11:05:00', 'stop': 100.3, 'was': 95.0, 'why': 'target 1 was hit'},
+        {'kind': 'missed days', 'time': '2026-12-15 11:05:00', 'first': '2026-12-14', 'last': '2026-12-14', 'note': 'Prices of these days are missing.'},
+        {'kind': 'something new', 'time': '2026-12-15 11:05:00'},
+      ]});
+    });
+    for (final size in [const Size(1500, 1000), const Size(880, 480)]) {
+      t.view.physicalSize = size;
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('Paper trading').first);
+      await go(t, 'Paper trading');
+      await t.scrollUntilVisible(find.text('T2 of 3'), 100, scrollable: find.descendant(of: find.byType(ListView).last, matching: find.byType(Scrollable)).first);
+      expect(find.text('6 of 10'), findsOneWidget);
+      expect(find.textContaining('booked ₹38'), findsOneWidget);
+      await t.ensureVisible(find.text('T2 of 3'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('T2 of 3'));
+      await t.pumpAndSettle();
+      expect(find.text('+2.2R'), findsOneWidget);
+      expect(find.textContaining('4 at ₹110.00, target 1 hit'), findsOneWidget);
+      expect(find.textContaining('worked out later'), findsOneWidget);
+      expect(find.textContaining('The stop moved to ₹100.30 (it was ₹95.00), because target 1 was hit'), findsOneWidget);
+      expect(find.textContaining('Prices of these days are missing'), findsOneWidget);
+      expect(t.takeException(), isNull);
+      await t.tap(find.text('Done'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Change stop, targets or trailing').first);
+      await t.pumpAndSettle();
+      expect(find.text('Target 1 was hit: ₹110.00, 4 shares sold'), findsOneWidget);
+      expect(t.takeException(), isNull);
+      await t.enterText(find.widgetWithText(TextField, 'Target 2'), '111');
+      await t.tap(find.text('Save'));
+      await t.pumpAndSettle();
+      expect(find.text('Target 2 must be above the price now (112.00).'), findsOneWidget);
+      expect(fake.posts['/api/ps/paper/modify'], isNull);
+      await t.tap(find.text('Cancel').last);
+      await t.pumpAndSettle();
+    }
+    await t.tap(find.byTooltip('Change stop, targets or trailing').first);
+    await t.pumpAndSettle();
+    await t.enterText(find.widgetWithText(TextField, 'Target 3'), '135');
+    await t.enterText(find.byKey(const Key('trail-value')), '4');
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    expect(fake.posts['/api/ps/paper/modify'], {
+      'id': 7,
+      'targets': [{'price': 120.0, 'percent': 30.0}, {'price': 135.0, 'percent': 30.0}],
+      'filled': 1,
+      'trail': {'mode': 'percent', 'value': 4.0, 'start': 'r', 'start_r': 1.5},
+    });
+    await t.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('the ticket takes the plan\'s two targets, a third of your own, and the usual trail of the product', (t) async {
+    final asked = <Map<String, String>>[];
+    final (_, fake) = await pump(t, (r) async {
+      if (r.url.path == '/api/ps/paper/quote') {
+        return answer({'symbol': 'TCS', 'quote': {'ltp': 4100.0, 'src': 'live'}, 'plan': plan, 'free': 100000, 'trail': true, 'after_t1': 'step',
+          'trails': {'intraday': {'mode': 'percent', 'value': 1.5, 'start': 'now'}, 'delivery': {'mode': 'off'}}});
+      }
+      if (r.url.path == '/api/ps/paper/charges') {
+        asked.add(r.url.queryParameters);
+        leg(num net) => {'charges': {'total': 30.0, 'stt': 5.0}, 'gross': net + 30, 'net': net, 'qty': 11};
+        return answer({'costs_on': true, 'stop': leg(-1000), 'all': leg(2000), 'targets': [leg(700), leg(1300)],
+          'trail': {'atr': 40.0, 'words': '', 'warnings': ['This trails closer than the trade\'s own charges.']}});
+      }
+      return null;
+    });
+    await go(t, 'Intraday');
+    await t.tap(find.text('Paper trade').first);
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('ticket-problem')), findsNothing);
+    expect(find.textContaining('Trails 1.5% behind the best price, from the start'), findsOneWidget);
+    expect(find.text('Target 1: 11 shares, ₹700 · Target 2: 11 shares, ₹1,300'), findsOneWidget);
+    expect(find.textContaining('own charges'), findsOneWidget);
+    expect(jsonDecode(asked.last['targets']!), hasLength(2));
+    t.view.physicalSize = const Size(880, 480);
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    await t.ensureVisible(find.text('Add target'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Add target'));
+    await t.pumpAndSettle();
+    expect(find.text('Give target 3 a price, or remove it.'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextField, 'Target 3'), '4400');
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('ticket-problem')), findsNothing);
+    await t.tap(find.text('Place paper buy'));
+    await t.pumpAndSettle();
+    final o = fake.posts['/api/ps/paper/order']!;
+    expect([for (final x in o['targets'] as List) (x as Map)['percent']], [40.0, 30.0, 30.0]);
+    expect(o['source'], 'manual');
+    expect(o['after_t1'], 'step');
+    expect(o['trail'], {'mode': 'percent', 'value': 1.5, 'start': 'now'});
+    await t.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('the usual trailing stops are saved apart, and a wrong one is said in the box', (t) async {
+    final (_, fake) = await pump(t, (r) async => null);
+    await go(t, 'Paper trading');
+    await t.tap(find.text('Capital and risk'));
+    await t.pumpAndSettle();
+    final mode = find.byKey(const Key('trail-mode'));
+    await t.ensureVisible(mode.last);
+    await t.pumpAndSettle();
+    await t.tap(mode.last);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Rupees behind the best price').last);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    expect(find.textContaining("distance as a number above 0"), findsOneWidget);
+    expect(fake.posts['/api/ps/paper/settings'], isNull);
+    await t.ensureVisible(find.byKey(const Key('trail-value')));
+    await t.enterText(find.byKey(const Key('trail-value')), '12');
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    final b = fake.posts['/api/ps/paper/settings']!;
+    expect(b['trail_intraday'], {'mode': 'smart'});
+    expect(b['trail_delivery'], {'mode': 'rupees', 'value': 12.0, 'start': 'r', 'start_r': 1.5});
+    expect(b['after_t1'], 'entry');
     await t.pump(const Duration(seconds: 6));
   });
 
@@ -387,16 +527,16 @@ void main() {
     await t.tap(find.text('Capital and risk'));
     await t.pump();
     await t.pump(const Duration(milliseconds: 500));
-    await t.ensureVisible(find.text('Smart trailing stop on new trades'));
+    await t.ensureVisible(find.text('Trailing stop, new delivery trades'));
     await t.pump(const Duration(milliseconds: 300));
-    expect(find.text('Smart trailing stop on new trades').hitTestable(), findsOneWidget);
+    expect(find.text('Trailing stop, new delivery trades').hitTestable(), findsOneWidget);
     expect(find.text('Save').hitTestable(), findsOneWidget);
     await t.tap(find.text('Cancel').last);
     await t.pump(const Duration(seconds: 6));
   });
 
   testWidgets('a sell from the end-of-day list is intraday: shorts are not delivery', (t) async {
-    final short = {...plan, 'side': 'sell', 'entry': 4050.0, 'stop': 4100.0, 'target1': 3975.0};
+    final short = {...plan, 'side': 'sell', 'entry': 4050.0, 'stop': 4100.0, 'target1': 3975.0, 'target2': 3900.0};
     final (_, fake) = await pump(t, (r) async {
       if (r.url.path != '/api/ps/scan') return null;
       final d = scan('eod');
@@ -453,14 +593,14 @@ void main() {
   testWidgets('the stop and target box takes 4,060.50 and closes cleanly on Cancel', (t) async {
     final (_, fake) = await pump(t, (r) async => null);
     await go(t, 'Paper trading');
-    await t.tap(find.byTooltip('Change stop or target').first);
+    await t.tap(find.byTooltip('Change stop, targets or trailing').first);
     await t.pumpAndSettle();
     await t.tap(find.widgetWithText(TextField, 'Stop (empty for none)'));
     await t.pump();
     await t.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Cancel')));
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);
-    await t.tap(find.byTooltip('Change stop or target').first);
+    await t.tap(find.byTooltip('Change stop, targets or trailing').first);
     await t.pumpAndSettle();
     await t.enterText(find.widgetWithText(TextField, 'Stop (empty for none)'), '4,060.50');
     await t.tap(find.text('Save'));

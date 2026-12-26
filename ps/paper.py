@@ -1,8 +1,10 @@
 """Paper trading: pretend trades at real prices. Nothing here ever sends an order to a broker.
 
 A trade starts as an order: buy or sell a quantity at the market price (it fills at once) or at a price (it waits
-until the price gets there). It can carry a stop and a target; when the price reaches either, the trade closes by
-itself. Intraday trades close at 15:20 IST; delivery trades stay open until you close them.
+until the price gets there). It can carry a stop and up to ten targets, each with its share of the position, and a
+trailing stop (ps/levels.py). At a target its share is sold; at the stop everything that is left is. The trade is over
+when nothing is left, and counts as one trade. Intraday trades close at 15:20 IST; delivery trades stay open until you
+close them.
 
 Prices come from your broker's feed when one is connected (streamed or polled, see lab.prices), otherwise from
 Yahoo's delayed quote, refreshed every 15 seconds for the stocks you hold or look at. A loop checks every second.
@@ -11,14 +13,22 @@ How fills are worked out (so the results are not better than a real account woul
 - Between two checks the price may have moved further than the two samples show. Each check looks at the range
   the price covered since the last one: the two samples plus any new day high or low the feed reports. A stop or
   target touched inside that range counts as hit.
-- When the stop and the target were both touched in one range, the stop is taken as hit first.
+- When the stop and a target were both touched in one range, the stop is taken as hit first, for all that is left.
+- A stop raised in a check (by a target that was hit or by the trailing stop) counts from the next check on, never for
+  the prices that raised it. Only you can loosen a stop.
+- Trailing follows fresh prices only, so it works only while the app is open with a live or polled price. A delivery
+  trade's stop and targets that were crossed on a day the app was closed are worked out later from that day's candle,
+  the stop first; the trailing stop does not move for such days.
 - A stop exits at the stop price (less slippage); a target exits at the target price.
 - At the first check of a day, a trade whose stop or target the opening price jumped past exits at the open.
   A waiting order the open jumped past fills at the open.
 - Intraday trades belong to one session. One that is still open after it (the app was closed or the PC asleep at 15:20)
   is closed at that session's 15:20 price, and a waiting intraday order lapses at the cutoff (15:15 by default).
 - Charges (ps/costs.json) and slippage (ps/costs.py) are taken off every closed trade; open trades show the
-  estimate if closed now. Both can be switched off in the paper trading settings.
+  estimate if closed now. Both can be switched off in the paper trading settings. The entry is charged once; each
+  part sold is an order of its own; the demat (DP) charge of a delivery sale is taken once per stock and day.
+- R is what the whole trade made after charges, for each rupee first at risk (the distance from the fill to the stop at
+  the fill, for all its shares). It does not change when the stop moves.
 
 Everything is kept in a SQLite file, data/ps/paper.db, on this computer: the trades, the settings and an
 append-only journal of every order, fill, change and exit. A copy is made once a day in data/ps/backups (the last
@@ -37,6 +47,7 @@ from sm import market as M
 from . import costs as COST
 from . import data as D
 from . import files
+from . import levels as LV
 
 PATH = M.DATA / "ps" / "paper.json"           # the old store; moved into the database on first start
 DB = M.DATA / "ps" / "paper.db"
@@ -53,7 +64,8 @@ SQUARE_OFF = (15, 20)          # intraday trades close at 15:20 IST
 YAHOO_EVERY = 15.0            # seconds between delayed quotes of one stock
 SYMBOL = re.compile(r"^[A-Z0-9][A-Z0-9&_-]{0,24}$")
 DEFAULTS = {"capital": 100000.0, "risk_pct": 1.0, "costs": True, "slippage": "auto", "trail": "smart", "intraday_cutoff": "15:15",
-            "max_position_pct": 20.0, "capital_set": False}
+            "max_position_pct": 20.0, "capital_set": False,
+            "trail_intraday": None, "trail_delivery": None, "after_t1": "entry"}         # None: as "trail" says (smart or off)
 POLLED_MAX_AGE = 60.0         # a polled price may fill an order while it is at most this old
 WAIT_LIVE = "waiting for a live price"
 SCHEMA = """
@@ -135,10 +147,14 @@ def _doc():
             d["settings"].update({k: v for k, v in sets.items() if k in DEFAULTS})
             d["next_id"] = int(sets.get("next_id") or 1 + max([t.get("id", 0) for t in trades] or [0]))
             _STATE["saved"] = {t["id"]: json.dumps(t, sort_keys=True) for t in trades}
+            for t in trades:
+                _upgrade(t)
             if not trades and not sets:
                 old = _migrate_json()
                 if old:
                     d["trades"] = old["trades"]
+                    for t in d["trades"]:
+                        _upgrade(t)
                     d["settings"].update({k: v for k, v in (old.get("settings") or {}).items() if k in DEFAULTS})
                     d["next_id"] = int(old.get("next_id") or 1 + max([t.get("id", 0) for t in old["trades"]] or [0]))
                     _STATE["doc"] = d
@@ -237,7 +253,7 @@ def backup(today=None):
 
 EXPORT_COLUMNS = ("id", "symbol", "side", "qty", "product", "status", "source", "origin", "created", "price", "stop", "target",
                   "fill_time", "fill_price", "fill_src", "exit_time", "exit_price", "exit_reason", "exit_src", "gross_pnl",
-                  "costs", "pnl", "slippage_pct", "note")
+                  "costs", "pnl", "slippage_pct", "note", "r", "targets", "parts", "trail", "after_t1")
 
 
 def export_csv():
@@ -246,7 +262,8 @@ def export_csv():
     EXPORTS.mkdir(parents=True, exist_ok=True)
     dest = EXPORTS / f"paper-trades-{M.now_ist().strftime('%Y%m%d-%H%M%S')}.csv"
     with _LOCK:
-        rows = [dict(t) for t in d["trades"]]
+        rows = [{**t, "r": _result_r(t), "targets": _targets_text(t), "parts": _parts_text(t),
+                 "trail": LV.words(_cfg(t), _kind(t)), "after_t1": t.get("after_t1") if t.get("targets") else None} for t in d["trades"]]
     with open(dest, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(EXPORT_COLUMNS)
@@ -254,6 +271,16 @@ def export_csv():
             c = t.get("costs")
             w.writerow([_cell(c.get("total") if isinstance(c, dict) else c) if k == "costs" else _cell(t.get(k)) for k in EXPORT_COLUMNS])
     return dest
+
+
+def _targets_text(t):
+    """The targets in one cell: "110 (4 shares, hit); 120 (6 shares)"."""
+    return "; ".join(f"{g['price']:g} ({g.get('qty', 0)} shares{', hit' if g.get('done') else ''})" for g in t.get("targets") or [])
+
+
+def _parts_text(t):
+    """The parts sold in one cell: "4 at 110 on 2026-12-16 11:00:00, target 1 hit; ..."."""
+    return "; ".join(f"{p['qty']} at {p['price']:g} on {p['time']}, {p['why']}" for p in t.get("parts") or [])
 
 
 def _cell(v):
@@ -276,6 +303,15 @@ def settings():
     s = {**DEFAULTS, **_doc()["settings"]}
     if not s.get("capital_set") and float(s.get("capital") or 0) != DEFAULTS["capital"]:
         s["capital_set"] = True                    # a capital saved before this setting existed counts as set
+    old = "off" if s.get("trail") == "off" else "smart"
+    for k, kind in (("trail_intraday", "intraday"), ("trail_delivery", "eod")):
+        try:
+            s[k] = LV.trail(s.get(k) or old, 1.0, kind)
+        except (ValueError, TypeError):
+            s[k] = {"mode": old}
+    s["trail"] = "off" if s["trail_intraday"]["mode"] == s["trail_delivery"]["mode"] == "off" else "smart"      # for older readers
+    if s.get("after_t1") not in LV.AFTER_T1:
+        s["after_t1"] = "entry"
     return s
 
 
@@ -303,7 +339,12 @@ def set_settings(body):
         if "trail" in body:
             if body["trail"] not in ("smart", "off"):
                 raise ValueError("trail must be smart or off.")
-            s["trail"] = body["trail"]
+            s.update(trail=body["trail"], trail_intraday=None, trail_delivery=None)
+        for k, kind in (("trail_intraday", "intraday"), ("trail_delivery", "eod")):
+            if k in body:
+                s[k] = LV.trail(body[k], 1.0, kind)
+        if "after_t1" in body:
+            s["after_t1"] = _after_choice(body["after_t1"])
         if "intraday_cutoff" in body:
             v = str(body["intraday_cutoff"]).strip()
             try:
@@ -321,10 +362,16 @@ def set_settings(body):
         if "capital" in body:
             s["capital_set"] = True
         _doc()["settings"].update(s)
-        _event(None, "settings", **{k: body[k] for k in ("capital", "risk_pct", "costs", "slippage", "trail", "intraday_cutoff", "max_position_pct")
-                                    if k in body})
+        _event(None, "settings", **{k: body[k] for k in ("capital", "risk_pct", "costs", "slippage", "trail", "trail_intraday", "trail_delivery", "after_t1",
+                                                             "intraday_cutoff", "max_position_pct") if k in body})
         _save()
-        return dict(s)
+        return settings()
+
+
+def _after_choice(v):
+    if v not in LV.AFTER_T1:
+        raise ValueError("After target 1 the stop can: " + ", ".join(LV.AFTER_T1) + ".")
+    return v
 
 
 def reset():
@@ -335,7 +382,8 @@ def reset():
         _STATE["doc"] = _blank()
         _STATE["doc"]["settings"] = s
         _STATE["doc"]["next_id"] = d["next_id"]           # numbers are never reused, so the journal stays readable
-        _MARK.clear()
+        for x in (_MARK, _SAVED_AT, _REPLAY_AT, _WAIT_DAYS):
+            x.clear()
         _event(None, "reset", trades=n)
         _save()
 
@@ -571,8 +619,81 @@ def clean_symbol(s):
     return s
 
 
+def _sgn(t):
+    return 1 if t["side"] == "buy" else -1
+
+
+def _kind(t):
+    return "intraday" if t.get("product") == "intraday" else "eod"
+
+
+def _cfg(t):
+    """The trade's trailing stop. Older trades have true or false; a damaged one is off."""
+    try:
+        return LV.trail(t.get("trail"), 1.0, _kind(t))
+    except (ValueError, TypeError):
+        return {"mode": "off"}
+
+
+def _upgrade(t):
+    """An open or waiting trade saved by an earlier version, in today's form: its one target is a target for all of it."""
+    if not isinstance(t, dict) or t.get("status") not in ("open", "pending"):
+        return
+    t["trail"] = _cfg(t)
+    good = [g for g in t["targets"] if isinstance(g, dict) and g.get("price")] if isinstance(t.get("targets"), list) else None
+    if good is None:
+        good = [{"price": t["target"], "percent": 100.0, "qty": t["qty"]}] if t.get("target") else []
+    t["targets"] = good
+    if not isinstance(t.get("parts"), list):
+        t["parts"] = []
+    if t.get("after_t1") not in LV.AFTER_T1:
+        t["after_t1"] = "entry"
+    f = t.get("trail_from") or {}
+    if "risk" not in t and f.get("first_stop") is not None:
+        t["risk"] = f.get("risk")
+
+
+def _left(t):
+    """The shares still held (or still to be bought back, for a short)."""
+    return 0 if t["status"] in ("closed", "cancelled") else t["qty"] - sum(p["qty"] for p in t.get("parts") or [])
+
+
+def _open_targets(t):
+    """[(number, target)] of the targets still to be hit, nearest first. One without a whole share is never hit."""
+    return [(n, g) for n, g in enumerate(t.get("targets") or [], 1) if not g.get("done") and g.get("qty")]
+
+
+def _allot(t):
+    """Whole shares for each open target, out of the shares that are left, and the next target for older readers."""
+    todo, left = [g for g in t["targets"] if not g.get("done")], _left(t)
+    total = sum(g["percent"] for g in todo)
+    if todo and left > 0:
+        whole = total + _sold_percent(t) >= 99.99                   # nothing stays without a target: they share all that is left
+        f = 100 / total if whole else t["qty"] / left
+        for g, n in zip(todo, LV.quantities(left, [{"percent": g["percent"] * f} for g in todo])):
+            g["qty"] = n
+    _next_target(t)
+
+
+def _sold_percent(t):
+    return sum(g["percent"] for g in t.get("targets") or [] if g.get("done"))
+
+
+def _next_target(t):
+    todo = _open_targets(t)
+    if todo:
+        t["target"] = todo[0][1]["price"]
+    elif not any(g.get("done") for g in t["targets"]) or _left(t) > 0:
+        t["target"] = None
+
+
+def _saved_targets(rows):
+    return [{"price": g["price"], "percent": g["percent"], "qty": 0} for g in rows]
+
+
 def place(body):
-    """A new paper order. body: symbol, side (buy or sell), qty, price (empty for market), stop, target,
+    """A new paper order. body: symbol, side (buy or sell), qty, price (empty for market), stop, targets (a list of
+    {"price", "percent"}, or one `target`), trail and after_t1 (ps/levels.py; the settings' when left out),
     product (intraday or delivery), source (suggested or manual), origin (where it came from, shown in the list)."""
     sym = clean_symbol(body.get("symbol"))
     side = str(body.get("side") or "").lower()
@@ -604,29 +725,39 @@ def place(body):
         raise ValueError("The stop must be below the entry for a buy, and above it for a sell.")
     if target is not None and ((side == "buy" and target <= ref) or (side == "sell" and target >= ref)):
         raise ValueError("The target must be above the entry for a buy, and below it for a sell.")
+    sgn, kind = (1 if side == "buy" else -1), "intraday" if product == "intraday" else "eod"
+    if body.get("targets") is not None and not isinstance(body["targets"], list):
+        raise ValueError("targets must be a list.")
+    rows = LV.targets(body["targets"] if body.get("targets") is not None else [target], sgn, ref, stop)
+    st = settings()
+    if body.get("trail") is not None:
+        trail = LV.trail(body["trail"], stop, kind)
+    else:
+        trail = st["trail_intraday" if kind == "intraday" else "trail_delivery"]
+        if stop is None and trail["mode"] not in ("off", "smart"):
+            trail = {"mode": "off"}                          # the usual trail is measured from a stop, and this order has none
+    after = _after_choice(body["after_t1"]) if body.get("after_t1") is not None else st["after_t1"]
     if product == "intraday" and M.market_status() == "open":
         now = M.now_ist()
         cut = cutoff_minutes()
         if now.hour * 60 + now.minute >= cut:
             raise ValueError(f"No new intraday paper trades after {cut // 60:02d}:{cut % 60:02d}: intraday trades close at 15:20, "
                              "too soon to judge. Place a delivery trade, or wait for tomorrow.")
-    trail = body.get("trail", settings().get("trail") != "off")
-    if not isinstance(trail, bool):
-        raise ValueError("trail must be true or false.")
-    atr = _atr_for(sym, product) if trail else None
+    atr = _atr_for(sym, product)
     source = "suggested" if body.get("source") == "suggested" else "manual"
     origin = str(body.get("origin") or "")[:80]
     slip, basis = _slippage_for(sym)
     with _LOCK:
         d = _doc()
         t = {"id": d["next_id"], "symbol": sym, "side": side, "qty": qty, "product": product, "price": price, "stop": stop,
-             "target": target, "source": source, "origin": origin, "created": _iso(), "status": "pending",
+             "target": None, "targets": _saved_targets(rows), "after_t1": after, "parts": [], "source": source, "origin": origin, "created": _iso(), "status": "pending",
              "dir": None if price is None else ("up" if price > q["ltp"] else "down"),
              "slippage_pct": slip, "slippage_basis": basis, "trail": trail, "atr": atr}
+        _allot(t)
         d["next_id"] += 1
         d["trades"].append(t)
-        _event(t, "order", symbol=sym, side=side, qty=qty, product=product, price=price, stop=stop, target=target,
-               trail=trail, source=source, origin=origin, quote=round(q["ltp"], 2), quote_src=q.get("src"))
+        _event(t, "order", symbol=sym, side=side, qty=qty, product=product, price=price, stop=stop, target=t["target"],
+               targets=[[g["price"], g["qty"]] for g in t["targets"]], trail=trail, after_t1=after, source=source, origin=origin, quote=round(q["ltp"], 2), quote_src=q.get("src"))
         if price is None:
             fq = fresh_quote(sym) if M.market_status() == "open" else None      # no fills while the market is shut
             if fq is not None:
@@ -654,41 +785,107 @@ def _atr_for(sym, product):
 
 
 def _start_trail(t):
-    """The trade's first risk, once it is filled: what the smart trailing stop measures from (lab/trail.py)."""
+    """The trade's first risk, once it is filled: what R and the trailing stop measure from."""
     px, buy = t["fill_price"], t["side"] == "buy"
     stop = t.get("stop")
-    if stop is not None and ((buy and stop < px) or (not buy and stop > px)):
+    real = stop is not None and ((buy and stop < px) or (not buy and stop > px))
+    if real:
         risk = abs(px - stop)
     else:
         risk = 1.5 * t["atr"] if t.get("atr") else px * 0.015
+    t["risk"] = round(risk, 4) if real else None
     t["trail_from"] = {"entry": px, "risk": round(risk, 4), "best": px, "atr": t.get("atr") or round(risk / 1.5, 4), "first_stop": stop}
 
 
-def _trail(t, lo, hi, px=None):
-    """Move the stop after a check in which the price covered lo to hi and stood at px. Returns True when the stop moved."""
-    if not t.get("trail"):
+def _cost_share(t):
+    """What the shares still held cost from entry to exit, as a share of the price: how far past the entry the stop must be
+    for them not to end in a loss."""
+    left, entry = max(1, _left(t)), t["fill_price"]
+    return 2 * float(t.get("slippage_pct") or 0) / 100 + _charges(t, entry, left)["total"] / max(entry * left, 1e-9)
+
+
+_CANDLES = {}                 # (symbol, timeframe) -> (when it was looked up, ps/plan.py's summary of the finished candles)
+
+
+def _candles(t):
+    """The finished candles a trade's trail reads: 15 minutes for intraday, days for delivery. Looked up every 15 seconds."""
+    tf = "m15" if _kind(t) == "intraday" else "d"
+    key, now = (t["symbol"], tf), _now()
+    hit = _CANDLES.get(key)
+    if hit is None or not 0 <= now - hit[0] < 15:
+        try:
+            from . import plan as PLAN
+            b = PLAN._bars(t["symbol"], tf)
+        except Exception:
+            b = None
+        hit = _CANDLES[key] = (now, b)
+    return hit[1]
+
+
+def _candle_after_fill(t, bar):
+    """True when the candle that started at `bar` finished after the trade was filled: older ones say nothing about it."""
+    import datetime as _dt
+    fill = str(t.get("fill_time") or "")
+    if _kind(t) != "intraday":
+        return str(bar)[:10] >= fill[:10]
+    try:
+        return (_dt.datetime.strptime(str(bar)[:16], "%Y-%m-%d %H:%M") + _dt.timedelta(minutes=15)).strftime("%Y-%m-%d %H:%M:%S") > fill
+    except ValueError:
         return False
+
+
+def _trail(t, lo, hi, px=None):
+    """After a check in which the price covered lo to hi and stood at px: remember the best price since the fill, and move the
+    stop as the trade's trail says. Returns True when something is worth saving."""
     if not t.get("trail_from"):
         _start_trail(t)
-    f = t["trail_from"]
-    buy = t["side"] == "buy"
-    f["best"] = max(f["best"], hi) if buy else min(f["best"], lo)
-    sgn = 1 if buy else -1
-    cost = 2 * float(t.get("slippage_pct") or 0) / 100 + _charges(t, f["entry"])["total"] / max(f["entry"] * t["qty"], 1e-9)
-    new = TRAIL.move(sgn, f["entry"], f["risk"], t.get("stop"), f["best"], f["atr"], cost)
-    if new is None:
-        return False
-    from .plan import tick
-    step = tick(new)
-    new = round(round(new / step) * step, 2)
+    f, cfg, sgn = t["trail_from"], _cfg(t), _sgn(t)
+    f["best"] = max(f["best"], hi) if sgn > 0 else min(f["best"], lo)
+    dirty = False
+    if abs(f["best"] - f.get("saved_best", f["entry"])) >= max(0.05, 0.1 * f["atr"]):
+        f["saved_best"], dirty = f["best"], True
+    mode = cfg["mode"]
+    if mode == "off":
+        return dirty
+    b = _candles(t) if mode in ("smart", "atr", "candle") else None
+    if b and b.get("atr") and b["atr"] > 0:
+        f["atr"] = round(float(b["atr"]), 4)                      # the latest finished candle's
+    hold = f.get("hold")                                         # you loosened the stop: it stays until the trade does better
+    if hold:
+        if sgn * (f["best"] - hold["best"]) <= 0 and not (mode == "candle" and b and b["bar"] != hold.get("bar")):
+            return dirty
+        f.pop("hold")
+    extreme = None
+    if mode == "candle" and b and b.get("lows") is not None and len(b["lows"]) >= cfg["value"] and _candle_after_fill(t, b["bar"]):
+        extreme = float(min(b["lows"][-cfg["value"]:])) if sgn > 0 else float(max(b["highs"][-cfg["value"]:]))
     old = t.get("stop")
-    # moved in steps of a tenth of an ATR, so the journal stays readable
-    if old is not None and sgn * (new - old) < max(0.05, 0.1 * f["atr"]):
-        return False
+    new = LV.move(cfg, sgn, f["entry"], f["risk"], old, f["best"], f["atr"], _cost_share(t),
+                  any(g.get("done") for g in t.get("targets") or []), extreme)
+    if new is None or new == old:
+        return dirty
     t["stop"], f["moved"] = new, True
+    t.pop("stop_by", None)
     f["past"] = px is not None and sgn * (px - new) <= 0       # the price ran up and came back since the last check
+    # written down in steps of a tenth of an ATR, so the journal stays readable
+    told = f.get("told")
+    if told is not None and old is not None and abs(new - told) < max(0.05, 0.1 * f["atr"]):
+        return dirty
+    f["told"] = new
     _event(t, "trailed", stop=new, was=old, best=round(f["best"], 2))
     return True
+
+
+def _after_target(t, px):
+    """A target was hit: move the stop as the trade says (stay, the entry plus costs, or the target before)."""
+    done = [g for g in t["targets"] if g.get("done")]
+    n, sgn, old = len(done), _sgn(t), t.get("stop")
+    new = LV.after_target(t.get("after_t1") or "entry", sgn, t["fill_price"], t.get("risk"), old, t["targets"], n, _cost_share(t))
+    if new is None or new == old or sgn * (done[-1]["price"] - new) <= 0:
+        return
+    t["stop"], t["stop_by"] = new, n
+    if t.get("trail_from"):
+        t["trail_from"].update(moved=False, past=sgn * (px - new) <= 0)
+    _event(t, "stop moved", stop=new, was=old, why=f"target {n} was hit")
 
 
 def _slippage_for(sym):
@@ -711,7 +908,8 @@ def _fill(t, px, q, kind):
     slipped = kind in ("market", "stop entry") or (kind == "at the open" and _stop_entry(t))
     if slipped and t.get("slippage_pct"):
         px = COST.worse(px, t["slippage_pct"], buying=t["side"] == "buy")
-    wrong = _wrong_side(t["side"], px, t.get("stop"), t.get("target"))
+    first = (t.get("targets") or [{}])[0].get("price")
+    wrong = _wrong_side(t["side"], px, t.get("stop"), first)
     if wrong and kind != "limit":
         # the order was checked against an older price, and the market has moved past its stop or target since
         t.update(status="cancelled", exit_time=_iso(), note=f"Not filled: at {px:,.2f} the {wrong} was already passed.")
@@ -721,8 +919,9 @@ def _fill(t, px, q, kind):
         return
     t.update(status="open", fill_price=round(px, 2), fill_time=_iso(), fill_src=q.get("src"), fill_kind=kind)
     t.pop("wait", None)
-    if t.get("trail"):
-        _start_trail(t)
+    _start_trail(t)
+    m = _mark_of(q, _today())
+    t["fill_range"] = {"low": m["low"], "high": m["high"]}          # the day so far at the fill, for _replay
     if q.get("src") == "polled":
         t["note"] = "Polled fill: a price asked from your broker, at most a minute old."
     _event(t, "filled", price=t["fill_price"], how=kind, src=q.get("src"), slippage_pct=t.get("slippage_pct") if slipped else 0)
@@ -738,49 +937,122 @@ def _wrong_side(side, ref, stop, target):
     return None
 
 
-def preview_charges(side, product, qty, entry, stop=None, target=None):
+def preview_charges(side, product, qty, entry, stop=None, target=None, targets=None, trail=None, symbol=None):
     """What the trade would cost in charges before it fills: the round trip if it ends at the target and if it ends
-    at the stop, with the P&L after charges for each (slippage is added at the fill and is not in these figures)."""
+    at the stop, with the P&L after charges for each (slippage is added at the fill and is not in these figures).
+    targets: a list of {"price", "percent"}: each part's figures, and all of them together. trail: what to know about it."""
     out = {"costs_on": bool(settings().get("costs", True))}
+    if not qty or not entry:
+        return out
+    t = {"side": side, "qty": int(qty), "fill_price": float(entry), "product": product, "status": "open", "parts": [], "stop": stop}
+
+    def leg(px, n, dp=True):
+        ch = _charges(t, float(px), n, dp=dp)
+        gross = (float(px) - float(entry)) * n * _sgn(t)
+        return {"charges": ch, "gross": round(gross, 2), "net": round(gross - ch.get("total", 0.0), 2)}
     for name, px in (("target", target), ("stop", stop)):
-        if px is None or not qty or not entry:
-            continue
-        t = {"side": side, "qty": int(qty), "fill_price": float(entry), "product": product}
-        ch = _charges(t, float(px))
-        gross = (float(px) - float(entry)) * int(qty) * (1 if side == "buy" else -1)
-        out[name] = {"charges": ch, "gross": round(gross, 2), "net": round(gross - ch.get("total", 0.0), 2)}
+        if px is not None:
+            out[name] = leg(px, int(qty))
+    risk = abs(float(entry) - float(stop)) * int(qty) if stop else 0
+    if targets:
+        rows = LV.targets(targets, _sgn(t), float(entry), stop)
+        out["targets"] = []
+        for i, (g, n) in enumerate(zip(rows, LV.quantities(int(qty), rows))):
+            x = leg(g["price"], n, dp=i == 0) if n else {"charges": {"total": 0.0}, "gross": 0.0, "net": 0.0}
+            out["targets"].append({**g, "qty": n, **x})
+        total = {k: round(sum(x[k] for x in out["targets"]), 2) for k in ("gross", "net")}
+        out["all"] = {**total, "charges": _add_up([x["charges"] for x in out["targets"]]), "qty": sum(x["qty"] for x in out["targets"])}
+        if risk:
+            out["all"]["r"] = round(total["net"] / risk, 2)
+    if trail is not None:
+        kind = "intraday" if product == "intraday" else "eod"
+        cfg = LV.trail(trail, stop, kind)
+        atr = _atr_for(symbol, product) if symbol else None
+        out["trail"] = {"words": LV.words(cfg, kind), "atr": atr, "warnings": LV.warnings(cfg, float(entry), stop, atr, _cost_share(t))}
     return out
 
 
-def _legs(t, exit_px):
-    """Buy and sell values of a round trip."""
-    if t["side"] == "buy":
-        return t["qty"] * t["fill_price"], t["qty"] * exit_px
-    return t["qty"] * exit_px, t["qty"] * t["fill_price"]
+def _add_up(costs):
+    """Several charges, name by name."""
+    out = {}
+    for c in costs:
+        for k, v in c.items():
+            out[k] = round(out.get(k, 0.0) + v, 2)
+    return out or {"total": 0.0}
 
 
-def _charges(t, exit_px):
+def _dp_due(t, day):
+    """True unless this stock's demat charge for the day is paid: it is taken once per stock and day of selling."""
+    if t.get("product") != "delivery" or not t.get("symbol"):
+        return True
+    for o in _doc()["trades"]:
+        if o.get("symbol") != t["symbol"] or o.get("product") != "delivery":
+            continue
+        for p in o.get("parts") or [{"time": o.get("exit_time"), "costs": o.get("costs")}]:
+            if str(p.get("time") or "")[:10] == day and isinstance(p.get("costs"), dict) and p["costs"].get("dp"):
+                return False
+    return True
+
+
+def _charges(t, exit_px, qty=None, day=None, dp=None):
+    """Charges for ending `qty` shares (all that are left when not given) at `exit_px`: this exit's own order, and its share of
+    the entry's."""
     if not settings().get("costs", True):
         return {"total": 0.0}
-    b, s_ = _legs(t, exit_px)
-    return COST.charges(t["product"], b, s_)
+    n = qty if qty is not None else _left(t) or t["qty"]
+    return COST.part(t["product"], t["side"], t["qty"] * t["fill_price"], n / t["qty"], n * exit_px,
+                     _dp_due(t, day or _today()) if dp is None else dp)
 
 
-def _close(t, px, why, src=None, slip=True, note=None):
-    """Close at `px`. slip: a market-style exit (a stop, your own close, the 15:20 square-off) gets slippage;
-    a target exit does not."""
+def _close(t, px, why, src=None, slip=True, note=None, qty=None, target=None, when=None):
+    """End `qty` shares (all that are left when not given) at `px`; the trade is closed when none are left. slip: a market-style
+    exit (a stop, your own close, the 15:20 square-off) gets slippage; a target exit does not. target: the number of the
+    target that was hit. when: the time, for an exit worked out later."""
     if slip and t.get("slippage_pct"):
         px = COST.worse(px, t["slippage_pct"], buying=t["side"] == "sell")
     px = round(px, 2)
-    sgn = 1 if t["side"] == "buy" else -1
-    gross = round(sgn * (px - t["fill_price"]) * t["qty"], 2)
-    ch = _charges(t, px)
-    t.update(status="closed", exit_price=px, exit_time=_iso(), exit_reason=why, exit_src=src,
+    left = _left(t)
+    n = left if qty is None else min(int(qty), left)
+    when = when or _iso()
+    gross = round(_sgn(t) * (px - t["fill_price"]) * n, 2)
+    ch = _charges(t, px, n, when[:10])
+    part = {"qty": n, "price": px, "time": when, "why": why, "target": target, "src": src, "gross": gross, "costs": ch,
+            "pnl": round(gross - ch["total"], 2)}
+    if note:
+        part["note"] = note
+    if not isinstance(t.get("parts"), list):
+        t["parts"] = []
+    t["parts"].append(part)
+    if n < left:
+        _next_target(t)
+        _event(t, "part closed", qty=n, left=left - n, price=px, reason=why, src=src, gross_pnl=gross, costs=ch["total"], pnl=part["pnl"],
+               **({"note": note} if note else {}))
+        return
+    parts = t["parts"]
+    gross, ch = round(sum(p["gross"] for p in parts), 2), _add_up([p["costs"] for p in parts])
+    px = px if len(parts) == 1 else round(sum(p["qty"] * p["price"] for p in parts) / sum(p["qty"] for p in parts), 2)      # the average
+    t.update(status="closed", exit_price=px, exit_time=when, exit_reason=why, exit_src=src,
              gross_pnl=gross, costs=ch, pnl=round(gross - ch["total"], 2))
+    t.pop("wait", None)
     if note:
         t["note"] = note
-    _MARK.pop(t["id"], None)
-    _event(t, "closed", price=px, reason=why, src=src, gross_pnl=gross, costs=ch["total"], pnl=t["pnl"])
+    for x in (_MARK, _SAVED_AT, _REPLAY_AT):
+        x.pop(t["id"], None)
+    _event(t, "closed", price=part["price"], reason=why, src=src, gross_pnl=gross, costs=ch["total"], pnl=t["pnl"],
+           **({"parts": len(parts), "qty": n, "average": px} if len(parts) > 1 else {}), **({"note": note} if note else {}))
+
+
+def _result_r(t, extra=0.0):
+    """What the trade made after charges for each rupee first at risk, or None without a first stop. extra: an open part's."""
+    if not t.get("risk") or not t.get("qty"):
+        return None
+    made = t.get("pnl") if t["status"] == "closed" else _booked(t) + extra
+    return round((made or 0) / (t["risk"] * t["qty"]), 2)
+
+
+def _booked(t):
+    """What the parts already sold made, after their charges."""
+    return round(sum(p["pnl"] for p in t.get("parts") or []), 2)
 
 
 def cancel(body):
@@ -813,19 +1085,27 @@ def close(body):
 
 
 def modify(body):
-    """Change a trade's stop or target (or a waiting order's price). Everything is checked first; a change that is
-    refused leaves the trade as it was. An open trade's stop may move past its entry to lock in a profit, as long as
-    the price has not passed it."""
+    """Change a trade's stop, targets, trail or what the stop does after target 1 (or a waiting order's price). Everything is
+    checked first; a change that is refused leaves the trade as it was. An open trade's stop may move past its entry to
+    lock in a profit, as long as the price has not passed it; you may also loosen it, which the trail never does.
+
+    targets: the ones still to be hit, as {"price", "percent"} (percent of the whole position). filled: how many targets the
+    list was made after, so a target hit meanwhile is not taken for a new one. target: only the next one."""
     tid = _id(body)
     with _LOCK:
         t = _find(tid)
         if t["status"] not in ("open", "pending"):
             raise ValueError("That trade is finished.")
+        is_open = t["status"] == "open"
+        if is_open and t["product"] == "delivery" and M.market_status() != "open" and _replay(t, M.now_ist(), False, True):
+            _save()                                         # the days before now belong to the old levels
+            if t["status"] != "open":
+                raise ValueError(f"That trade has ended: {t['exit_reason']}.")
         new = {}
-        for k in ("stop", "target", "price"):
+        for k in ("stop", "price"):
             if k not in body:
                 continue
-            if k == "price" and t["status"] != "pending":
+            if k == "price" and is_open:
                 raise ValueError("The entry price of an open trade cannot change.")
             v = body[k]
             v = None if v in (None, "", 0, "0") else _num(v, k)
@@ -835,35 +1115,129 @@ def modify(body):
                 raise ValueError(f"The {k} must be above zero.")
             if v != t.get(k):                        # the edit box always sends both levels: only a changed one is checked
                 new[k] = v
-        if not new:
-            if isinstance(body.get("trail"), bool) and body["trail"] != bool(t.get("trail")):
-                t["trail"] = body["trail"]
-                if t["trail"] and not t.get("atr"):
-                    t["atr"] = _atr_for(t["symbol"], t["product"])
-                _event(t, "changed", trail=t["trail"])
-                _save()
-            return trade_view(t)
-        at = {**{k: t.get(k) for k in ("stop", "target", "price")}, **new}
+        done, used = [g for g in t["targets"] if g.get("done")], _sold_percent(t)
+        now_rows = [{"price": g["price"], "percent": g["percent"]} for g in t["targets"] if not g.get("done")]
+        rows = _wanted_targets(t, body, now_rows, used)
+        if rows is not None and [_try_row(x) for x in rows] == [(g["price"], g["percent"]) for g in now_rows]:
+            rows = None
+        if rows is not None and isinstance(body.get("filled"), int) and body["filled"] != len(done):
+            raise ValueError("A target was hit while you were changing them. Nothing was saved: open the box again.")
+        at = {**{k: t.get(k) for k in ("stop", "price")}, **new}
         q = quote(t["symbol"]) or {}
-        is_open = t["status"] == "open"
         ref = (q.get("ltp") if fresh(q) else None) or t.get("fill_price") if is_open else at["price"] or q.get("ltp")
         word = "price now" if is_open else "entry"
-        wrong = _wrong_side(t["side"], ref, at["stop"] if "stop" in new or "price" in new else None,
-                            at["target"] if "target" in new or "price" in new else None) if ref else None
+        if rows is None and "price" in new:
+            rows = now_rows                              # the same targets against another entry
+        first = _try_num(rows[0].get("price") if isinstance(rows[0], dict) else rows[0]) if rows else None
+        wrong = _wrong_side(t["side"], ref, at["stop"] if "stop" in new or "price" in new else None, first) if ref else None
         if wrong == "stop":
             raise ValueError(f"The stop must be below the {word} for a buy, and above it for a sell.")
         if wrong == "target":
             raise ValueError(f"The target must be above the {word} for a buy, and below it for a sell.")
+        if rows is not None:
+            rows = LV.targets(rows, _sgn(t), ref, at["stop"], len(done) + 1, used, f"the {word}")
+        elif "stop" in new and at["stop"] is None and now_rows and used + sum(g["percent"] for g in now_rows) < 99.99:
+            raise ValueError("Shares under 100% leave a part without a target: it needs the stop.")
+        cfg = was = _cfg(t)
+        if body.get("trail") is not None and not (body["trail"] is True and was["mode"] != "off"):       # an older "on": it is on
+            cfg = LV.trail(body["trail"], at["stop"], _kind(t))
+        elif "stop" in new:
+            cfg = LV.trail(was, at["stop"], _kind(t))        # a trail measured from the stop cannot do without it
+        after = _after_choice(body["after_t1"]) if body.get("after_t1") is not None else t.get("after_t1")
+        said = dict(new)
+        if cfg != was:
+            t["trail"] = said["trail"] = cfg
+            if not t.get("atr"):
+                t["atr"] = _atr_for(t["symbol"], t["product"])
+        if after != t.get("after_t1"):
+            t["after_t1"] = said["after_t1"] = after
+        old_stop = t.get("stop")
         t.update(new)
-        if isinstance(body.get("trail"), bool):
-            t["trail"] = body["trail"]
-        if is_open and "stop" in new and t.get("trail_from"):
-            t["trail_from"].update(moved=False, past=False)         # your own stop from here, until the trail moves it on
+        if rows is not None:
+            changed = rows != now_rows
+            t["targets"] = done + _saved_targets(rows)
+            _allot(t)
+            if changed:
+                said.update(target=t["target"], targets=[[g["price"], g["qty"]] for g in t["targets"] if not g.get("done")])
+        if not said:
+            return trade_view(t)
+        if is_open and "stop" in new:
+            _own_stop(t, old_stop, cfg != was)
+        if is_open and ("stop" in new or rows is not None):
+            _from_now(t, q)
         if "price" in new and q.get("ltp"):           # which way the price must now go to reach the order
             t["dir"] = "up" if new["price"] > q["ltp"] else "down"
-        _event(t, "changed", **new)
+        _event(t, "changed", **said)
         _save()
         return trade_view(t)
+
+
+def _try_num(v):
+    try:
+        x = float(v)
+        return x if x == x else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _try_row(x):
+    x = x if isinstance(x, dict) else {"price": x}
+    return tuple(round(v, 2) if v is not None else None for v in (_try_num(x.get("price")), _try_num(x.get("percent"))))
+
+
+def _wanted_targets(t, body, now, used):
+    """The open targets a change asks for, unchecked, or None when it says nothing about them."""
+    if body.get("targets") is not None:
+        if not isinstance(body["targets"], list):
+            raise ValueError("targets must be a list.")
+        return body["targets"]
+    if "target" not in body:
+        return None
+    v = body["target"]
+    v = None if v in (None, "", 0, "0") else _num(v, "target")
+    if v is not None and v <= 0:
+        raise ValueError("The target must be above zero.")
+    if v == (now[0]["price"] if now else None):
+        return None
+    if v is not None:
+        return [{"price": v, "percent": now[0]["percent"] if now else 100 - used}] + now[1:]
+    if len(now) < 2:
+        return []
+    return [{"price": now[1]["price"], "percent": now[0]["percent"] + now[1]["percent"]}] + now[2:]      # the next one takes its share
+
+
+def _own_stop(t, old, new_trail):
+    """You moved the stop: it is yours from here. One you loosened stays until the trade makes a new best price (or, for a trail
+    behind candles, until the next candle), or the trail would put it back within a second."""
+    f, stop, sgn = t.get("trail_from"), t["stop"], _sgn(t)
+    t.pop("stop_by", None)
+    if not f:
+        return
+    f.update(moved=False, past=False)
+    f.pop("hold", None)
+    f.pop("told", None)
+    if f.get("first_stop") is None and stop is not None and sgn * (f["entry"] - stop) > 0:
+        f.update(first_stop=stop, risk=round(sgn * (f["entry"] - stop), 4))
+    if not new_trail and (stop is None or old is not None and sgn * (stop - old) < 0):
+        f["hold"] = {"best": f["best"], "bar": (_candles(t) or {}).get("bar")}
+
+
+def _from_now(t, q):
+    """The levels changed: prices from before this moment say nothing about them."""
+    now = M.now_ist()
+    today = _today(now)
+    if fresh(q):
+        m = _MARK[t["id"]] = _mark_of(q, today)
+    else:
+        m = {"ltp": None, "high": None, "low": None, "day": today, "at": _now()}
+        _MARK.pop(t["id"], None)
+    if t["product"] == "delivery":
+        was, days = t.get("checked") or {}, _missed(t, now)[1]
+        if days or (was.get("day") == today and (was.get("hm") or "") < "15:25" and now.hour * 60 + now.minute >= 15 * 60 + 30):
+            t["replayed"] = days[-1] if days else today
+            _event(t, "missed days", first=days[0] if days else today, last=t["replayed"], not_known=days or [today],
+                   note="The levels were changed before the candles of the time the app was closed were in: that time was not checked.")
+        t["checked"] = dict(m, hm=now.strftime("%H:%M"))
 
 
 def _id(body):
@@ -899,6 +1273,16 @@ def _mark_of(q, today):
     return {"ltp": q["ltp"], "high": q.get("high") if fresh else None, "low": q.get("low") if fresh else None, "day": today, "at": _now()}
 
 
+def _mark(t, today):
+    """What the last check of a trade saw. After a restart, a delivery trade's as it was saved (at most five minutes old)."""
+    m = _MARK.get(t["id"])
+    if m is None:
+        c = t.get("checked")
+        if isinstance(c, dict) and c.get("day") == today and c.get("ltp"):
+            return c
+    return m
+
+
 def _early(at):
     """A moment before that day's market opened (09:15 IST)."""
     return at is not None and int(float(at) + 19800) % 86400 < 9 * 3600 + 15 * 60
@@ -909,7 +1293,9 @@ def _range(t, q, today):
     px = q["ltp"]
     fresh = _qday(q) == today
     hi_q, lo_q, open_q = (q.get("high"), q.get("low"), q.get("open")) if fresh else (None, None, None)
-    m = _MARK.get(t["id"])
+    m, c = _mark(t, today), t.get("checked") or {}
+    if m is None and c.get("day") == today and c.get("ltp") is None and not _early(c.get("at")):
+        return px, px, None                          # you changed its levels today, before any fresh price
     since = str(t.get("fill_time") if t["status"] == "open" else t.get("created") or "")
     if m is not None and m["day"] == today and _early(m.get("at")) or m is None and since[:10] == today and since[11:16] < "09:15":
         m, since = None, ""                          # placed or last looked at before the open: the day starts with its opening price
@@ -1093,17 +1479,218 @@ def _new_scale(t, q, today):
     if f == 1.0:
         return False
     from .plan import tick
-    for k in ("fill_price", "stop", "target", "price", "atr"):
+    for k in ("fill_price", "stop", "price", "atr", "risk"):
         if t.get(k):
             v = t[k] * f
-            t[k] = round(v, 4) if k == "atr" else round(round(v / tick(v)) * tick(v), 2) if k != "fill_price" else round(v, 4)
-    for k in ("entry", "risk", "best", "atr", "first_stop"):
+            t[k] = round(v, 4) if k in ("atr", "risk") else round(round(v / tick(v)) * tick(v), 2) if k != "fill_price" else round(v, 4)
+    for k in ("entry", "risk", "best", "atr", "first_stop", "saved_best", "told"):
         if (t.get("trail_from") or {}).get(k):
             t["trail_from"][k] = round(t["trail_from"][k] * f, 4)
-    was, t["qty"] = t["qty"], max(1, int(t["qty"] / f + 1e-6))
+    if ((t.get("trail_from") or {}).get("hold") or {}).get("best"):
+        t["trail_from"]["hold"]["best"] = round(t["trail_from"]["hold"]["best"] * f, 4)
+    for k in ("ltp", "low", "high"):
+        for box in ("checked", "fill_range"):
+            if (t.get(box) or {}).get(k):
+                t[box][k] = round(t[box][k] * f, 4)
+    cfg = t.get("trail")
+    if isinstance(cfg, dict) and cfg.get("mode") == "rupees":
+        cfg["value"] = max(0.01, round(cfg["value"] * f, 4))
+    for g in t["targets"]:
+        v = g["price"] * f
+        g["price"] = round(round(v / tick(v)) * tick(v), 2)
+    # the parts already sold: their shares and prices on the new scale, the money they brought as it was
+    was, left = t["qty"], _left(t)
+    for p in t["parts"]:
+        p.update(qty=max(1, round(p["qty"] / f)), price=round(p["price"] * f, 4))
+    for n, g in enumerate(t["targets"], 1):
+        if g.get("done"):
+            g["qty"] = sum(p["qty"] for p in t["parts"] if p.get("target") == n)
+    t["qty"] = max(1, int(left / f + 1e-6)) + sum(p["qty"] for p in t["parts"])
+    _allot(t)
+    _CANDLES.clear()
     t["note"] = f"Split or bonus: {was} shares became {t['qty']}, and the prices of this trade were changed to match."
     _event(t, "split", factor=round(f, 6), qty=t["qty"], was=was)
     return True
+
+
+# ----------------------------------------------------------------------------- one check of an open trade
+def _check(t, lo, hi, gap, px, src, when=None, note=None):
+    """The price covered lo to hi since the last check and stands at px. gap: the day's opening price, when this is the first
+    look at the day. The stop from before this check goes first, for all that is left; then the targets, nearest first.
+    Returns True when something was sold (or bought back)."""
+    sgn, stop = _sgn(t), t.get("stop")
+    f = t.get("trail_from") or {}
+    if gap is not None and stop is not None and sgn * (gap - stop) <= 0:
+        _close(t, gap, "stop hit at the open (the price opened past the stop)", src, note=note, when=when and when[:10] + " 09:15:00")
+        return True
+    hit = False
+    if gap is not None:
+        for n, g in _open_targets(t):
+            if sgn * (gap - g["price"]) >= 0:
+                _target_hit(t, n, g, gap, src, when and when[:10] + " 09:15:00", note, " at the open (the price opened past the target)")
+                hit = True
+    far, near = (hi, lo) if sgn > 0 else (lo, hi)
+    todo = _open_targets(t) if t["status"] == "open" else []
+    if t["status"] == "open" and stop is not None and sgn * (near - stop) <= 0:
+        if f.get("past"):                                    # the stop was never in the market at that price
+            stop = min(stop, px) if sgn > 0 else max(stop, px)
+        why = "trailing stop hit" if f.get("moved") else f"stop hit (moved after target {t['stop_by']})" if t.get("stop_by") else "stop hit"
+        both = any(sgn * (far - g["price"]) >= 0 for _, g in todo)
+        said = "The stop and the target were both touched between two checks; the stop is taken as first." if both else None
+        _close(t, stop, why, src, note=" ".join(x for x in (note, said) if x) or None, when=when)
+        return True
+    if f.get("past") and sgn * (px - (stop or 0)) > 0:
+        f["past"] = False
+    for n, g in todo:
+        if sgn * (far - g["price"]) >= 0:
+            _target_hit(t, n, g, g["price"], src, when, note)
+            hit = True
+    if hit and t["status"] == "open":
+        _after_target(t, px)                                # for the next check, never for this one
+    return hit
+
+
+def _target_hit(t, n, g, px, src, when, note, how=""):
+    for x in t["targets"][:n]:                               # a nearer one without a whole share was passed on the way
+        x["done"] = True
+    many = len(t["targets"]) > 1
+    _close(t, px, f"target {n} hit{how}" if many else f"target hit{how}", src, slip=False, note=note, qty=g["qty"], target=n, when=when)
+
+
+# ----------------------------------------------------------------------------- days the app was closed (delivery trades)
+_SAVED_AT = {}                # trade id -> when its last check was last written to the file
+_REPLAY_AT = {}               # trade id -> when the missed days were last looked for, while the market is shut
+_WAIT_DAYS = {}               # trade id -> (day, since when the missed days' candles are waited for)
+SAVE_CHECK = 300.0
+
+
+def _missed(t, now_ist):
+    """(the last check of a delivery trade, the sessions since then that no check saw, oldest first). The day of the last check
+    is one of them when the app was closed before that day's end. A trade from an earlier version has no last check on file
+    until its first one: nothing is known, and nothing is made up."""
+    import datetime as _dt
+    c = t.get("checked")
+    if not isinstance(c, dict) or not c.get("day"):
+        if not t.get("fill_range"):
+            return None, []
+        c = {"day": t["fill_time"][:10], "hm": t["fill_time"][11:16], "ltp": t["fill_price"], **t["fill_range"]}
+    today, mins = now_ist.date(), now_ist.hour * 60 + now_ist.minute
+    d, days = _dt.date.fromisoformat(c["day"]), []
+    if d == today and mins < 15 * 60 + 30:
+        return c, []
+    done = str(t.get("replayed") or "")
+    while d <= today and len(days) < 400:
+        day = d.isoformat()
+        over = d < today or (mins >= 15 * 60 + 30 and D.whole_day(t["symbol"], "1d", d) and _has_day(t["symbol"], d))
+        if over and day > done and not (day == c["day"] and (c.get("hm") or "") >= "15:25") and M.is_trading_day(d):
+            days.append(day)
+        d += _dt.timedelta(days=1)
+    return c, days
+
+
+def _has_day(sym, d):
+    x = D._load(sym, "1d")
+    return x is not None and len(x) > 0 and x.index[-1].date() >= d
+
+
+def _rest_of_day(t, c, row):
+    """(low, high, sure) of what is left of the last check's day, from that day's candle `row` (a low under the one seen at the
+    last check came after it) and the stored 5-minute candles that start after the check."""
+    import pandas as _pd
+    known = [x for x in (c.get("ltp"), float(row["close"])) if x]
+    lo, hi = min(known), max(known)
+    sure = {"low": c.get("low") is not None, "high": c.get("high") is not None}
+    if sure["low"] and row["low"] < c["low"]:
+        lo = min(lo, float(row["low"]))
+    if sure["high"] and row["high"] > c["high"]:
+        hi = max(hi, float(row["high"]))
+    try:
+        df = D._load(t["symbol"], "5m")
+        day = _pd.Timestamp(c["day"]).tz_localize(M.IST)
+        if df is not None and len(df):
+            x = df[(df.index >= _pd.Timestamp(f"{c['day']} {c['hm']}").tz_localize(M.IST)) & (df.index < day + _pd.Timedelta(days=1))]
+            if len(x):
+                lo, hi = min(lo, float(x["low"].min())), max(hi, float(x["high"].max()))
+                if x.index[-1] >= day + _pd.Timedelta(hours=15, minutes=20):
+                    sure = {"low": True, "high": True}
+    except Exception:
+        pass
+    return lo, hi, sure
+
+
+def _one_scale(c, d, days):
+    """The candles of these days are on the scale of the trade: its last price lies in its own day's candle, and no day opens a
+    fifth away from the close before (a split or bonus; with a live price _new_scale settles it first)."""
+    last = None
+    for day in [c["day"]] + [x for x in days if x != c["day"]]:
+        if day not in d:
+            continue
+        r = d[day]
+        if last is None and c.get("ltp") and day == c["day"] and not r["low"] * .97 <= c["ltp"] <= r["high"] * 1.03:
+            return False
+        if last and not 0.8 < r["open"] / last < 1.25:
+            return False
+        last = r["close"]
+    return True
+
+
+def _replay(t, now_ist, live, at_once=False):
+    """A delivery trade on the sessions the app did not see: its stop and targets against the stored daily candles, the stop
+    first. The trailing stop does not move for them. live: the day's first check with a fresh price, which waits up to three
+    minutes for missing candles. Returns True when the trade changed, None while waiting."""
+    if not live and not at_once and 0 <= _now() - _REPLAY_AT.get(t["id"], 0) < 30:
+        return False                                           # looked half a minute ago
+    _REPLAY_AT[t["id"]] = _now()
+    c, days = _missed(t, now_ist)
+    if not days:
+        return False
+    df = D._load(t["symbol"], "1d")
+    import datetime as _dt
+    end = _dt.date.fromisoformat(days[-1])
+    if df is None or not len(df) or df.index[-1].date() < end or (df.index[-1].date() == end and not D.whole_day(t["symbol"], "1d", end)):
+        if not live:
+            return False                                       # the evening download brings them
+        if df is not None and len(df) and _wait_days(t, days[0], now_ist):
+            return None
+    d = {} if df is None else {x.date().isoformat(): row for x, row in zip(df.index, df.to_dict("records")) if x.date().isoformat() >= c["day"]}
+    if not live and not _one_scale(c, d, days):
+        return False
+    _WAIT_DAYS.pop(t["id"], None)
+    sold, unsure = False, []
+    for day in days:
+        row = d.get(day)
+        if not row or not all(row.get(k) and row[k] == row[k] for k in ("open", "high", "low", "close")):
+            unsure.append(day)
+            continue
+        lo, hi, gap = float(row["low"]), float(row["high"]), float(row["open"])
+        if day == c["day"] and (c.get("hm") or "") >= "09:15":
+            lo, hi, sure = _rest_of_day(t, c, row)
+            gap, stop, todo = None, t.get("stop"), _open_targets(t)
+            low_level, high_level = (stop, todo[0][1]["price"] if todo else None) if _sgn(t) > 0 else (todo[0][1]["price"] if todo else None, stop)
+            if (low_level and not sure["low"] and row["low"] <= low_level < lo) or (high_level and not sure["high"] and row["high"] >= high_level > hi):
+                unsure.append(day)                            # touched that day, but maybe before the last check
+        sold = _check(t, lo, hi, gap, float(row["close"]), "daily candle", f"{day} 15:30:00",
+                      f"The app was closed: worked out later from the candle of {day}, the stop first.") or sold
+        if t["status"] != "open":
+            break
+    t["replayed"] = days[-1]
+    _event(t, "missed days", days=len(days), first=days[0], last=days[-1], sold=sold,
+           **({"not_known": unsure, "note": "Prices of these days are missing or do not tell whether the stop or a target was touched."} if unsure else {}))
+    return True
+
+
+def _wait_days(t, first, now_ist):
+    """Ask for the missing daily candles once, and wait for them up to three minutes. False when the wait is over."""
+    import datetime as _dt
+    today = _today(now_ist)
+    w = _WAIT_DAYS.get(t["id"])
+    if w is None or w[0] != today:
+        _WAIT_DAYS[t["id"]] = (today, _now())
+        gone = (now_ist.date() - _dt.date.fromisoformat(first)).days
+        rng = "1mo" if gone < 25 else "6mo" if gone < 170 else "2y"
+        threading.Thread(target=lambda: D.fetch(t["symbol"], "1d", rng, lambda *_: None), daemon=True).start()
+        return True
+    return _now() - w[1] < UNSURE_MAX
 
 
 def step(now_ist=None):
@@ -1158,13 +1745,16 @@ def step(now_ist=None):
                     _close(t, q["ltp"], "intraday square-off at 15:20", q.get("src"))
                 changed = True
                 continue
+            missed = t["product"] == "delivery" and t["status"] == "open"
             if not is_open:
+                changed = bool(missed and _replay(t, now_ist, False)) or changed
                 continue
             q = fresh_quote(t["symbol"])
             if not q:                          # delayed or last-close prices never fill, stop or hit a target
                 if t["status"] == "pending" and t.get("wait") != WAIT_LIVE:
                     t["wait"] = WAIT_LIVE
                     changed = True
+                changed = bool(missed and _replay(t, now_ist, False)) or changed
                 continue
             if t["status"] == "pending" and t.get("price") is None:      # a market order that waited for a live price
                 _fill(t, q["ltp"], q, "market")
@@ -1175,12 +1765,19 @@ def step(now_ist=None):
             if t.get("wait"):
                 t.pop("wait", None)
                 changed = True
-            m = _MARK.get(t["id"])
+            m = _mark(t, today)
             if m is None or m["day"] != today:          # the first look of a day: was there a split or bonus overnight?
                 s = _new_scale(t, q, today)
                 if s is None:
                     continue                            # it looks like one; the broker's previous close will tell
                 changed = s or changed
+                if missed:
+                    s = _replay(t, now_ist, True)       # days the app was closed come before today
+                    if s is None:
+                        continue
+                    changed = s or changed
+                    if t["status"] != "open":
+                        continue
             lo, hi, gap = _range(t, q, today)
             if t["status"] == "pending":
                 p = t["price"]
@@ -1195,34 +1792,18 @@ def step(now_ist=None):
                     changed = True
                 _MARK[t["id"]] = _mark_of(q, today)
                 continue
-            buy = t["side"] == "buy"
-            stop, target = t.get("stop"), t.get("target")
-            if gap is not None and stop is not None and ((buy and gap <= stop) or (not buy and gap >= stop)):
-                _close(t, gap, "stop hit at the open (the price opened past the stop)", q["src"])
-                changed = True
+            changed = _check(t, lo, hi, gap, q["ltp"], q["src"]) or changed
+            if t["status"] != "open":
                 continue
-            if gap is not None and target is not None and ((buy and gap >= target) or (not buy and gap <= target)):
-                _close(t, gap, "target hit at the open (the price opened past the target)", q["src"], slip=False)
-                changed = True
-                continue
-            stop_hit = stop is not None and ((buy and lo <= stop) or (not buy and hi >= stop))
-            target_hit = target is not None and ((buy and hi >= target) or (not buy and lo <= target))
-            trailed = (t.get("trail_from") or {}).get("moved")
-            if stop_hit:
-                if (t.get("trail_from") or {}).get("past"):       # the stop was never in the market at that price
-                    stop = min(stop, q["ltp"]) if buy else max(stop, q["ltp"])
-                _close(t, stop, "trailing stop hit" if trailed else "stop hit", q["src"],
-                       note="The stop and the target were both touched between two checks; the stop is taken as first." if target_hit else None)
-                changed = True
-            elif target_hit:
-                _close(t, target, "target hit", q["src"], slip=False)
-                changed = True
-            else:
-                _MARK[t["id"]] = _mark_of(q, today)
-                changed = _trail(t, lo, hi, q["ltp"]) or changed           # for the next check, never for this one
+            m = _MARK[t["id"]] = _mark_of(q, today)
+            changed = _trail(t, lo, hi, q["ltp"]) or changed           # for the next check, never for this one
+            if t["product"] == "delivery":
                 hm = now_ist.strftime("%H:%M")
-                if t["product"] == "delivery" and hm >= "15:20" and (t.get("seen") or ["", 0, ""])[::2] != [today, hm]:
+                t["checked"] = dict(m, hm=hm)                      # what a check after a restart, or _replay, goes on from
+                if hm >= "15:20" and (t.get("seen") or ["", 0, ""])[::2] != [today, hm]:
                     t["seen"], changed = [today, q["ltp"], hm], True      # near the close, for the morning after (_new_scale)
+                if not 0 <= _now() - _SAVED_AT.get(t["id"], 0) < SAVE_CHECK:
+                    _SAVED_AT[t["id"]], changed = _now(), True
         if changed:
             _save()
     return changed
@@ -1279,31 +1860,55 @@ def start():
 
 
 # ----------------------------------------------------------------------------- what the app shows
+def _trail_note(t):
+    """Where the trailing stop stands, in one line."""
+    f, cfg, sgn, stop = t["trail_from"], _cfg(t), _sgn(t), t.get("stop")
+    if cfg["mode"] == "smart":
+        return TRAIL.note(sgn, f["entry"], f["risk"], stop, f["best"])
+    if f.get("hold"):
+        return "your own stop: the trail goes on once the trade makes a new best price"
+    if not LV.started(cfg, sgn, f["entry"], f["risk"], f["best"], any(g.get("done") for g in t.get("targets") or [])):
+        if cfg["start"] == "t1":
+            return "waits for target 1 before it moves"
+        return f"waits for +{cfg['start_r']:g}R ({f['entry'] + sgn * cfg['start_r'] * f['risk']:,.2f}) before it moves"
+    locked = sgn * (stop - f["entry"]) / f["risk"] if stop is not None and f["risk"] else None
+    return f"{LV.words(cfg, _kind(t))}; best price {f['best']:,.2f}" + (f"; {locked:+.1f}R locked in" if locked is not None and locked > 0 else "")
+
+
 def trade_view(t, q=None):
-    v = dict(t)
+    v = {k: x for k, x in t.items() if k not in ("checked", "fill_range", "replayed", "seen", "stop_by", "risk")}
+    cfg = _cfg(t)
+    v.update(trail=cfg, trail_words=LV.words(cfg, _kind(t)), left=_left(t), first_risk=t.get("risk"))
     if t["status"] in ("open", "pending"):
+        todo = _open_targets(t)
+        real = [n for n, g in enumerate(t["targets"], 1) if g.get("done") or g.get("qty")]
+        if todo:
+            v["next_target"] = {"n": todo[0][0], "of": len(real), "price": todo[0][1]["price"], "qty": todo[0][1]["qty"]}
         q = q or quote(t["symbol"])
+        if t["status"] == "open":
+            v["booked"] = _booked(t)
+            if cfg["mode"] != "off" and t.get("trail_from"):
+                v["trail_note"] = _trail_note(t)
         if q:
             v["ltp"] = round(q["ltp"], 2)
             v["src"] = q["src"]
             v["price_time"] = q["t"]
-            if t["status"] == "open" and t.get("trail") and t.get("trail_from"):
-                f = t["trail_from"]
-                v["trail_note"] = TRAIL.note(1 if t["side"] == "buy" else -1, f["entry"], f["risk"], t.get("stop"), f["best"])
             if t["status"] == "open":
-                sgn = 1 if t["side"] == "buy" else -1
-                gross = sgn * (q["ltp"] - t["fill_price"]) * t["qty"]
+                sgn, left = _sgn(t), v["left"]
+                gross = sgn * (q["ltp"] - t["fill_price"]) * left
                 exit_px = COST.worse(q["ltp"], t.get("slippage_pct") or 0, buying=t["side"] == "sell")
-                est = sgn * (exit_px - t["fill_price"]) * t["qty"] - _charges(t, exit_px)["total"]
+                est = sgn * (exit_px - t["fill_price"]) * left - _charges(t, exit_px)["total"]
                 v["gross_pnl"] = round(gross, 2)
-                v["pnl"] = round(est, 2)                   # what you would keep if you closed now
+                v["pnl"] = round(est, 2)                   # what you would keep from the shares left if you closed now
                 v["costs_est"] = round(gross - est, 2)     # charges and slippage of closing now
+                v["total_pnl"] = round(est + v["booked"], 2)
+                v["r"] = _result_r(t, est)
                 v["pnl_pct"] = round(100 * sgn * (q["ltp"] - t["fill_price"]) / t["fill_price"], 2) if t["fill_price"] else None
             else:
                 v["away_pct"] = round(100 * (t["price"] - q["ltp"]) / q["ltp"], 2) if q["ltp"] and t.get("price") else None
     elif t["status"] == "closed" and t.get("fill_price"):
-        sgn = 1 if t["side"] == "buy" else -1
-        v["pnl_pct"] = round(100 * sgn * (t["exit_price"] - t["fill_price"]) / t["fill_price"], 2)
+        v["pnl_pct"] = round(100 * _sgn(t) * (t["exit_price"] - t["fill_price"]) / t["fill_price"], 2)
+        v["r"] = _result_r(t)
     if isinstance(v.get("costs"), dict):
         v["costs_detail"] = v["costs"]
         v["costs"] = v["costs"].get("total", 0.0)
@@ -1311,11 +1916,11 @@ def trade_view(t, q=None):
 
 
 def free_capital():
-    """Pretend money not in open trades: the capital, plus what closed trades made or lost."""
+    """Pretend money not in open trades: the capital, plus what closed trades and sold parts made or lost."""
     with _LOCK:
         d = _doc()
-        used = sum(t["fill_price"] * t["qty"] for t in d["trades"] if t["status"] == "open")
-        made = sum(t.get("pnl") or 0 for t in d["trades"] if t["status"] == "closed")
+        used = sum(t["fill_price"] * _left(t) for t in d["trades"] if t["status"] == "open")
+        made = sum((t.get("pnl") or 0) if t["status"] == "closed" else _booked(t) for t in d["trades"] if t["status"] in ("open", "closed"))
         return round(float(d["settings"]["capital"]) + made - used, 2)
 
 
@@ -1333,25 +1938,34 @@ def view():
         else:
             done.append(trade_view(t))
     unreal = sum(t.get("pnl") or 0 for t in open_)
-    real = sum(t.get("pnl") or 0 for t in done if t["status"] == "closed")
-    costs = sum(t.get("costs") or 0 for t in done if t["status"] == "closed")
+    real = sum(t.get("pnl") or 0 for t in done if t["status"] == "closed") + sum(t["booked"] for t in open_)
+    costs = sum(t.get("costs") or 0 for t in done if t["status"] == "closed") + sum(p["costs"]["total"] for t in open_ for p in t["parts"])
+
+    def exits(t):
+        """The parts of a trade sold today; a trade from an earlier version ended in one."""
+        parts = t.get("parts") or ([{"qty": t["qty"], "price": t.get("exit_price"), "time": t.get("exit_time"), "pnl": t.get("pnl") or 0,
+                                     "costs": {"total": t.get("costs") or 0}}] if t["status"] == "closed" else [])
+        return [p for p in parts if str(p.get("time") or "").startswith(today)]
+
     def day_part(t):
         """What today added to a trade: from its fill when that was today, else from yesterday's close."""
+        sold = exits(t)
         if str(t.get("fill_time") or "").startswith(today):
-            return t.get("pnl") or 0
+            return sum(p["pnl"] for p in sold) + ((t.get("pnl") or 0) if t["status"] == "open" else 0)
         q = quote(t["symbol"]) or {}
-        px = t.get("exit_price") if t["status"] == "closed" else t.get("ltp")
         prev = q.get("prev")
         if not prev:
             d_ = D._load(t["symbol"], "1d")
             prev = M.prev_close(_now(), d_)
-        if not px or not prev:
+        if not prev:
             return 0
-        if t["status"] != "closed" and _qday(q) != today:
-            return 0                                       # no price from today (a weekend, before the open)
-        return (px - prev) * t["qty"] * (1 if t["side"] == "buy" else -1)
-    real_today = sum(t.get("pnl") or 0 for t in done if t["status"] == "closed" and str(t.get("exit_time", "")).startswith(today))
-    used = sum(t["fill_price"] * t["qty"] for t in open_)
+        out = sum((p["price"] - prev) * p["qty"] for p in sold)
+        if t["status"] == "open" and t.get("ltp") and _qday(q) == today:      # else no price from today (a weekend, before the open)
+            out += (t["ltp"] - prev) * t["left"]
+        return out * _sgn(t)
+    ended = open_ + [t for t in done if t["status"] == "closed"]
+    real_today = sum(p["pnl"] for t in ended for p in exits(t))
+    used = sum(t["fill_price"] * t["left"] for t in open_)
     wins = [t for t in done if t["status"] == "closed" and (t.get("pnl") or 0) > 0]
     closed_n = sum(1 for t in done if t["status"] == "closed")
     s = d["settings"]
@@ -1360,7 +1974,8 @@ def view():
     worst = min(td, key=lambda t: t.get("pnl") or 0, default=None)
     summary = {"closed": len(td), "won": sum(1 for t in td if (t.get("pnl") or 0) > 0),
                "lost": sum(1 for t in td if (t.get("pnl") or 0) < 0),
-               "costs": round(sum(t.get("costs") or 0 for t in td), 2), "pnl": round(real_today, 2),
+               "parts": sum(len(exits(t)) for t in open_),
+               "costs": round(sum(p["costs"]["total"] for t in ended for p in exits(t)), 2), "pnl": round(real_today, 2),
                "best": {"symbol": best["symbol"], "pnl": best.get("pnl")} if best else None,
                "worst": {"symbol": worst["symbol"], "pnl": worst.get("pnl")} if worst and worst is not best else None}
     return {"open": open_, "pending": pending, "history": done[:200], "today": summary,

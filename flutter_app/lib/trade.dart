@@ -1,12 +1,14 @@
 // Live prices, trade plans and the paper-trade ticket, shared by the scan, Top 10 and Paper trading screens.
 // Paper trades are pretend trades kept on this computer; nothing here ever places a real order.
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'levels.dart';
 import 'presence.dart';
 import 'state.dart';
 import 'theme.dart';
@@ -334,10 +336,13 @@ class _PaperTicketState extends State<PaperTicket> {
   late String product = widget.kind == 'intraday' || side == 'sell' ? 'intraday' : 'delivery';      // shorts are intraday only
   bool atMarket = false;
 
-  /// null: what Paper trading's settings say, until the switch is touched.
-  bool? trail;
-  bool trailDefault = true;
-  final price = TextEditingController(), qty = TextEditingController(), stop = TextEditingController(), target = TextEditingController();
+  final price = TextEditingController(), qty = TextEditingController(), stop = TextEditingController();
+
+  /// The targets, what the stop does after target 1 and the trailing stop: what Paper trading's settings say, until touched.
+  late final Levels levels = Levels(kind: _kind);
+  Map _trails = const {};
+  String _targetsWere = '';
+  String get _kind => product == 'intraday' ? 'intraday' : 'eod';
   Map<String, dynamic>? quote, preview;
   String? feedText, error;
   String _previewKey = '';
@@ -351,7 +356,9 @@ class _PaperTicketState extends State<PaperTicket> {
   @override
   void initState() {
     super.initState();
+    _setTargets(const []);
     _usePlan();
+    levels.addListener(_levelsChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _quote(first: true);
       _timer = Timer.periodic(const Duration(seconds: 1), (_) => _quote());
@@ -361,10 +368,44 @@ class _PaperTicketState extends State<PaperTicket> {
   @override
   void dispose() {
     _timer?.cancel();
-    for (final c in [price, qty, stop, target]) {
+    for (final c in [price, qty, stop, levels]) {
       c.dispose();
     }
     super.dispose();
+  }
+
+  /// Fills the targets' boxes (not typed by you), with an empty one when there is none.
+  void _setTargets(List prices) {
+    _loading = true;
+    levels.load(targets: prices);
+    if (levels.rows.isEmpty) levels.addTarget();
+    _targetsWere = _targetsNow();
+    _loading = false;
+  }
+
+  bool _loading = false;
+
+  String _targetsNow() => [for (final r in levels.rows) '${r.price.text}/${r.percent.text}'].join(' ');
+
+  void _levelsChanged() {
+    if (!mounted || _loading) return;
+    setState(() {
+      if (_targetsNow() != _targetsWere) {
+        _targetsWere = _targetsNow();
+        _touched = true;
+        suggested = false;
+      }
+    });
+    _charges();
+  }
+
+  /// Sets the product, and the trailing stop usual for it unless one was chosen here.
+  void _product(String p) {
+    product = p;
+    if (levels.trailTouched) return;
+    levels.kind = _kind;
+    final d = _trails[p];
+    if (d != null) levels.load(trail: d);
   }
 
   String _f(Object? v) => v is num ? v.toStringAsFixed(2) : '';
@@ -376,7 +417,7 @@ class _PaperTicketState extends State<PaperTicket> {
     if (side == 'sell') product = 'intraday';
     price.text = _f(p['entry']);
     stop.text = _f(p['stop']);
-    target.text = _f(p['target1']);
+    _setTargets([for (final k in ['target1', 'target2']) if (p[k] is num) p[k]]);
     if (p['qty'] != null || qty.text.isEmpty) qty.text = '${p['qty'] ?? ''}';          // no capital set: what is there stays
     atMarket = false;
   }
@@ -390,7 +431,11 @@ class _PaperTicketState extends State<PaperTicket> {
       setState(() {
         quote = Map<String, dynamic>.from(d['quote'] as Map);
         feedText = (d['feed'] as Map?)?['text'] as String?;
-        trailDefault = d['trail'] != false;
+        if (_trails.isEmpty) {
+          _trails = d['trails'] is Map ? d['trails'] as Map : {'intraday': d['trail'] != false, 'delivery': d['trail'] != false};
+          if (d['after_t1'] is String && levels.afterT1 == 'entry') levels.load(afterT1: '${d['after_t1']}');
+          _product(product);
+        }
         free = d['free'] as num?;
         if (_planFor != side && d['plan'] is Map && '${(d['plan'] as Map)['side']}' == side) {
           plan = Map<String, dynamic>.from(d['plan'] as Map);       // the other side was chosen: its own levels
@@ -429,7 +474,9 @@ class _PaperTicketState extends State<PaperTicket> {
     final q = _qty ?? 0;
     if (entry == null || q <= 0) return;
     final args = {'side': side, 'product': product, 'qty': '$q', 'entry': entry.toStringAsFixed(2),
-                  if (_n(stop) != null) 'stop': '${_n(stop)}', if (_n(target) != null) 'target': '${_n(target)}'};
+                  if (_n(stop) != null) 'stop': '${_n(stop)}', 'symbol': widget.symbol,
+                  if (levels.targets().isNotEmpty) 'targets': jsonEncode(levels.targets()), 'trail': jsonEncode(levels.trail())};
+    if (_problem(entry, _n(stop), q) != null) return;
     final key = args.toString();
     if (key == _previewKey) return;
     _previewKey = key;
@@ -440,8 +487,8 @@ class _PaperTicketState extends State<PaperTicket> {
   }
 
   /// What is wrong with the ticket as typed, in plain words; null when it can be placed.
-  String? _problem(double? entry, double? s, double? tg, int q) {
-    for (final (c, what) in [if (!atMarket) (price, 'entry price'), (stop, 'stop loss'), (target, 'target')]) {
+  String? _problem(double? entry, double? s, int q) {
+    for (final (c, what) in [if (!atMarket) (price, 'entry price'), (stop, 'stop loss')]) {
       if (c.text.trim().isNotEmpty && _n(c) == null) return 'The $what "${c.text.trim()}" is not a number.';       // never dropped silently
     }
     if (q <= 0) return 'Enter a quantity of at least 1 share.';
@@ -449,8 +496,7 @@ class _PaperTicketState extends State<PaperTicket> {
     if (entry == null) return atMarket ? 'Waiting for a price.' : 'Enter an entry price.';
     final buy = side == 'buy';
     if (s != null && (buy ? s >= entry : s <= entry)) return 'The stop loss must be ${buy ? 'below' : 'above'} the entry for a ${buy ? 'buy' : 'sell'}.';
-    if (tg != null && (buy ? tg <= entry : tg >= entry)) return 'The target must be ${buy ? 'above' : 'below'} the entry for a ${buy ? 'buy' : 'sell'}.';
-    return null;
+    return levels.problem(buy: buy, entry: entry, stop: s);
   }
 
   Future<void> _place() async {
@@ -467,8 +513,9 @@ class _PaperTicketState extends State<PaperTicket> {
         'product': product,
         'price': atMarket ? null : _n(price),
         'stop': _n(stop),
-        'target': _n(target),
-        'trail': ?trail,
+        'targets': levels.targets(),
+        'trail': levels.trail(),
+        'after_t1': levels.afterT1,
         'source': suggested ? 'suggested' : 'manual',
         'origin': widget.origin,
       };
@@ -488,14 +535,19 @@ class _PaperTicketState extends State<PaperTicket> {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final ltp = quote?['ltp'] as num?;
-    final p = _n(price), s = _n(stop), tg = _n(target), q = _qty ?? 0;
+    final p = _n(price), s = _n(stop), q = _qty ?? 0;
     final entry = atMarket ? ltp?.toDouble() : p;
     final risk = (entry != null && s != null) ? (entry - s).abs() * q : null;
-    final reward = (entry != null && tg != null) ? (tg - entry).abs() * q : null;
+    final prices = [for (final x in levels.open) Levels.number(x.price.text)], shares = levels.shares(q);
+    final reward = (entry != null && prices.any((x) => x != null))
+        ? [for (var i = 0; i < prices.length; i++) prices[i] == null ? 0.0 : (prices[i]! - entry) * shares[i] * (side == 'buy' ? 1 : -1)].fold(0.0, (a, b) => a + b)
+        : null;
     final cost = entry != null ? entry * q : null;
     final num pct = (ltp != null && p != null && !atMarket && ltp != 0) ? (p - ltp) / ltp * 100 : 0;
-    final problem = _problem(entry, s, tg, q);
+    final problem = _problem(entry, s, q);
     final pv = preview;
+    final legs = [for (final x in (pv?['targets'] as List? ?? const [])) x as Map];
+    final notes = [for (final w in ((pv?['trail'] as Map?)?['warnings'] as List? ?? const [])) if ('$w'.contains('charges')) '$w'];     // the editor says the rest
     Widget after(String label, Map? leg) => leg == null
         ? const SizedBox.shrink()
         : Tooltip(
@@ -566,11 +618,11 @@ class _PaperTicketState extends State<PaperTicket> {
                   showSelectedIcon: false,
                   onSelectionChanged: (v) => setState(() {
                     side = v.first;
-                    if (side == 'sell') product = 'intraday';
+                    if (side == 'sell') _product('intraday');
                     if (suggested && plan != null && '${plan!['side']}' != side) {
-                      for (final c in [price, stop, target]) {
-                        c.clear();                       // the other side's levels are wrong here; the engine's own follow at once
-                      }
+                      price.clear();                     // the other side's levels are wrong here; the engine's own follow at once
+                      stop.clear();
+                      _setTargets(const []);
                       _planFor = null;
                       _quote();
                     } else {
@@ -589,20 +641,11 @@ class _PaperTicketState extends State<PaperTicket> {
                   ],
                   selected: {product},
                   showSelectedIcon: false,
-                  onSelectionChanged: (v) => setState(() => product = v.first),
+                  onSelectionChanged: (v) => setState(() => _product(v.first)),
                 ),
               ),
             ]),
             const SizedBox(height: Gap.md),
-            CheckboxListTile(
-              value: trail ?? trailDefault,
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              title: const Text('Smart trailing stop'),
-              subtitle: const Text('Moves the stop behind the price as the trade gains, never back'),
-              onChanged: (v) => setState(() => trail = v ?? false),
-            ),
             CheckboxListTile(
               value: atMarket,
               dense: true,
@@ -625,21 +668,30 @@ class _PaperTicketState extends State<PaperTicket> {
             Row(children: [
               field(stop, 'Stop loss (exit if wrong)'),
               const SizedBox(width: Gap.md),
-              field(target, 'Target T1 (exit with profit)'),
+              Expanded(child: Text('At each target its share of the position is sold; the stop ends what is left.', style: t.textTheme.bodySmall)),
             ]),
+            const SizedBox(height: Gap.md),
+            LevelsEditor(levels: levels, buy: side == 'buy', entry: entry, stop: s, qty: q, atr: ((pv?['trail'] as Map?)?['atr'] as num?)?.toDouble()),
+            for (final w in notes) Text(w, style: t.textTheme.bodySmall?.copyWith(color: Palette.warn)),
             const SizedBox(height: Gap.md),
             Wrap(spacing: Gap.sm, runSpacing: Gap.sm, children: [
               if (cost != null) Stat('Costs', '₹${fmtNum(cost, 0)}'),
               if (risk != null) Stat('At risk', '₹${fmtNum(risk, 0)}', color: Palette.bear),
-              if (reward != null) Stat('Target gain', '₹${fmtNum(reward, 0)}', color: Palette.bull),
+              if (reward != null) Stat(prices.length > 1 ? 'Gain at all targets' : 'Target gain', '₹${fmtNum(reward, 0)}', color: Palette.bull),
               if (risk != null && reward != null && risk > 0) Stat('Reward to risk', '${(reward / risk).toStringAsFixed(1)} : 1'),
             ]),
-            if (pv != null && problem == null && (pv['target'] != null || pv['stop'] != null)) ...[
+            if (pv != null && problem == null && (pv['all'] != null || pv['stop'] != null)) ...[
               const SizedBox(height: Gap.sm),
               Wrap(spacing: Gap.sm, runSpacing: Gap.sm, children: [
-                after('At the target', pv['target'] as Map?),
+                after(legs.length > 1 ? 'At all targets' : 'At the target', pv['all'] as Map?),
                 after('At the stop loss', pv['stop'] as Map?),
               ]),
+              if (legs.length > 1)
+                Padding(
+                  padding: const EdgeInsets.only(top: Gap.xs),
+                  child: Text([for (final (i, x) in legs.indexed) 'Target ${i + 1}: ${x['qty']} share${x['qty'] == 1 ? '' : 's'}, ${fmtInr(x['net'], digits: 0)}'].join(' · '),
+                      key: const Key('target-legs'), style: t.textTheme.bodySmall),
+                ),
               Padding(
                 padding: const EdgeInsets.only(top: Gap.xs),
                 child: Text(pv['costs_on'] == false ? 'Charges are turned off in paper settings.' : 'Charges: brokerage, STT, exchange, SEBI, stamp duty and GST (hover for the parts). Slippage is added at the fill.',

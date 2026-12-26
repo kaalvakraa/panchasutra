@@ -373,7 +373,10 @@ def get(path, q):
         n = q.get("n", "200")
         if not str(n).isdigit() or not 1 <= int(n) <= 2000:
             raise ValueError("n must be a number from 1 to 2000")
-        return {"journal": PAPER.journal(int(n))}
+        tid = q.get("trade")
+        if tid is not None and not str(tid).isdigit():
+            raise ValueError("trade must be a trade's number")
+        return {"journal": PAPER.journal(int(n), int(tid) if tid else None)}
     if path == "/api/ps/paper/search":
         return PAPER.search(q.get("q", ""))
     if path == "/api/ps/broker/check":
@@ -395,7 +398,17 @@ def get(path, q):
         if side not in ("buy", "sell") or product not in ("intraday", "delivery"):
             raise ValueError("side must be buy or sell, product intraday or delivery")
         n = f("qty")
-        return PAPER.preview_charges(side, product, int(n) if n and n > 0 else 0, f("entry"), f("stop"), f("target"))
+
+        def js(k):
+            try:
+                return json.loads(q[k]) if q.get(k) else None
+            except ValueError:
+                raise ValueError(f"{k} cannot be read") from None
+        rows = js("targets")                              # [{"price", "percent"}], as in an order
+        if rows is not None and not isinstance(rows, list):
+            raise ValueError("targets must be a list.")
+        return PAPER.preview_charges(side, product, int(n) if n and n > 0 else 0, f("entry"), f("stop"), f("target"), rows, js("trail"),
+                                     PAPER.clean_symbol(q["symbol"]) if q.get("symbol") else None)
     if path == "/api/ps/paper/quote":
         sym = PAPER.clean_symbol(q.get("symbol"))
         PAPER.watch(sym)
@@ -406,7 +419,9 @@ def get(path, q):
         if kind not in ("intraday", "eod"):
             raise ValueError("kind must be intraday or eod")
         side = q.get("side", "buy")
-        return {"symbol": sym, "free": PAPER.free_capital(), "quote": PAPER._public_quote(qq), "feed": PAPER.feed_info(), "trail": PAPER.settings().get("trail") != "off",
+        st = PAPER.settings()
+        return {"symbol": sym, "free": PAPER.free_capital(), "quote": PAPER._public_quote(qq), "feed": PAPER.feed_info(), "trail": st["trail"] != "off",
+                "trails": {"intraday": st["trail_intraday"], "delivery": st["trail_delivery"]}, "after_t1": st["after_t1"],
                 "plan": MC.sized(PLAN.for_symbol(sym, kind, "bear" if side == "sell" else "bull", PAPER.settings()), _market())}
     if path == "/api/ps/quotes":
         syms = [x for x in (q.get("symbols") or "").upper().split(",") if PAPER.SYMBOL.match(x)]

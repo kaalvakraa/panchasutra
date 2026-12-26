@@ -79,3 +79,15 @@ def test_after_a_target():
 def test_words():
     for m in L.MODES:
         assert L.words(L.trail({"mode": m, "value": 2}, 95))
+
+
+def test_targets_added_to_a_trade_that_has_sold_a_part():
+    two = L.targets([115, 125], 1, 108, 95, first=2, used=40, ref="the price now")
+    assert [t["percent"] for t in two] == [30, 30]
+    assert sum(t["percent"] for t in L.targets([110 + i for i in range(7)], 1, 100, first=2, used=40)) == pytest.approx(60, abs=1e-6)
+    with pytest.raises(ValueError, match="Target 2 must be above the price now"):
+        L.targets([107], 1, 108, 95, first=2, used=40, ref="the price now")
+    with pytest.raises(ValueError, match="add up to 110%"):
+        L.targets([{"price": 115, "percent": 70}], 1, 108, 95, first=2, used=40)
+    with pytest.raises(ValueError, match="At most 10"):
+        L.targets(list(range(111, 121)), 1, 100, 95, first=2, used=40)
