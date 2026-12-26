@@ -25,14 +25,20 @@ const CALLPDF = (() => {
     if (on) Object.defineProperty(window, "devicePixelRatio", {configurable: true, get: () => RATIO});
     else if (fine.own) Object.defineProperty(window, "devicePixelRatio", fine.own); else delete window.devicePixelRatio;
   }
-  // A part of the chart whose size did not change (the price scale) keeps its old fineness: every one is told. These names are
-  // inside the library, whose file here is one fixed version; without them those parts are only less sharp.
+  // The library draws each part of the chart at the screen's next frame, and one whose size did not change (the price scale)
+  // keeps its old fineness. For a picture every part is cut anew and drawn now: a page behind another window gets no frames.
+  // These names are inside the library, whose file here is one fixed version (tests/test_kchart.py checks it).
   function recut() {
-    for (const p of (KC.chart && KC.chart._drawPanes) || []) for (const w of [p._mainWidget, ...(p._yAxisWidgets ? p._yAxisWidgets.values() : [])])
-      for (const c of [w && w._mainCanvas, w && w._overlayCanvas]) if (c && c._resize) c._resize(devicePixelRatio);
+    const raf = window.requestAnimationFrame;
+    for (const p of KC.chart._drawPanes) for (const w of [p._mainWidget, ...p._yAxisWidgets.values()]) for (const c of [w._mainCanvas, w._overlayCanvas]) {
+      if (c._requestAnimationId !== -1) { cancelAnimationFrame(c._requestAnimationId); c._requestAnimationId = -1; }
+      let draw = null;
+      try { window.requestAnimationFrame = f => { draw = f; return 1; }; c._resize(devicePixelRatio); } finally { window.requestAnimationFrame = raf; }
+      if (draw) draw(performance.now());
+    }
   }
   fine.own = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
-  const frames = async n => { while (n--) await new Promise(r => requestAnimationFrame(r)); };
+  const frames = async n => { while (n--) await new Promise(r => { const t = setTimeout(r, 50); requestAnimationFrame(() => { clearTimeout(t); r(); }); }); };      // or a moment, when there are none
   const sheet = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
   const free = c => { c.width = c.height = 0; };                             // gives the pixels back now, not when the browser gets to it
 

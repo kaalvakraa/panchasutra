@@ -763,11 +763,11 @@ async function sharpChart(call) {
     CALLPDF.fine(true); KC.levels(() => [...tlevels(), ...near]);
     w.style.flex = "none"; w.style.width = (Math.round(at.width) === CALLPDF.CHART ? CALLPDF.CHART + 1 : CALLPDF.CHART) + "px"; w.style.height = w.clientHeight + 100 + "px";
     KC.chart.resize(); await CALLPDF.frames(2);
-    KC.view(realFrom, realTo); CALLPDF.recut(); await CALLPDF.frames(3); overDraw();
+    KC.view(realFrom, realTo); await CALLPDF.frames(2); CALLPDF.recut(); overDraw();
     return await CALLPDF.picture(call, C.chartBg || CV("--card"), $("mo"));
   } finally {
     CALLPDF.fine(false); Object.assign(w.style, had); KC.levels(tlevels);
-    KC.chart.resize(); CALLPDF.recut(); await CALLPDF.frames(2); KC.view(realFrom, realTo); planLines(); await CALLPDF.frames(2); overDraw(); cover.remove();
+    KC.chart.resize(); await CALLPDF.frames(2); KC.view(realFrom, realTo); planLines(); await CALLPDF.frames(2); CALLPDF.recut(); overDraw(); cover.remove();
   }
 }
 let TOAST = 0;

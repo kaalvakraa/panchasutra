@@ -224,7 +224,7 @@ void main() {
     final app = AppScope.read(t.element(find.byType(CallsTable)));
     app.scansDone.value++;
     await t.pumpAndSettle();
-    final cards = t.widgetList(find.byWidgetPredicate((w) => w.key is ValueKey<String> && '${(w.key! as ValueKey<String>).value}'.startsWith('call-')));
+    final cards = t.widgetList(find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('call-')));
     expect((cards.first.key! as ValueKey<String>).value, 'call-RELIANCE-eod');
     expect(textIn(t, 'entry-RELIANCE'), '1234.5');
   });

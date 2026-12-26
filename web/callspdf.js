@@ -36,7 +36,7 @@
         const d = await chart(c, tf), k = d.candles, show = k.slice(-SHOW[tf]);
         near = CALLPDF.inRange(CALLPDF.marks(c), show);
         KC.load(c.symbol + "|" + i, tf, k); KC.view(k.length - SHOW[tf], k.length + 3); KC.chart.resize();
-        await CALLPDF.frames(4);
+        await CALLPDF.frames(2); CALLPDF.recut();
         x.source = d.source && d.source.label; x.candle = CALLPDF.candleTime(k.at(-1).time, tf);
         if (!(x.now && x.now.ltp) && d.ltp) x.now = {ltp: d.ltp, label: x.source};
         x.pic = await CALLPDF.picture(c, light);
