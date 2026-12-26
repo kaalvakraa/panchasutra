@@ -209,7 +209,12 @@ WebviewBridge::WebviewBridge(flutter::BinaryMessenger* messenger,
   event_channel_->SetStreamHandler(std::move(handler));
 }
 
+bool WebviewBridge::engine_gone = false;
+
 WebviewBridge::~WebviewBridge() {
+  if (engine_gone) {
+    return;
+  }
   method_channel_->SetMethodCallHandler(nullptr);
   texture_registrar_->UnregisterTexture(texture_id_);
 }
