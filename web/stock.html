@@ -11,6 +11,7 @@
 <script src="/vendor/klinecharts-10.1.1.min.js"></script>
 <script src="/kindicators.js"></script>
 <script src="/kchart.js"></script>
+<script src="/callpdf.js"></script>
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:12px/1.35 "JetBrains Mono",ui-monospace,monospace}
@@ -284,7 +285,17 @@ html,body{background:var(--bg)}
 #plan .bt{font:700 12px Inter,system-ui,sans-serif;padding:7px 12px;border-radius:7px;cursor:pointer}
 #plan .bt.pri{background:var(--x-2563eb);border-color:var(--x-2563eb);color:var(--on)}
 #plan .foot{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px;font-size:12px}
-#prr{min-width:280px;flex:1}
+#plan .foot button,#plan .tgts button,#plan .row button{border-radius:7px}
+#plan input[type=text].sm,#plan input.sm{width:74px}
+#plan select.wide{width:auto;max-width:260px}
+#plan .tgts{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:8px}
+#plan .tg{display:flex;gap:4px;align-items:flex-end;border:1px solid var(--line);border-left:3px solid var(--up);border-radius:8px;padding:6px 8px}
+#plan .tg input{width:104px}#plan .tg input.sm{width:58px}
+#plan .tg .x{padding:6px 8px;border-color:transparent;color:var(--muted)}
+#plan .tg .rr1{font:600 12px "JetBrains Mono",monospace;color:var(--muted);min-width:62px;padding-bottom:7px}
+#plan input.bad,#plan select.bad{border-color:var(--down);box-shadow:0 0 0 1px var(--down)}
+#plan [hidden]{display:none!important}
+#pline{margin-top:10px;font-size:12.5px;line-height:1.55}#pline .w{color:var(--gold)}
 .aiwhy{margin:4px 0 6px;font-size:12px}.aiw{display:flex;justify-content:space-between;gap:6px;padding:1px 0}
 /* Pine editor */
 #pined{position:fixed;inset:0;background:rgba(10,12,18,.55);display:none;z-index:90;align-items:center;justify-content:center;padding:18px}
@@ -316,15 +327,25 @@ html,body{background:var(--bg)}
       <div class="rp" id="plan">
         <div class="h">MY TRADE PLAN &amp; NOTES <span class="muted" id="psaved" style="font-weight:500;letter-spacing:0;margin-left:6px"></span></div>
         <div class="row">
-          <label>SIDE<select id="pside"><option value="long">Long</option><option value="short">Short</option></select></label>
-          <label><span id="psell">Buy</span><input id="pbuy" inputmode="decimal" placeholder="price"></label>
-          <label>TARGET<input id="ptgt" inputmode="decimal" placeholder="price"></label>
+          <label>PLAN FOR<select id="pkind" class="wide" title="A stock can have one plan for the end of day and one for intraday"><option value="eod">End of day</option><option value="intraday">Intraday</option></select></label>
+          <label>SIDE<select id="pside"><option value="long">Buy</option><option value="short">Sell short</option></select></label>
+          <label><span id="psell">BUY PRICE</span><input id="pbuy" inputmode="decimal" placeholder="price"></label>
           <label>STOP LOSS<input id="pstop" inputmode="decimal" placeholder="price"></label>
-          <button class="bt" id="pfill" type="button" title="Copy the buy, target and stop from the trade system shown on the chart">Use the system's levels</button>
-          <div id="prr"></div>
+          <label title="Leave it empty to follow the risk setting of Paper trading">SHARES<input id="pqty" class="sm" inputmode="numeric" placeholder="auto"></label>
+          <button class="bt" id="pfill" type="button" title="Copy the entry, target and stop from the trade system shown on the chart">Use the system's levels</button>
         </div>
+        <div class="tgts" id="ptgts"></div>
+        <div class="row">
+          <label>TRAILING STOP<select id="ptrail" class="wide"><option value="off">Off: the stop stays</option><option value="smart">Smart: waits for +1.5R, then follows</option><option value="percent">Percent behind the best price</option><option value="rupees">Rupees behind the best price</option><option value="atr">ATR behind the best price</option><option value="step">Steps: up with every gain</option><option value="candle">Behind the last candles</option></select></label>
+          <label id="ptvl"><span id="ptvn">PERCENT</span><input id="ptv" class="sm" inputmode="decimal"></label>
+          <label id="ptbl">MOVES BY (R)<input id="ptb" class="sm" inputmode="decimal"></label>
+          <label id="ptsl">STARTS<select id="pts" class="wide"><option value="r">After a gain of</option><option value="now">At once</option><option value="t1">After target 1</option></select></label>
+          <label id="ptrl">GAIN (R)<input id="ptr" class="sm" inputmode="decimal"></label>
+          <label>AFTER TARGET 1 THE STOP<select id="pafter" class="wide"><option value="entry">Goes to the entry plus charges</option><option value="step">Steps up with each target</option><option value="leave">Stays where it is</option></select></label>
+        </div>
+        <div id="pline" class="muted" role="status"></div>
         <textarea id="pnote" placeholder="Your commentary: why you are taking this trade, what would prove you wrong, how you will manage it…"></textarea>
-        <div class="foot"><button class="bt pri" id="ppdf" type="button">Export PDF</button><span id="ppdfmsg" class="muted">The PDF holds the chart with its indicators and your lines, your prices and your commentary.</span></div>
+        <div class="foot"><button class="bt pri" id="ppdf" type="button">Export PDF</button><span id="ppdfmsg" class="muted">The PDF holds the chart with its indicators and your lines, your levels and your commentary.</span></div>
       </div>
       <div id="rpt"></div>
     </div><div class="lv"><div id="tpanel"></div><div id="mlv"></div></div></div>

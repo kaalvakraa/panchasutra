@@ -71,7 +71,7 @@ def test_a_save_waits_for_a_reader_instead_of_failing(tmp_path, monkeypatch):
     monkeypatch.setattr(NOTES, "FILE", tmp_path / "notes.json")
     NOTES.save({"symbol": "TCS", "text": "one"})
     engine.write_private(tmp_path / "engine.json", "a")
-    held = [open(tmp_path / "notes.json", "rb"), open(tmp_path / "engine.json", "rb")]     # another request, and the app, are reading
+    held = [open(tmp_path / "calls.json", "rb"), open(tmp_path / "engine.json", "rb")]     # another request, and the app, are reading
     threading.Timer(0.2, lambda: [f.close() for f in held]).start()
     assert NOTES.save({"symbol": "TCS", "text": "two"})["text"] == "two"
     engine.write_private(tmp_path / "engine.json", "b")

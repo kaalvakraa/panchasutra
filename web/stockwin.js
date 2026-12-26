@@ -614,159 +614,161 @@ tpanel = function () {
 };
 
 // ---------------------------------------------------------------------------------------------- my trade plan and notes
-let PLAN = {sym: null, lines: [], timer: null, save: null};
-const PBOXES = ["pbuy", "ptgt", "pstop", "pside", "pnote", "pfill"];
+// A stock has two plans, one for the end of day and one for intraday (ps/calls.py). What you type is saved as you type; one
+// that is not complete is kept as a draft and says what is missing.
+let PLAN = {sym: null, kind: "eod", calls: {}, tg: [], lines: [], timer: null, save: null};
+const PBOXES = ["pbuy", "pstop", "pqty", "pside", "pkind", "pnote", "pfill", "ptrail", "ptv", "ptb", "pts", "ptr", "pafter"];
+const PBOX = {entry: "pbuy", stop: "pstop", qty: "pqty", side: "pside", trail: "ptrail", after_t1: "pafter", note: "pnote"};
+const PMAX = 10, TRAILS = {percent: "PERCENT", rupees: "RUPEES", atr: "TIMES ATR", step: "EVERY (R)", candle: "CANDLES"};
+const savedAt = c => c && c.updated ? new Date(c.updated).toLocaleString("en-IN", {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"}) : "";
 async function planLoad() {
   if (PLAN.sym === MSYM) return;
   if (PLAN.save) PLAN.save();                  // typed a moment ago for the last stock: kept under that one's name
-  PLAN.sym = MSYM;
-  ["pbuy", "ptgt", "pstop"].forEach(k => $(k).value = "");
-  $("pnote").value = ""; $("pside").value = "long"; $("psaved").textContent = "";
-  const sym = MSYM, lock = on => PBOXES.forEach(k => $(k).disabled = on);
-  lock(true);                                  // what is typed before the saved note is here would replace it
+  PLAN.sym = MSYM; PLAN.calls = {}; PLAN.kind = /^1(d|wk|mo)$/.test(MTF) ? "eod" : "intraday";
+  planFill(null); $("psaved").textContent = "";
+  const sym = MSYM, lock = on => { PLAN.shut = on; PBOXES.forEach(k => $(k).disabled = on); planTargets(); };
+  lock(true);                                  // what is typed before the saved plan is here would replace it
   let n = null;
   while (sym === PLAN.sym && !n) {
-    try { n = await jget("/api/ps/notes?symbol=" + encodeURIComponent(sym)); } catch (e) {}
-    if (!n || n.error) { n = null; if (sym === PLAN.sym) { $("psaved").textContent = "Your saved note could not be read. Trying again…"; $("psaved").className = "down"; } await new Promise(r => setTimeout(r, 3000)); }
+    try { n = await jget("/api/ps/calls?symbol=" + encodeURIComponent(sym)); } catch (e) {}
+    if (!n || n.error) { n = null; if (sym === PLAN.sym) { $("psaved").textContent = "Your saved plan could not be read. Trying again…"; $("psaved").className = "down"; } await new Promise(r => setTimeout(r, 3000)); }
   }
   if (sym !== PLAN.sym) return;
-  lock(false); $("psaved").className = "muted";
-  {
-    $("pside").value = n.side || "long";
-    $("pbuy").value = n.buy ?? ""; $("ptgt").value = n.target ?? ""; $("pstop").value = n.stop ?? "";
-    $("pnote").value = n.text || "";
-    $("psaved").textContent = n.updated ? "Saved " + new Date(n.updated).toLocaleString("en-IN", {day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"}) : "";
-    planLines(); planRR();
+  PLAN.calls = n.calls || {}; PLAN.defaults = n.defaults || {};
+  const other = PLAN.kind === "eod" ? "intraday" : "eod";
+  if (!PLAN.calls[PLAN.kind] && PLAN.calls[other]) PLAN.kind = other;       // the plan there is
+  lock(false); planFill(PLAN.calls[PLAN.kind]);
+}
+function planFill(c) {                         // a saved plan (or none) into the boxes
+  const t = (c && c.trail) || {mode: "off"}, v = x => x ?? "";
+  $("pkind").value = PLAN.kind; $("pside").value = c && c.side === "sell" ? "short" : "long";
+  $("pbuy").value = v(c && c.entry); $("pstop").value = v(c && c.stop); $("pqty").value = v(c && c.qty); $("pnote").value = v(c && c.note);
+  PLAN.tg = ((c && c.targets) || []).map(q => ({price: String(v(q.price)), percent: c.own_shares ? String(v(q.percent)) : ""}));
+  $("ptrail").value = t.mode; $("ptv").value = v(t.value); $("ptb").value = v(t.by); $("pts").value = t.start || "r"; $("ptr").value = v(t.start_r);
+  $("pafter").value = (c && c.after_t1) || "entry";
+  planTargets(); planTrail(); planLines(); planSays(c);
+  $("psaved").textContent = c && c.updated ? (c.complete ? "Saved " : "Draft, saved ") + savedAt(c) : ""; $("psaved").className = "muted";
+}
+function planTargets(focus) {                  // one box for each target, and always at least the first
+  if (!PLAN.tg.length) PLAN.tg = [{price: "", percent: ""}];
+  const off = PLAN.shut ? "disabled" : "";
+  $("ptgts").innerHTML = PLAN.tg.map((t, i) => `<div class="tg"><label>TARGET ${i + 1}<input id="ptgt${i || ""}" data-t="${i}" data-k="price" inputmode="decimal" placeholder="price" value="${esc(t.price)}" ${off}></label>`
+    + `<label title="How much of the shares is sold here. Leave all of them empty for the usual split.">SHARE %<input class="sm" data-t="${i}" data-k="percent" inputmode="decimal" placeholder="auto" value="${esc(t.percent)}" ${off}></label>`
+    + `<span class="rr1" data-r="${i}"></span>${PLAN.tg.length > 1 ? `<button type="button" class="x" data-del="${i}" title="Remove target ${i + 1}" aria-label="Remove target ${i + 1}" ${off}>✕</button>` : ""}</div>`).join("")
+    + (PLAN.tg.length < PMAX ? `<button type="button" class="bt" data-add="1" ${off}>＋ Target</button>` : '<span class="muted" style="font-size:12px">10 targets is the most.</span>');
+  if (focus != null) { const el = $("ptgt" + (focus || "")); if (el) el.focus(); }
+}
+function planTrail() {                         // only the boxes this trailing stop uses
+  const m = $("ptrail").value, own = !!TRAILS[m], d = (PLAN.defaults || {})[PLAN.kind] || {};
+  $("ptvl").hidden = $("ptsl").hidden = !own; $("ptbl").hidden = m !== "step"; $("ptrl").hidden = !own || $("pts").value !== "r";
+  $("ptvn").textContent = TRAILS[m] || ""; $("ptv").placeholder = m === "rupees" ? "₹" : d[m] ?? ""; $("ptb").placeholder = d.by ?? ""; $("ptr").placeholder = d.start_r ?? "";
+}
+const typed = id => { const v = String($(id).value ?? "").trim(); return v === "" ? null : num(v) ?? v; };      // not a number: the engine says so
+function planVals() {
+  const one = s => { s = String(s).trim(); return s === "" ? null : num(s) ?? s; }, m = $("ptrail").value || "off";
+  return {kind: PLAN.kind, side: $("pside").value === "short" ? "sell" : "buy", entry: typed("pbuy"), stop: typed("pstop"), qty: typed("pqty"),
+    targets: PLAN.tg.map(t => ({price: one(t.price), percent: one(t.percent)})),
+    trail: TRAILS[m] ? {mode: m, value: typed("ptv"), by: m === "step" ? typed("ptb") : null, start: $("pts").value || "r", start_r: typed("ptr")} : {mode: m}, after_t1: $("pafter").value || "entry"};
+}
+// What the plan means, from the engine's answer to the last save: R of every target, the risk and the quantity.
+function planSays(c) {
+  $("psell").textContent = $("pside").value === "short" ? "SELL PRICE" : "BUY PRICE";
+  Object.values(PBOX).forEach(k => $(k).classList && $(k).classList.remove("bad"));
+  document.querySelectorAll("#ptgts .rr1").forEach(el => {
+    const t = c && c.complete && c.targets[+el.dataset.r];
+    el.textContent = t && t.r != null ? (t.r_net > 0 ? "+" : "") + t.r_net + "R" : ""; el.title = t && t.r != null ? `${t.r}R before charges${t.qty != null ? `, ${t.qty} shares` : ""}` : "";
+  });
+  document.querySelectorAll("#ptgts input").forEach(el => {
+    const t = c && c.complete && c.targets[+el.dataset.t]; el.classList.remove("bad");
+    if (el.dataset.k === "percent") el.placeholder = t && !c.own_shares ? String(+t.percent) : "auto";
+  });
+  const line = $("pline");
+  if (!c) { line.innerHTML = "Type the levels you trade by. R is the distance from the entry to the stop loss: a target at 2R earns twice what the stop risks."; return; }
+  if (!c.complete) {
+    const m = /^target(\d+)$/.exec(c.box || ""), el = m ? $("ptgt" + (+m[1] - 1 || "")) : $(PBOX[c.box] || "");
+    const none = c.entry == null && c.stop == null && !(c.targets || []).length;
+    if (el && el.classList && !none) el.classList.add("bad");
+    line.innerHTML = none ? "Only the note is saved. Type the levels you trade by to make it a call." : `<span class="down">Not complete: ${esc(c.problem || "")}</span> It is kept as a draft and left out of the PDF of all calls.`;
+    return;
   }
+  const rs = (v, d) => "₹" + Number(v).toLocaleString("en-IN", {minimumFractionDigits: d, maximumFractionDigits: d});
+  line.innerHTML = `<b>Risk ${rs(c.risk_share, 2)} a share</b> (${c.risk_pct}%) · ` + (c.qty_used ? `${c.qty_used} shares${c.qty_from === "risk" ? " from your risk setting" : ""} · ${rs(c.risk_rupees, 0)} at risk · needs ${rs(c.capital_needed, 0)}` : esc(c.qty_note || "no quantity"))
+    + ` · R of the targets is ${c.costs_included ? "after charges" : "without charges"}<br>${esc(c.trail_words || "")}. ${esc(c.after_words || "")}.` + (c.warnings || []).map(w => `<div class="w">${esc(w)}</div>`).join("");
 }
-function planVals() { return {side: $("pside").value, buy: num($("pbuy").value), target: num($("ptgt").value), stop: num($("pstop").value)}; }
-function planRR() {
-  const p = planVals();
-  $("prr").innerHTML = p.buy && p.target && p.stop ? rrbar(p.buy, p.stop, p.target) : "";
-  $("psell").textContent = p.side === "short" ? "Sell" : "Buy";
-}
-function planLines() {
+function planLines() {                         // the entry, the stop and every target on the chart
   if (!KC.ready) return;
   PLAN.lines.forEach(KC.unline);
   PLAN.lines = [];
-  const p = planVals(), long = p.side !== "short";
-  [[p.buy, long ? "MY BUY" : "MY SELL", CV("--x-2563eb")], [p.target, "MY TARGET", CV("--x-16a34a")], [p.stop, "MY STOP LOSS", CV("--x-dc2626")]].forEach(([v, t, c]) => {
-    if (v) PLAN.lines.push(KC.line(v, {color: c, width: 2, title: t}));
-  });
+  const p = planVals(), long = p.side !== "sell", add = (v, title, color) => { if (typeof v === "number" && v > 0) PLAN.lines.push(KC.line(v, {color, width: 2, title})); };
+  add(p.entry, long ? "MY BUY" : "MY SELL", CV("--x-2563eb")); add(p.stop, "MY STOP LOSS", CV("--x-dc2626"));
+  p.targets.forEach((t, i) => add(t.price, p.targets.length > 1 ? "MY TARGET " + (i + 1) : "MY TARGET", CV("--x-16a34a")));
 }
 function planSave() {
   clearTimeout(PLAN.timer);
   $("psaved").textContent = "Saving…"; $("psaved").className = "muted";
-  const sym = PLAN.sym || MSYM, body = {symbol: sym, text: $("pnote").value, ...planVals()};
-  [["buy", "pbuy"], ["target", "ptgt"], ["stop", "pstop"]].forEach(([k, id]) => { if (body[k] == null) body[k] = $(id).value.trim(); });   // not a number: the engine says so
+  const sym = PLAN.sym || MSYM, kind = PLAN.kind, note = $("pnote").value, vals = planVals(), body = {symbol: sym, note, draft: true, ...vals};
+  PLAN.calls[kind] = {...vals, own_shares: vals.targets.some(t => t.percent != null), note, complete: false, problem: "Not saved yet."};      // the other plan and back: what was typed is still there
   PLAN.save = async closing => {
     clearTimeout(PLAN.timer); PLAN.save = null;
     try {
-      const r = await jpost("/api/ps/notes", body, closing === true && body.text.length < 15000);      // sent even while the page goes
-      if (sym !== PLAN.sym || PLAN.save) return;                        // another stock is open, or more was typed since
-      $("psaved").textContent = r.ok ? "Saved" + (r.warning ? ` · note: ${r.warning}` : "") : (r.error || "Not saved");
-      $("psaved").className = r.ok && !r.warning ? "muted" : "down";
-    } catch (e) { if (sym === PLAN.sym && !PLAN.save) { $("psaved").textContent = "Not saved: the engine did not answer"; $("psaved").className = "down"; } }
+      const r = await jpost("/api/ps/calls/save", body, closing === true && body.note.length < 15000);      // sent even while the page goes
+      if (sym !== PLAN.sym || PLAN.save && kind === PLAN.kind) return;                        // another stock is open, or more was typed since
+      if (r.ok) PLAN.calls[kind] = r.call;
+      if (kind !== PLAN.kind) return;
+      $("psaved").textContent = !r.ok ? r.error || "Not saved" : r.call && !r.call.complete ? "Draft saved" : r.call ? "Saved" : "";
+      $("psaved").className = r.ok ? "muted" : "down";
+      if (r.ok) planSays(r.call);
+    } catch (e) { if (sym === PLAN.sym && kind === PLAN.kind && !PLAN.save) { $("psaved").textContent = "Not saved: the engine did not answer"; $("psaved").className = "down"; } }
   };
-  PLAN.timer = setTimeout(PLAN.save, 700);
+  PLAN.timer = setTimeout(PLAN.save, 600);
 }
 function keepNow() { if (PLAN.save) PLAN.save(true); if (DRAWN) DRAWN(true); }      // what is still waiting for its pause is saved now
 ["pagehide", "blur"].forEach(t => addEventListener(t, keepNow));
-["pbuy", "ptgt", "pstop", "pside"].forEach(k => $(k).addEventListener("input", () => { planLines(); planRR(); planSave(); }));
+["pbuy", "pstop", "pqty", "pside", "ptrail", "ptv", "ptb", "pts", "ptr", "pafter"].forEach(k => $(k).addEventListener("input", () => {
+  if (k === "ptrail") $("ptv").value = "";                          // 1.5 percent is not 1.5 candles
+  planTrail(); planLines(); $("psell").textContent = $("pside").value === "short" ? "SELL PRICE" : "BUY PRICE"; planSave();
+}));
 $("pnote").addEventListener("input", planSave);
+$("pkind").addEventListener("input", () => {
+  if (PLAN.save) PLAN.save();
+  PLAN.kind = $("pkind").value === "intraday" ? "intraday" : "eod"; planFill(PLAN.calls[PLAN.kind]);
+});
+$("ptgts").addEventListener("input", e => { const t = PLAN.tg[+e.target.dataset.t]; if (!t) return; t[e.target.dataset.k] = e.target.value; planLines(); planSave(); });
+$("ptgts").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.add) { PLAN.tg.push({price: "", percent: ""}); return planTargets(PLAN.tg.length - 1); }       // an empty box more is nothing to save yet
+  if (b.dataset.del) { PLAN.tg.splice(+b.dataset.del, 1); planTargets(); planLines(); planSave(); }
+});
 $("pfill").onclick = () => {
   const st = TR && TR.sym === MSYM ? TR.state : null;
   let v = null;
   if (st && st.state === "FORMING") v = {side: "long", buy: st.trigger, stop: st.stop, target: st.target};
   else if (st && !st.delayed && (st.state === "SIGNAL" || st.state === "OPEN")) v = {side: st.side < 0 ? "short" : "long", buy: st.p_in, stop: st.trail ?? st.stop, target: st.target ?? ""};
   if (!v) { $("psaved").textContent = "The trade system shown has no levels right now: switch on Trades or pick another system above."; $("psaved").className = "down"; return; }
-  $("pside").value = v.side; $("pbuy").value = v.buy; $("pstop").value = v.stop; $("ptgt").value = v.target;
-  planLines(); planRR(); planSave();
+  $("pside").value = v.side; $("pbuy").value = v.buy; $("pstop").value = v.stop; PLAN.tg = [{price: String(v.target), percent: ""}];
+  planTargets(); planLines(); planSave();
 };
 
 // ---------------------------------------------------------------------------------------------- Export PDF
-async function chartPicture() {
-  const img = new Image(); img.src = KC.picture(C.chartBg || CV("--card")); await img.decode();       // candles, every panel, lines and drawings
-  const ov = $("mo"), out = document.createElement("canvas");
-  out.width = img.naturalWidth; out.height = img.naturalHeight;
-  const g = out.getContext("2d");
-  g.drawImage(img, 0, 0);
-  g.drawImage(ov, 0, 0, ov.width, ov.height, 0, 0, out.width, out.height);                        // zones, trades, arrows
-  return out;
-}
-function wrapLines(g, text, width) {
-  const out = [];
-  String(text || "").split("\n").forEach(par => {
-    if (!par.trim()) { out.push(""); return; }
-    let line = "";
-    par.split(/(\s+)/).forEach(w => {
-      const test = line + w;
-      if (g.measureText(test).width > width && line.trim()) { out.push(line.trimEnd()); line = w.trimStart(); }
-      else line = test;
-      while (g.measureText(line).width > width && line.length > 1) {          // a very long word: break it
-        let k = line.length; while (k > 1 && g.measureText(line.slice(0, k)).width > width) k--;
-        out.push(line.slice(0, k)); line = line.slice(k);
-      }
-    });
-    out.push(line.trimEnd());
-  });
-  return out;
-}
-async function reportPages() {
-  const W = 1240, H = 1754, M = 70, pages = [];
-  const ink = CF("--x-141a26"), mute = CF("--x-5b6375");
-  const page = () => { const c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d"); g.fillStyle = CF("--x-ffffff"); g.fillRect(0, 0, W, H); pages.push(c); return g; };
-  let g = page(), y = M;
-  const when = new Date().toLocaleString("en-IN", {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit"});
-  const tfName = ({"1m": "1 minute", "3m": "3 minutes", "5m": "5 minutes", "15m": "15 minutes", "30m": "30 minutes", "60m": "1 hour", "2h": "2 hours", "4h": "4 hours", "1d": "daily", "1wk": "weekly", "1mo": "monthly"})[MTF] || MTF;
-  try {                                           // the header: the logo's mark and the name, top right
-    const mark = new Image(); mark.src = "/mark-128.png"; await mark.decode();
-    g.drawImage(mark, W - M - 64, y, 64, 64);
-    g.fillStyle = ink; g.font = "700 24px Inter, Segoe UI, sans-serif"; g.textAlign = "right"; g.fillText("Panchasutra", W - M - 76, y + 40); g.textAlign = "left";
-  } catch (e) {}
-  g.fillStyle = ink; g.font = "700 46px Inter, Segoe UI, sans-serif"; g.fillText(MSYM, M, y + 40);
-  g.font = "400 22px Inter, Segoe UI, sans-serif"; g.fillStyle = mute;
-  g.fillText(`${tfName} chart · ${when} IST${MD && MD.ltp ? " · last " + money(MD.ltp) : ""}`, M, y + 78);
-  y += 110;
-  const pic = await chartPicture(), pw = W - 2 * M;
-  // many panels make a tall picture: it is made narrower so your plan still fits under it
-  const ph = Math.min(Math.round(pic.height * pw / pic.width), 1050), iw = Math.min(pw, Math.round(pic.width * ph / pic.height)), ix = M + (pw - iw) / 2;
-  g.drawImage(pic, ix, y, iw, ph); g.strokeStyle = CF("--x-d9dee6"); g.strokeRect(ix, y, iw, ph);
-  y += ph + 40;
-  const p = planVals();
-  g.fillStyle = ink; g.font = "700 26px Inter, Segoe UI, sans-serif"; g.fillText("My trade plan", M, y); y += 44;
-  const cells = [[p.side === "short" ? "Sell" : "Buy", p.buy, CF("--x-2563eb")], ["Target", p.target, CF("--x-16a34a")], ["Stop loss", p.stop, CF("--x-dc2626")]];
-  const cw = (pw - 40) / 3;
-  cells.forEach(([lab, v, col], i) => {
-    const x0 = M + i * (cw + 20);
-    g.fillStyle = CF("--x-f4f6f9"); g.fillRect(x0, y, cw, 92);
-    g.fillStyle = col; g.fillRect(x0, y, 6, 92);
-    g.fillStyle = mute; g.font = "500 20px Inter, Segoe UI, sans-serif"; g.fillText(lab, x0 + 22, y + 32);
-    g.fillStyle = ink; g.font = "700 32px JetBrains Mono, Consolas, monospace"; g.fillText(v ? money(v) : "–", x0 + 22, y + 74);
-  });
-  y += 120;
-  if (p.buy && p.stop && p.target) {
-    const risk = Math.abs(p.buy - p.stop), rew = Math.abs(p.target - p.buy);
-    g.fillStyle = mute; g.font = "500 21px Inter, Segoe UI, sans-serif";
-    g.fillText(`${p.side === "short" ? "Short" : "Long"} · risk ${money(risk)} (${(risk / p.buy * 100).toFixed(2)}%) · reward ${money(rew)} (${(rew / p.buy * 100).toFixed(2)}%) · 1 : ${(rew / risk).toFixed(2)}`, M, y);
-    y += 46;
+// The chart is laid out at the PDF's size and drawn at its fineness (web/callpdf.js), with a still picture of it on top so
+// nothing jumps on screen; then it is put back as it was.
+async function sharpChart(call) {
+  const w = $("mcw"), {realFrom, realTo} = KC.range(), at = w.getBoundingClientRect(), cover = new Image(), had = {flex: w.style.flex, width: w.style.width, height: w.style.height};
+  cover.src = KC.picture(C.chartBg || CV("--card")); await cover.decode();
+  cover.style.cssText = `position:fixed;z-index:5;left:${at.left}px;top:${at.top}px;width:${at.width}px;height:${at.height}px`;
+  $("mrow").appendChild(cover);
+  const candles = MD.candles.slice(Math.max(0, Math.floor(realFrom)), Math.ceil(realTo) + 1), near = CALLPDF.inRange(CALLPDF.marks(call), candles);
+  try {
+    PLAN.lines.forEach(KC.unline); PLAN.lines = [];                     // the PDF draws them itself, with their labels beside the chart
+    CALLPDF.fine(true); KC.levels(() => [...tlevels(), ...near]);
+    w.style.flex = "none"; w.style.width = (Math.round(at.width) === CALLPDF.CHART ? CALLPDF.CHART + 1 : CALLPDF.CHART) + "px"; w.style.height = w.clientHeight + 100 + "px";
+    KC.chart.resize(); await CALLPDF.frames(2);
+    KC.view(realFrom, realTo); await CALLPDF.frames(2); CALLPDF.recut(); overDraw();
+    return await CALLPDF.picture(call, C.chartBg || CV("--card"), $("mo"));
+  } finally {
+    CALLPDF.fine(false); Object.assign(w.style, had); KC.levels(tlevels);
+    KC.chart.resize(); await CALLPDF.frames(2); KC.view(realFrom, realTo); planLines(); await CALLPDF.frames(2); CALLPDF.recut(); overDraw(); cover.remove();
   }
-  g.fillStyle = ink; g.font = "700 26px Inter, Segoe UI, sans-serif"; g.fillText("My commentary", M, y); y += 40;
-  g.font = "400 23px Inter, Segoe UI, Nirmala UI, sans-serif"; g.fillStyle = ink;
-  const lines = wrapLines(g, $("pnote").value.trim() || "(no commentary written)", pw);
-  const lh = 34;
-  lines.forEach(line => {
-    if (y + lh > H - M - 40) { g = page(); y = M; g.font = "400 23px Inter, Segoe UI, Nirmala UI, sans-serif"; g.fillStyle = ink; }
-    g.fillText(line, M, y + 24); y += lh;
-  });
-  // every page: where the prices came from and how fresh, and that this is not advice
-  const src = (MD && MD.source && MD.source.label) || "Delayed · Yahoo · ~15 min";
-  pages.forEach((c, i) => {
-    const gg = c.getContext("2d"); gg.fillStyle = mute; gg.font = "400 18px Inter, Segoe UI, sans-serif";
-    gg.fillText(`Prices: ${src} · made ${when} IST · my own notes, not investment advice`, M, H - 62);
-    gg.fillText(`${MSYM} · page ${i + 1} of ${pages.length}`, M, H - 36);
-  });
-  return pages;
 }
 let TOAST = 0;
 function toast(text) {
@@ -777,12 +779,18 @@ async function exportPdf() {
   if (!MD || !KC.ready) return;
   const say = (t, cls) => { $("ppdfmsg").textContent = t; $("ppdfmsg").className = cls; toast(t); };
   const btns = [$("ppdf"), $("ppdftop")]; btns.forEach(b => { b.disabled = true; }); say("Making the PDF…", "muted");
+  let job = null;
   try {
-    const pages = (await reportPages()).map(c => c.toDataURL("image/jpeg", 0.9));
-    const r = await jpost("/api/ps/pdf", {symbol: MSYM, pages, open: SQ.get("noopen") !== "1"});
-    if (!r.ok) throw new Error(r.error || "not saved");
+    if (PLAN.save) await PLAN.save();                                   // the numbers of what is typed now
+    const s = await CALLPDF.post("start", {symbol: MSYM, kind: PLAN.kind}); job = s.job;
+    const c = s.calls[0] || {symbol: MSYM, kind: PLAN.kind, side: "buy", targets: [], note: "", complete: false, problem: "No levels are saved for this stock."}, last = MD.candles.at(-1), src = (MD.source && MD.source.label) || "Delayed · Yahoo · ~15 min";
+    const x = {tf: MTF, pic: null, made: s.made, source: src, candle: CALLPDF.candleTime(last && last.time, MTF), now: MD.ltp ? {ltp: last.close, label: src} : c.price_now, n: 0, number() { return ++this.n; }};
+    await CALLPDF.ready();
+    try { x.pic = await sharpChart(c); } catch (e) { x.why = e.message || String(e); }
+    await CALLPDF.callPages(c, x, page => CALLPDF.send(job, x.n, page));
+    const r = await CALLPDF.post("finish", {job, open: SQ.get("noopen") !== "1"});
     say(`Saved to ${r.path}${r.opened ? " and opened" : ""}.`, "up");
-  } catch (e) { say("The PDF was not made: " + (e.message || e), "down"); }
+  } catch (e) { if (job) CALLPDF.post("cancel", {job}).catch(() => {}); say("The PDF was not made: " + (e.message || e), "down"); }
   btns.forEach(b => { b.disabled = false; });
 }
 $("ppdf").onclick = $("ppdftop").onclick = exportPdf;
