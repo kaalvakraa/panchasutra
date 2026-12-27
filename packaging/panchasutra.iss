@@ -47,6 +47,8 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Source: "..\dist\Panchasutra\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
+; a year of NSE's daily files for the NSE cash 2000 list, when the file lies beside this setup (tools/nse2000_pack.py): no download needed then
+Source: "{src}\nse2000-data.pack"; DestDir: "{app}"; Flags: external ignoreversion skipifsourcedoesntexist
 
 [Icons]
 ; the AppUserModelID lets an unpackaged app show Windows notifications (the app sets the same ID at start-up)

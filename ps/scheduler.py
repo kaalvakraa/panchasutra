@@ -503,7 +503,7 @@ def _nse2000(log=print):
     """Now and then: the evening's file for the NSE cash 2000 list, once you have switched it on (ps/nse2000.py)."""
     try:
         from . import nse2000 as N2
-        N2.look(log=log)
+        N2.starter(log) or N2.look(log=log)
         N2.let_go()
     except Exception as e:
         log(f"panchasutra: NSE cash 2000: {e}")

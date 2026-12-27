@@ -439,7 +439,9 @@ class _Progress extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (s['job'] != null) ...[
               Text(
-                  s['job'] == 'download'
+                  s['job'] == 'unpack'
+                      ? 'Loading the stock data that came with the app: $done of $total days'
+                      : s['job'] == 'download'
                       ? 'Downloading NSE\'s daily files: $done of $total${'${s['text'] ?? ''}'.isEmpty ? '' : ' · ${s['text']}'}'
                       : 'Checking the stocks: ${'${s['text'] ?? ''}'.isNotEmpty ? s['text'] : '$done of $total'}',
                   maxLines: 1,

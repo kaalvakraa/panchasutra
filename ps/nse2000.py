@@ -76,6 +76,7 @@ def meta():
 
 def _set_meta(**k):
     with _LOCK:
+        META.parent.mkdir(parents=True, exist_ok=True)          # not there on a new installation
         files.write(META, json.dumps({**meta(), **k}))
 
 
@@ -226,8 +227,12 @@ def download(log=print):
     todo = missing()
     if not _claim("download"):
         return False
-    _set_meta(on=True)
-    _background(_download, todo, log)
+    try:
+        _set_meta(on=True)
+        _background(_download, todo, log)
+    except Exception:
+        STATE["job"] = None                      # it did not start: never "downloading" for good
+        raise
     return True
 
 
@@ -240,6 +245,80 @@ def _download(todo, log=print, then=False):
         STATE["job"] = None
     if then and got and meta()["picks"]:
         run(meta()["picks"], log=log, remember=False)
+
+
+# ----------------------------------------------------------------------------- the days that came with the setup
+PACK = "nse2000-data.pack"                 # a zip of day files (tools/nse2000_pack.py); the setup copies it from beside itself into the app's folder
+_PACK_SEEN = set()
+
+
+def _pack():
+    """The data file that came with this installation, or None."""
+    import os
+    import sys
+    from pathlib import Path
+    said = os.environ.get("PANCHASUTRA_NSE_PACK")
+    p = Path(said) if said else Path(sys.executable).resolve().parent.parent / PACK if getattr(sys, "frozen", False) else None
+    try:
+        return p if p is not None and p.is_file() else None
+    except OSError:
+        return None
+
+
+def starter(log=print):
+    """A first start without a download: the packed days are unpacked and the usual things run on them. Looked at once per start."""
+    p = _pack()
+    if p is None or p in _PACK_SEEN or len(have()) >= WANT or STATE["job"]:
+        return False
+    if not _claim("unpack"):
+        return False
+    _PACK_SEEN.add(p)
+    _background(_starter, p, log)
+    return True
+
+
+def _starter(p, log=print):
+    got = 0
+    try:
+        got = unpack(p)
+        log(f"panchasutra: NSE cash 2000: {got} days taken from the packed data")
+    except Exception as e:
+        STATE["error"] = f"The packed stock data could not be read: {str(e)[:160]}"
+        log(f"panchasutra: NSE cash 2000: {STATE['error']}")
+    finally:
+        STATE["job"] = None
+    if got and result() is None:
+        picks = meta()["picks"] or [x["key"] for x in catalog() if x["on"]]
+        if picks:
+            run(picks, log=log, remember=False)
+
+
+def unpack(path):
+    """The day files of a pack that are not here yet. Each is read before it is kept. Returns how many came."""
+    import re
+    import zipfile
+    got, there = 0, {f"{d:%Y%m%d}" for d in have()}
+    with zipfile.ZipFile(path) as z:
+        days = [i for i in z.infolist() if re.fullmatch(r"\d{8}\.npz", i.filename) and i.filename[:8] not in there and 0 < i.file_size < 3_000_000]
+        STATE.update(done=0, total=len(days))
+        DAYS.mkdir(parents=True, exist_ok=True)
+        for k, i in enumerate(sorted(days, key=lambda i: i.filename, reverse=True)):
+            if STATE["cancel"]:
+                break
+            day = dt.datetime.strptime(i.filename[:8], "%Y%m%d").date()
+            tmp = _path(day).with_suffix(".tmp")
+            tmp.write_bytes(z.read(i))
+            files.replace(tmp, _path(day))
+            got += _read_day(day) is not None                     # a damaged one is deleted again
+            STATE["done"] = k + 1
+        try:
+            off = json.loads(z.read("no_file.json"))              # weekdays NSE has no file for: never asked again
+            off = [x for x in off if isinstance(x, str)]
+        except (KeyError, ValueError, TypeError):
+            off = []
+    if got:
+        _set_meta(on=True, no_file=sorted({*meta()["no_file"], *off}))
+    return got
 
 
 _TRIED = {"at": 0.0}
@@ -739,9 +818,13 @@ def run(picks, log=print, remember=True):
         raise ValueError("Download the daily files first.")
     if not _claim("scan"):
         return False
-    if remember:
-        _set_meta(picks=picks)
-    _background(_run, picks, log)
+    try:
+        if remember:
+            _set_meta(picks=picks)
+        _background(_run, picks, log)
+    except Exception:
+        STATE["job"] = None
+        raise
     return True
 
 
@@ -776,6 +859,7 @@ def result():
 
 
 def view():
+    starter()                                  # the days that came with the setup, on the first look
     days, m, r = have(), meta(), result()
     items = catalog()
     names = {x["key"] for x in items}

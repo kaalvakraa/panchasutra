@@ -244,6 +244,11 @@ void main() {
     expect(find.textContaining('could not be run, so it is not known'), findsOneWidget);
   });
 
+  testWidgets('the stock data that came with the app says it is loading', (t) async {
+    await big(t, () => nse(days: 0, job: 'unpack', result: false));
+    expect(find.textContaining('Loading the stock data that came with the app: 30 of 260 days'), findsOneWidget);
+  });
+
   testWidgets('a run that started by itself shows up, also after a request that failed', (t) async {
     var done = false, down = false;
     final (asked, _) = await big(t, () => down ? throw Exception('no answer') : nse(result: done));

@@ -12,7 +12,9 @@
   and of all together. The same boxes are under every stock's chart. **My calls** keeps them after a stock leaves the list.
 - **Export all calls to PDF:** a summary and one page a call, with charts drawn at print size.
 - **NSE cash 2000**, inside End of day: filters, screeners, trade setups, strategies and indicators on the 2,000 most traded NSE
-  shares, from NSE's own daily files. Thin trading, delivery-only series and likely circuits are shown.
+  shares, from NSE's own daily files. Thin trading, delivery-only series and likely circuits are shown. A data file laid
+  beside the setup (`tools/nse2000_pack.py`) brings the first year, so nothing has to be downloaded. (The download button
+  never started on a new installation; fixed.)
 - **Any screener can be removed**, the built-in ones too, and brought back.
 - **Stocks in radar** shows what each of your own trade setups and indicators picks, under its name.
 - **Fixed:** the app crashed every time it closed ("Not Responding" for up to 20 seconds); Market Lab used up to three processor
