@@ -58,7 +58,7 @@ def market(monkeypatch, fresh):  # noqa: F811
         return {"s": "ok", "d": [{"n": n, "s": "ok", "v": dict(zip(("lp", "open_price", "high_price", "low_price", "prev_close_price", "volume"), quotes[n]))} if n in quotes
                                  else {"n": n, "s": "error", "v": {}} for n in names]}
     monkeypatch.setattr(B, "call", call)
-    monkeypatch.setattr(N, "SURVEILLANCE", "")
+    monkeypatch.setattr(N.D, "universe", lambda refresh=False: {"fno": ["UP"], "cash": ["UP"], "fetched": 1})
     return {"clock": clock, "quotes": quotes, "asked": asked}
 
 

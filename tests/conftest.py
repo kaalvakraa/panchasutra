@@ -81,9 +81,17 @@ def _block_network(monkeypatch):
     yield
 
 
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    BLOCKED.extend(getattr(node, "workeroutput", {}).get("blocked", []))       # tests run side by side (pytest-xdist): each process has its own list
+
+
 def pytest_sessionfinish(session, exitstatus):
     # a test that swallowed the error still counts as touching the network
-    if BLOCKED and exitstatus == 0:
+    if hasattr(session.config, "workeroutput"):
+        session.config.workeroutput["blocked"] = list(BLOCKED)
+        return
+    if BLOCKED:
         print(f"\nTests tried to reach the network: {sorted(set(BLOCKED))}")
         print("\n".join(STACKS[:3]))
         session.exitstatus = 1
