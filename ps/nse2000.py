@@ -243,8 +243,14 @@ def _download(todo, log=print, then=False):
         STATE["error"], got = f"The download stopped: {str(e)[:200]}", 0
     finally:
         STATE["job"] = None
-    if then and got and meta()["picks"]:
-        run(meta()["picks"], log=log, remember=False)
+    if then and got and result() is not None:
+        run(_usual(), log=log, remember=False)
+
+
+def _usual():
+    """What you last chose to run, or what is ticked at the start."""
+    names = {x["key"]: x for x in catalog()}
+    return [k for k in meta()["picks"] or () if k in names and not names[k]["na"]] or [k for k, x in names.items() if x["on"] and x["kind"] != "strategy"]
 
 
 # ----------------------------------------------------------------------------- the days that came with the setup
@@ -288,7 +294,7 @@ def _starter(p, log=print):
     finally:
         STATE["job"] = None
     if got and result() is None:
-        picks = meta()["picks"] or [x["key"] for x in catalog() if x["on"]]
+        picks = _usual()
         if picks:
             run(picks, log=log, remember=False)
 
@@ -501,6 +507,7 @@ def let_go(after=600):
     with _READ:
         if _PANEL["p"] is not None and time.time() - _PANEL["used"] > after and not STATE["job"]:
             _PANEL.update(key=None, p=None)
+            _TODAY.update(p=None, time=None)
 
 
 def frame(sym):
@@ -757,8 +764,48 @@ def _strategy(w, name, nifty):
     return ask
 
 
-def scan(picks, p=None, gate=None, size=SIZE):
-    """Run the picked things on the chosen stocks of the panel. Returns the result as it is kept."""
+def _newest(log=print):
+    """Before a run: NSE's files that came out since the last one here. Returns what to say when they could not be had."""
+    todo = [d for d in missing() if d > have()[-1]]
+    if not todo:
+        return None
+    STATE["text"] = "getting NSE's newest daily file" + ("s" if len(todo) > 1 else "")
+    fetch_days(todo, log=log)
+    said, STATE["error"] = STATE["error"], None
+    left = [d for d in missing() if d > have()[-1]]
+    return said if left and said else None
+
+
+def _with_today(p, log=print):
+    """(the table with today's candles, which stocks, what is left out, about today's prices) or (p, None, None, why not)."""
+    from . import nse_today as T
+    if not T.wanted(p.days[-1]):
+        return p, None, None, None
+    ids, out = choose(p)
+
+    def tell(done, total):
+        STATE["text"] = f"today's prices from your broker, {done} of {total} stocks"
+    try:
+        rows, name, at = T.fetch([p.stocks[j] for j in ids], tell, lambda: STATE["cancel"])
+    except T.NoPrices as e:
+        return p, None, None, {"why": str(e)}
+    except InterruptedError:
+        raise
+    except Exception as e:
+        log(f"panchasutra: NSE cash 2000: today's prices: {type(e).__name__}: {e}")
+        return p, None, None, {"why": "Today's prices could not be read."}
+    q = T.add(p, M.now_ist().date(), rows)
+    there = [j for j in ids if not np.isnan(q.close[-1, j])]
+    if not there:
+        return p, None, None, {"why": "No stock has traded today yet."}
+    return q, there, {**out, "no_candle": out["no_candle"] + len(ids) - len(there)}, {"from": name, "at": int(at), "final": T.final(), "stocks": len(there)}
+
+
+_TODAY = {"p": None, "time": None}          # the table of the last run with today's prices, for "why it matched"
+
+
+def scan(picks, p=None, gate=None, size=SIZE, only=None, left=None):
+    """Run the picked things on the chosen stocks of the panel (`only`: these, with `left` out). Returns the result as it is kept."""
     from . import pinedata as PD
     from . import pinestore as STORE
     from . import radar as R
@@ -768,14 +815,16 @@ def scan(picks, p=None, gate=None, size=SIZE):
     p = p or panel()
     if p is None:
         raise ValueError("There are no daily files on this computer yet.")
-    chosen, left_out = choose(p, size)
+    chosen, left_out = choose(p, size) if only is None else (only, left)
     items = {x["key"]: x for x in catalog()}
     picks = [k for k in dict.fromkeys(picks) if k in items and not items[k]["na"]]
     if not picks:
         raise ValueError("Choose at least one thing to run.")
     fl, scripts, rr = {f["id"]: f for f in SC.filters(all_=True)}, {s["id"]: s for s in STORE.load()}, R.rules()
-    nifty = SWING.nifty_table() if any(k[0] == "w" for k in picks) else None
-    prices = PD.Data("", "1d", daily=lambda s: PD._daily("NIFTY") if s == "NIFTY" else p.frame(s))
+    from . import nse_today as T
+    index = T.nifty(p.days[-1])
+    nifty = SWING.nifty_table(index) if any(k[0] == "w" for k in picks) else None
+    prices = PD.Data("", "1d", daily=lambda s: index if s == "NIFTY" else p.frame(s))
     work = []
     for k in picks:
         w = _Work(items[k])
@@ -831,12 +880,17 @@ def run(picks, log=print, remember=True):
 def _run(picks, log=print):
     from . import cpu
     try:
+        note = _newest(log)
+        if STATE["cancel"]:
+            raise InterruptedError
+        STATE.update(done=0, total=0, text="reading the daily files")
+        p, only, left, today = _with_today(panel(), log)
         STATE["text"] = "waiting for other work to finish"
-        with cpu.job("nse2000.scan", "background", full_speed=not cpu.market_hours()) as j:      # it still steps aside for the screen and the scans
-            STATE["text"] = "reading the daily files"
-            panel()
+        with cpu.job("nse2000.scan", "background", full_speed=not cpu.market_hours(), duty=0.6) as j:      # it still steps aside for the screen and the scans
             STATE["text"] = ""
-            r = scan(picks, gate=j.gate)
+            r = scan(picks, p, j.gate, only=only, left=left)
+        r["today"], r["note"] = today, note
+        _TODAY.update(p=p if only else None, time=r["time"])
         with _LOCK:
             files.write(RESULT, json.dumps(r, ensure_ascii=False))
         log(f"panchasutra: NSE cash 2000: {len(r['picks'])} things run on {r['stocks']} stocks in {r['seconds']} s")
@@ -858,6 +912,11 @@ def result():
         return None
 
 
+def _priced(r):
+    """A result made with the broker's prices of its last day, not with NSE's file of it."""
+    return bool((r.get("today") or {}).get("from"))
+
+
 def view():
     starter()                                  # the days that came with the setup, on the first look
     days, m, r = have(), meta(), result()
@@ -870,7 +929,8 @@ def view():
            "picks": [x for x in m["picks"] if x in names] if m["picks"] is not None else [x["key"] for x in items if x["on"] and x["kind"] != "strategy"],
            "surveillance": SURVEILLANCE, "result": None}
     if r:
-        out["result"] = {**{k: r.get(k) for k in ("day", "time", "seconds", "stocks", "days")}, "old": bool(days) and r.get("day") != days[-1].isoformat(),
+        out["result"] = {**{k: r.get(k) for k in ("day", "time", "seconds", "stocks", "days", "today", "note")},
+                         "old": bool(days) and (str(r.get("day")) < days[-1].isoformat() or (r.get("day") == days[-1].isoformat() and _priced(r))),
                          "left_out": [{"why": w, "n": r["left_out"].get(k, 0)} for k, w in WHY_OUT if (r.get("left_out") or {}).get(k)],
                          # a screener removed or a script deleted since is not listed any more
                          "items": [{"key": k, **{q: v.get(q) for q in ("name", "kind", "bias", "short", "failed", "why", "error")}, "count": len(v["syms"]),
@@ -939,7 +999,9 @@ def rows(item="all", min_crore=5.0, side="all", q="", limit=300):
     for x in out:
         x["trade"] = TR.tag(x["sym"], x["side"] if x["side"] in ("long", "short", "conflict") else "setup", "eod", fno, {"turnover": x["median"]})
         x["plan"], x["no_plan"] = None, None
-        if x.get("circuit"):
+        if _priced(r) and not r["today"].get("final"):
+            x["no_plan"] = "Today's candle is not finished: the plan comes with a run after 15:30."
+        elif x.get("circuit"):
             x["no_plan"] = "Likely at its price limit (circuit): it may not be possible to buy or sell, so no plan is shown."
         elif x["side"] in ("long", "short", "none") and (x["side"] != "short" or x["sym"] in fno):
             x["plan"] = _plan(x, st, PLAN)
@@ -963,7 +1025,13 @@ def why(sym, item):
     if item[:2] not in ("f:", "s:") or not item[2:].isdigit():
         raise ValueError("Only a screener has conditions to show.")
     f = next((x for x in SC.filters(all_=True) if x["id"] == int(item[2:])), None)
-    p = panel()
+    r = result()
+    if r and _priced(r):                                     # the numbers this list was made from, not the finished day's
+        p = _TODAY["p"] if _TODAY["time"] == r["time"] else None
+        if p is None:
+            raise ValueError("This list was made with that moment's prices, which are not kept. Press Run now to see the numbers.")
+    else:
+        p = panel()
     if f is None or p is None or sym not in p.at:
         raise ValueError("There is nothing to show for this stock.")
     if E.timeframes(f) - {"d", "w"}:

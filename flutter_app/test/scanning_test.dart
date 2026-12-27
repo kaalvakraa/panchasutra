@@ -114,7 +114,7 @@ void main() {
   });
 
   // ---------------------------------------------------------------- NSE cash 2000
-  Map<String, dynamic> nse({int days = 262, String? job, bool result = true, String? error}) => {
+  Map<String, dynamic> nse({int days = 262, String? job, bool result = true, String? error, Map<String, dynamic>? today, String? note}) => {
         'on': days > 0,
         'state': {'job': job, 'done': 30, 'total': 260, 'error': error, 'text': job == 'download' ? '02 Nov 2026' : ''},
         'days': days,
@@ -140,6 +140,8 @@ void main() {
                 'seconds': 71.2,
                 'stocks': 1987,
                 'days': 262,
+                'today': today,
+                'note': note,
                 'old': false,
                 'left_out': [
                   {'why': 'on the SME board', 'n': 410},
@@ -244,6 +246,16 @@ void main() {
     expect(find.textContaining('could not be run, so it is not known'), findsOneWidget);
   });
 
+  testWidgets('a list says which prices it was made from', (t) async {
+    await big(t, () => nse(today: {'from': 'FYERS', 'at': 1798092120, 'final': false, 'stocks': 1990}));
+    expect(find.textContaining('TODAY, NOT FINAL: made from FYERS prices of 11:32'), findsOneWidget);
+  });
+
+  testWidgets('... and why today is not in it', (t) async {
+    await big(t, () => nse(today: {'why': 'Log in to FYERS for today\'s prices.'}));
+    expect(find.textContaining("Made from the finished candles of 24 Dec. Log in to FYERS for today's prices."), findsOneWidget);
+  });
+
   testWidgets('the stock data that came with the app says it is loading', (t) async {
     await big(t, () => nse(days: 0, job: 'unpack', result: false));
     expect(find.textContaining('Loading the stock data that came with the app: 30 of 260 days'), findsOneWidget);
@@ -280,7 +292,7 @@ void main() {
 
   testWidgets('NSE cash 2000 fits the smallest window and a large one', (t) async {
     for (final size in const [Size(880, 480), Size(1920, 1080)]) {
-      await big(t, nse, size: size);
+      await big(t, () => nse(today: {'from': 'FYERS', 'at': 1798092120, 'final': false, 'stocks': 1990}), size: size);
       expect(t.takeException(), isNull, reason: '$size');
       expect(find.text('ALPHA').hitTestable(), findsOneWidget, reason: '$size');
       expect(t.getRect(find.byType(ListView).last).height, greaterThan(180), reason: '$size');

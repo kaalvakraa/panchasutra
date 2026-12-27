@@ -172,7 +172,7 @@ void main() {
     final before = ((await scanNow())['scan'] as Map?)?['id'];
     var asked = false;
     Map<String, dynamic> after = const {};
-    for (var i = 0; i < 90; i++) {
+    for (var i = 0; i < 150; i++) {
       if (!asked) asked = (await engine.post('/api/ps/run', {'kind': 'eod', 'refresh': false}))['busy'] != true;
       await pumpFor(tester, const Duration(seconds: 2));
       after = await scanNow();

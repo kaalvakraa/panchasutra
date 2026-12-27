@@ -15,6 +15,8 @@
   shares, from NSE's own daily files. Thin trading, delivery-only series and likely circuits are shown. A data file laid
   beside the setup (`tools/nse2000_pack.py`) brings the first year, so nothing has to be downloaded. (The download button
   never started on a new installation; fixed.)
+  Every run uses the newest prices there are: NSE's newest file is fetched first, and on a trading day today's prices come from
+  your broker (FYERS: 40 requests, a bit over a minute), marked "today, not final" until the close.
 - **Any screener can be removed**, the built-in ones too, and brought back.
 - **Stocks in radar** shows what each of your own trade setups and indicators picks, under its name.
 - **Fixed:** the app crashed every time it closed ("Not Responding" for up to 20 seconds); Market Lab used up to three processor

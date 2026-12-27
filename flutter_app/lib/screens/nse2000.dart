@@ -250,7 +250,7 @@ class _Nse2000ScreenState extends State<Nse2000Screen> with ReadsOnShow {
                       : 'Run your screeners, setups and indicators and the app\'s own filters on about 2000 stocks at once. It works in the background.',
                 ),
                 const SizedBox(height: Gap.sm),
-                Text('Finished daily candles only: these stocks are not part of the live or intraday scans. Funds, SME shares, shares under ₹10 and shares that hardly trade are left out.',
+                Text('Each run uses the newest prices: finished daily candles, and today\'s prices from your broker while the market is open. Funds, SME shares, shares under ₹10 and shares that hardly trade are left out.',
                     style: t.textTheme.bodySmall),
                 const SizedBox(height: Gap.md),
                 Wrap(spacing: Gap.sm, runSpacing: Gap.sm, children: [
@@ -378,19 +378,46 @@ class _Nse2000ScreenState extends State<Nse2000Screen> with ReadsOnShow {
         ],
       );
 
+  bool get _low => MediaQuery.sizeOf(context).height < 600;           // a low window keeps its room for the stocks
+
+  /// Which prices the list was made from: today's from the broker (finished or not), or the last finished day and why.
+  Widget _madeFrom(Map<String, dynamic> r) {
+    final today = r['today'] is Map ? Map<String, dynamic>.from(r['today'] as Map) : const <String, dynamic>{};
+    final t = Theme.of(context).textTheme.bodySmall;
+    final day = fmtWhen(r['day']);
+    if (today['from'] == null) {
+      final why = [today['why'], r['note']].whereType<String>().join(' ');
+      if (why.isEmpty) return const SizedBox.shrink();                    // the header says the day
+      return Text('Made from the finished candles of $day. $why', key: const Key('nse2000-from'), maxLines: _low ? 1 : 2, overflow: TextOverflow.ellipsis,
+          style: t?.copyWith(color: Palette.warn));
+    }
+    final at = DateTime.fromMillisecondsSinceEpoch(((today['at'] as num) * 1000).round(), isUtc: true).add(const Duration(hours: 5, minutes: 30));
+    final clock = '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
+    final done = today['final'] == true;
+    return Text(
+        done
+            ? 'Made from today\'s closing prices from ${today['from']} at $clock. NSE\'s own file comes in the evening.'
+            : 'TODAY, NOT FINAL: made from ${today['from']} prices of $clock. A stock can leave this list before the market closes. Press Run now for newer prices.',
+        key: const Key('nse2000-from'),
+        maxLines: _low ? 1 : 2,
+        overflow: TextOverflow.ellipsis,
+        style: t?.copyWith(color: done ? null : Palette.warn, fontWeight: done ? null : FontWeight.w700));
+  }
+
   /// How many stocks were looked at and why the others were not, and what is not checked.
   Widget _facts(Map<String, dynamic> r, List<Map<String, dynamic>> items) {
     final t = Theme.of(context).textTheme.bodySmall;
     final out = [for (final x in (r['left_out'] as List?) ?? const []) '${(x as Map)['n']} ${x['why']}'];
     final left = out.fold<int>(0, (a, s) => a + (int.tryParse(s.split(' ').first) ?? 0));
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _madeFrom(r),
       if (r['old'] == true) Text('Newer prices are here than the ones this list was made from. Press Run now.', style: t?.copyWith(color: Palette.warn)),
       Tooltip(
         message: out.join('\n'),
         child: Text('${r['stocks']} stocks checked in ${r['seconds']} s${out.isEmpty ? '' : ' · $left left out: ${out.join(', ')}'}',
-            maxLines: 2, overflow: TextOverflow.ellipsis, style: t),
+            maxLines: _low && r['today'] != null ? 1 : 2, overflow: TextOverflow.ellipsis, style: t),
       ),
-      Text('${data!['surveillance']}', maxLines: 2, overflow: TextOverflow.ellipsis, style: t?.copyWith(color: Palette.warn)),
+      Text('${data!['surveillance']}', maxLines: _low ? 1 : 2, overflow: TextOverflow.ellipsis, style: t?.copyWith(color: Palette.warn)),
     ]);
   }
 
