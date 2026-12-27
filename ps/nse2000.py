@@ -832,7 +832,7 @@ def _run(picks, log=print):
     from . import cpu
     try:
         STATE["text"] = "waiting for other work to finish"
-        with cpu.job("nse2000.scan", "background") as j:
+        with cpu.job("nse2000.scan", "background", full_speed=not cpu.market_hours()) as j:      # it still steps aside for the screen and the scans
             STATE["text"] = "reading the daily files"
             panel()
             STATE["text"] = ""
