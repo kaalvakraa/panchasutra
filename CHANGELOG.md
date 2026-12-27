@@ -17,6 +17,9 @@
   never started on a new installation; fixed.)
   Every run uses the newest prices there are: NSE's newest file is fetched first, and on a trading day today's prices come from
   your broker (FYERS: 40 requests, a bit over a minute), marked "today, not final" until the close.
+- **One chart everywhere:** Smart Money, the Sector Map and the Swing Lab open the full stock window, on KLineChart, with its
+  drawing tools, your scripts and your levels. TradingView's chart library is gone from the app.
+- **A search bar on Market Lab** finds any NSE share by name or symbol, and Nifty, Sensex and the other indices.
 - **Any screener can be removed**, the built-in ones too, and brought back.
 - **Stocks in radar** shows what each of your own trade setups and indicators picks, under its name.
 - **Fixed:** the app crashed every time it closed ("Not Responding" for up to 20 seconds); Market Lab used up to three processor

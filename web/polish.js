@@ -66,8 +66,8 @@
     window.__psTheme(null);
     return dark;
   };
-  var hiddenByApp = false;
-  var isHidden = function () { return hiddenByApp || document.hidden; };
+  var hiddenByApp = false, covered = false;
+  var isHidden = function () { return hiddenByApp || covered || document.hidden; };
   window.__psIsHidden = isHidden;
 
   var plain = window.setInterval.bind(window);
@@ -125,6 +125,35 @@
   var check = function () { var h = isHidden(); if (h !== was) { was = h; change(h); } };
   document.addEventListener("visibilitychange", check);
   window.__psHidden = function (on) { hiddenByApp = !!on; check(); };
+
+  // The chart of a stock or an index, over any Market Lab page: the full stock window (stock.html, KLineChart), the only chart
+  // the pages have. The page under it rests until it is closed. strat: whose trades to show on it, or "edit:NAME", "pine:3"...
+  window.__psChart = function (sym, strat, tf) {
+    var old = document.getElementById("fullchart");
+    if (old) old.remove();
+    var w = document.createElement("div"), q = new URLSearchParams({sym: sym}), index = /^(NIFTY|BANKNIFTY|FINNIFTY|MIDCPNIFTY|SENSEX)$|^\^/.test(sym);
+    w.id = "fullchart";
+    // on the page itself, not in a part of it: these styles do not depend on the part's own
+    w.style.cssText = "position:fixed;inset:0;z-index:400;background:var(--card)";
+    if (strat) q.set("strat", strat);
+    q.set("tf", tf || (index ? "5m" : "1d"));
+    w.innerHTML = '<iframe title="Chart" src="/stock.html?' + q.toString().replace(/"/g, "%22") + '"></iframe><button aria-label="Close the chart">\u2715</button>';
+    var end = function () {
+      w.remove(); removeEventListener("message", said); removeEventListener("keydown", esc);
+      if (!document.getElementById("fullchart")) { document.documentElement.style.overflow = ""; covered = false; check(); }
+      window.dispatchEvent(new Event("ps-chart-closed"));
+    };
+    var said = function (e) { if (e.origin === location.origin && e.data === "ps-close") end(); };
+    var esc = function (e) { if (e.key === "Escape") end(); };       // while the keyboard is still with the page
+    addEventListener("message", said);
+    addEventListener("keydown", esc);
+    w.querySelector("button").onclick = end;
+    var f = w.querySelector("iframe");            // the chart brings its own close button; this one is for when it cannot load
+    f.onload = function () { var d = f.contentDocument; if (d && d.getElementById("mx")) { var b = w.querySelector("button"); if (b) b.remove(); } f.focus(); };
+    document.body.appendChild(w);
+    document.documentElement.style.overflow = "hidden";          // one scroll bar: the chart's
+    covered = true; check();
+  };
 })();
 
 // Lists, colour boxes and questions, drawn by the page itself.

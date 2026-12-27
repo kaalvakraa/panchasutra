@@ -212,6 +212,6 @@ def test_search_finds_symbols_and_allows_unlisted(paper, monkeypatch):
     monkeypatch.setattr(D, "universe", lambda: {"cash": ["RELIANCE", "RELAXO", "TCS"], "fno": ["RELIANCE"]})
     monkeypatch.setattr(P, "_last_close", lambda s: None)
     r = P.search("rel")["results"]
-    assert [x["symbol"] for x in r][:2] == ["RELAXO", "RELIANCE"]
+    assert [x["symbol"] for x in r][:2] == ["RELIANCE", "RELAXO"]          # F&O stocks first
     assert r[-1]["unlisted"] and r[-1]["symbol"] == "REL"
     assert P.search("")["results"] == []

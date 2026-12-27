@@ -174,7 +174,7 @@ def test_a_note_is_kept_for_the_stock_it_was_typed_on():
 
 
 def test_only_the_chart_asked_for_last_is_drawn():
-    for page, fn in (("stock.html", "loadChart"), ("smart.html", "loadChart"), ("sector.html", "mload")):
+    for page, fn in (("stock.html", "loadChart"),):
         s = (WEB / page).read_text(encoding="utf-8")
         body = s[s.index(f"async function {fn}()"):]
         body = body[:body.index("\n}\n")]

@@ -28,6 +28,21 @@ void main() {
     final engine = await Engine.connect();
     final deep = Platform.environment['PANCHASUTRA_DEEP'] == '1';           // the engine is known to have the data
 
+    // ---- the search bar on Market Lab
+    await tester.tap(find.text('Market Lab').first);
+    expect(await shows(find.byKey(const Key('market-search'))), isTrue, reason: 'Market Lab has no search bar');
+    await pumpFor(tester, const Duration(seconds: 3));
+    await tester.tap(find.byKey(const Key('market-search')));
+    await tester.enterText(find.byKey(const Key('market-search')), 'nifty');
+    expect(await shows(find.byKey(const Key('found-NIFTY'))), isTrue, reason: 'the search found nothing');
+    await pumpFor(tester, const Duration(seconds: 1));
+    await saveShot(tester, find.byType(Scaffold).first, 'search.png');
+    await tester.tap(find.byKey(const Key('found-NIFTY')));
+    expect(await shows(find.byTooltip('Close the chart')), isTrue, reason: 'the chart did not open');
+    await pumpFor(tester, const Duration(seconds: 3));
+    await tester.tap(find.byTooltip('Close the chart'));
+    await pumpFor(tester, const Duration(seconds: 1));
+
     // ---- a screener is removed and brought back
     await tester.tap(find.text('28 filters').first);
     final arrows = find.descendant(of: find.byType(FiltersScreen), matching: find.byIcon(Icons.expand_more));

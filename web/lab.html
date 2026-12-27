@@ -151,7 +151,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
 const sg = v => v == null ? "–" : (v > 0 ? "+" : "") + v;
 // inside the dashboard the chart opens over the page; on its own this page has no chart, so the stock window takes its place
-const show = (sym, strat, tf) => window.labShow ? window.labShow(sym, strat || "candidate", tf || "1d") : location.href = "/stock.html?" + new URLSearchParams({sym, strat: strat || "candidate", tf: tf || "1d"});
+const show = (sym, strat, tf) => __psChart(sym, strat || "candidate", tf || "1d");      // the stock window over this page (polish.js)
 addEventListener("message", e => { if (e.origin === location.origin && e.data === "ps-close") { mine(); own(); } });      // the chart was closed: a setup may be new, changed or gone
 // the user's own trade setups (Pine Script strategies): saved ones with their test over all stocks, and a new one
 async function mine() {

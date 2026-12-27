@@ -394,7 +394,7 @@ def get(path, q):
             raise ValueError("trade must be a trade's number")
         return {"journal": PAPER.journal(int(n), int(tid) if tid else None)}
     if path == "/api/ps/paper/search":
-        return PAPER.search(q.get("q", ""))
+        return PAPER.search(q.get("q", ""), index=q.get("index") == "1")
     if path == "/api/ps/broker/check":
         from .feed import runtime as RT
         bid = str(q.get("broker") or "")

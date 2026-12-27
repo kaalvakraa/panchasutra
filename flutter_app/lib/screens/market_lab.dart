@@ -10,6 +10,7 @@ import 'package:webview_windows/webview_windows.dart';
 import '../api.dart';
 import '../appearance.dart';
 import '../presence.dart';
+import '../search_bar.dart';
 import '../state.dart';
 import '../ui_state.dart';
 import '../widgets.dart';
@@ -177,7 +178,14 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
           IconButton(tooltip: 'Reload', onPressed: c?.reload, icon: const Icon(Icons.refresh)),
           const SizedBox(width: 8),
           Text('Market Lab', style: t.textTheme.titleSmall),
-          const Spacer(),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 460), child: const StockSearchBar()),
+            ),
+          ),
+          const SizedBox(width: 8),
           TextButton.icon(onPressed: () async => openLink(await app.engine.signedUrl(widget.path)), icon: const Icon(Icons.open_in_new, size: 16), label: const Text('Open in browser')),
         ]),
       ),

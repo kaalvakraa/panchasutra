@@ -2018,10 +2018,31 @@ def view():
             "settings": settings(), "feed": feed_info(), "market": M.market_status(), "time": _now()}
 
 
-def search(q, limit=20):
-    """Stocks whose symbol or name contains `q`, symbol matches first. Any well-formed symbol can be traded even
-    when it is not in the lists, if a price is found for it."""
-    q = str(q or "").strip().upper()
+INDEX_NAMES = {"NIFTY": "Nifty 50 index", "SENSEX": "BSE Sensex index", "BANKNIFTY": "Nifty Bank index", "FINNIFTY": "Nifty Financial Services index",
+               "MIDCPNIFTY": "Nifty Midcap Select index"}
+_LISTED = {"day": None, "names": {}}
+
+
+def _all_shares():
+    """{symbol: name} of every NSE share in the newest daily file here (ps/nse2000.py); empty without one."""
+    try:
+        from . import bhavcopy as BH
+        from . import nse2000 as N
+        day = (N.have() or [None])[-1]
+        if day != _LISTED["day"]:
+            d = N._read_day(day) if day else None
+            _LISTED.update(day=day, names={} if d is None else {str(s): str(n) for s, n, e, i in zip(d["sym"], d["name"], d["series"], d["isin"])
+                                                                if e in BH.SHARES and not str(i).startswith("INF")})
+        return _LISTED["names"]
+    except Exception:
+        return {}
+
+
+def search(q, limit=20, index=False):
+    """Stocks whose symbol or name contains `q`, symbol matches first, and among them the most traded kind (F&O) first. `index`:
+    also Nifty, Sensex and the like (for a chart; they cannot be traded). Any well-formed symbol can be traded even when it is
+    not in the lists, if a price is found for it."""
+    q = " ".join(str(q or "").upper().split())
     if not q:
         return {"results": []}
     try:
@@ -2029,23 +2050,36 @@ def search(q, limit=20):
         names = {k: (v or {}).get("name", "") for k, v in (U.U.get("list") or {}).items()}
     except Exception:
         names = {}
-    syms = set(names)
+    listed = _all_shares()
+    names = {**listed, **{k: v for k, v in names.items() if v or k not in listed}}
+    syms, fno = set(names), set()
     try:
         u = D.universe()
-        syms |= set(u["cash"]) | set(u["fno"])
+        fno = set(u["fno"])
+        syms |= set(u["cash"]) | fno
     except Exception:
         pass
     try:
         syms |= {p.stem for p in (D.B.ROOT / "1d").glob("*.pkl") if p.stem not in D.B.INDICES}
     except Exception:
         pass
-    starts = sorted(s for s in syms if s.startswith(q))
-    inside = sorted(s for s in syms if q in s and not s.startswith(q))
-    by_name = sorted(s for s in syms if s not in starts and s not in inside and q in (names.get(s) or "").upper())
-    picked = (starts + inside + by_name)[:limit]
+    if index:
+        syms |= set(INDEX_NAMES)
+        names = {**names, **INDEX_NAMES}
+
+    def place(s):
+        """How well a stock fits: its symbol, the start of its symbol, the start of a word of its name, anywhere."""
+        n = (names.get(s) or "").upper()
+        fit = 0 if s == q else 1 if s.startswith(q) else 2 if (" " + n).find(" " + q) >= 0 else 3 if q in s else 4 if q in n else None
+        return None if fit is None else (fit, s not in fno and s not in INDEX_NAMES, s)
+    picked = [p[2] for p in sorted(p for p in map(place, syms) if p)[:limit]]
     out = []
     for s in picked:
-        qq = broker_quote(s) or _QUOTES.get(s) or _last_close(s)
+        qq = broker_quote(s)
+        if qq:                                                 # a closed day: the last session's change, never 0%
+            from lab import prices as AN
+            qq = {**qq, "prev": AN.day_base(s, qq["ltp"], qq.get("prev"))}
+        qq = qq or _QUOTES.get(s) or _last_close(s)
         out.append({"symbol": s, "name": names.get(s, ""), **({"quote": _public_quote(qq)} if qq else {})})
     if q not in syms and SYMBOL.match(q):
         out.append({"symbol": q, "name": "Not in the stock lists; a price is looked up when you pick it", "unlisted": True})

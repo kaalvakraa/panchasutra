@@ -49,11 +49,17 @@ def test_a_click_seen_from_the_whole_page_is_not_looked_up_from_its_target():
             assert "e.target.closest" not in m.group(1), f"{name}: {m.group(0)[:120]}"
 
 
-def test_a_part_opened_on_its_own_still_opens_charts():
-    lab = (WEB / "lab.html").read_text(encoding="utf-8")
-    assert "window.labShow ? window.labShow(" in lab and '"/stock.html?"' in lab
-    for name in ("smart.html", "sector.html"):              # both charts' lists offer your own setups
-        assert "Add custom trade (Pine Script)" in (WEB / name).read_text(encoding="utf-8"), name
+def test_every_page_opens_the_one_chart():
+    """Smart Money, the Sector Map and the Swing Lab have no chart of their own: a click opens the stock window (KLineChart), in
+    the dashboard or on a page opened by itself."""
+    assert "/stock.html?" in (WEB / "polish.js").read_text(encoding="utf-8")
+    for name in ("smart.html", "sector.html", "lab.html"):
+        assert "__psChart(" in (WEB / name).read_text(encoding="utf-8"), name
+    for f in WEB.rglob("*"):
+        if f.suffix in (".html", ".js", ".css"):
+            assert "LightweightCharts" not in f.read_text(encoding="utf-8"), f.name
+    assert not list((WEB / "vendor").glob("lightweight*"))
+    assert "Add custom trade (Pine Script)" in (WEB / "stock.html").read_text(encoding="utf-8") + (WEB / "stockwin.js").read_text(encoding="utf-8")
 
 
 def test_what_a_part_puts_over_the_page_carries_its_own_look():
