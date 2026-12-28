@@ -68,3 +68,11 @@ def test_what_a_part_puts_over_the_page_carries_its_own_look():
         s = (WEB / name).read_text(encoding="utf-8")
         if "document.body.appendChild(" in s:
             assert "#fullchart" in css and 'w.id = "fullchart"' in s and "w.style.cssText" in s, name
+
+
+def test_words_on_coloured_buttons_can_be_read_in_the_dark_themes():
+    """White on the pale accent of a dark theme, and the accent on a light blue that stays light, could hardly be read."""
+    lab, sector, stock = ((WEB / n).read_text(encoding="utf-8") for n in ("lab.html", "sector.html", "stock.html"))
+    assert re.search(r"\.btn2\.main\{background:var\(--x-2563eb\)[^}]*color:var\(--on\)", lab)
+    assert ".seg button.on{background:var(--bluebg);color:var(--blue)}" in sector
+    assert "#sm.dark .note{color:var(--muted)}" in stock
