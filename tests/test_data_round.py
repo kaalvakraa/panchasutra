@@ -119,3 +119,10 @@ def test_many_runs_leave_the_live_prices_their_requests(many, monkeypatch):
     assert q is p and "kept for the live prices" in about["why"] and n["i"] == 4
     many["clock"]["now"] = at(15, 40)                                                         # the market is closed: nothing to keep them for
     assert N._with_today(p)[3]["final"] is True
+
+
+def test_a_price_far_from_its_own_previous_close_is_not_used(market):  # noqa: F811
+    """In paise, or another share's: it would enter the lists as a breakout after a 100:1 split."""
+    market["quotes"]["NSE:UP-EQ"] = (15000, 14000, 15200, 13900, 139, 9e5)
+    q, there, left, _ = N._with_today(N.panel())
+    assert q.at["UP"] not in there and left["unpriced"] == 1 and len(q.frame("UP")) == len(DAYS)

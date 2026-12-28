@@ -100,9 +100,10 @@ def fetch(stocks, tell=lambda done, total: None, stop=lambda: False, src=None):
 def _whole(k):
     try:
         o, h, lo, c, v = (float(k.get(x) or 0) for x in ("open", "high", "low", "ltp", "vol"))
+        prev = float(k.get("prev") or 0)
     except (TypeError, ValueError):
         return False
-    return all(np.isfinite(x) and x > 0 for x in (o, h, lo, c, v)) and h >= lo
+    return all(np.isfinite(x) and x > 0 for x in (o, h, lo, c, v)) and h >= lo and not (prev > 0 and not 0.6 < c / prev < 1.6)      # as ADJ.morning: no share moves so far from its own previous close in a day
 
 
 def add(p, day, rows):
