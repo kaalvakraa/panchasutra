@@ -482,6 +482,17 @@ def test_the_export_tells_the_parts(book):
     assert row["r"] == "3.0" and row["trail"].startswith("Trails 5%") and row["pnl"] == "150.0" and i == 1
 
 
+def test_the_export_has_whole_prices_and_opens_in_excel(book):
+    book.price(143500.55)
+    book.buy(stop=140000.55, targets=[145123.45, 150000.65], trail={"mode": "rupees", "value": 12345.67})
+    book.go(145123.45)
+    raw = open(P.export_csv(), "rb").read()
+    row = next(csv.DictReader(raw.decode("utf-8-sig").splitlines()))
+    assert raw.startswith(b"\xef\xbb\xbf")
+    assert "at 145123.45 on" in row["parts"] and row["targets"] == "145123.45 (5 shares, hit); 150000.65 (5 shares)" and "₹12345.67" in row["trail"]
+    assert row["status"] == "open" and row["pnl"] == row["r"] == ""        # no result yet: the screen's R counts the shares still held too
+
+
 def test_a_split_after_a_part_was_sold(monkeypatch, book):
     monkeypatch.undo()                                    # only the pure change of scale is wanted here
     t = {"id": 1, "symbol": "ABC", "side": "buy", "qty": 10, "product": "delivery", "status": "open", "fill_price": 1000.0, "stop": 950.0, "price": None, "atr": 20.0,

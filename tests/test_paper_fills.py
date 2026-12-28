@@ -184,7 +184,7 @@ def test_backup_once_a_day_and_csv_export(book):
     assert len(list(P.BACKUPS.glob("paper-*.db"))) == P.KEEP_BACKUPS
     path = P.export_csv()
     text = path.read_text(encoding="utf-8")
-    assert text.splitlines()[0].startswith("id,symbol,side")
+    assert text.splitlines()[0].lstrip("\ufeff").startswith("id,symbol,side")
     assert "'=HYPERLINK(1)" in text                   # a spreadsheet will not run it
 
 

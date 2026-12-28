@@ -262,9 +262,9 @@ def export_csv():
     EXPORTS.mkdir(parents=True, exist_ok=True)
     dest = EXPORTS / f"paper-trades-{M.now_ist().strftime('%Y%m%d-%H%M%S')}.csv"
     with _LOCK:
-        rows = [{**t, "r": _result_r(t), "targets": _targets_text(t), "parts": _parts_text(t),
+        rows = [{**t, "r": _result_r(t) if t["status"] == "closed" else None, "targets": _targets_text(t), "parts": _parts_text(t),
                  "trail": LV.words(_cfg(t), _kind(t)), "after_t1": t.get("after_t1") if t.get("targets") else None} for t in d["trades"]]
-    with open(dest, "w", newline="", encoding="utf-8") as f:
+    with open(dest, "w", newline="", encoding="utf-8-sig") as f:          # with the mark Excel needs to show ₹ and Indian scripts
         w = csv.writer(f)
         w.writerow(EXPORT_COLUMNS)
         for t in rows:
@@ -275,12 +275,12 @@ def export_csv():
 
 def _targets_text(t):
     """The targets in one cell: "110 (4 shares, hit); 120 (6 shares)"."""
-    return "; ".join(f"{g['price']:g} ({g.get('qty', 0)} shares{', hit' if g.get('done') else ''})" for g in t.get("targets") or [])
+    return "; ".join(f"{LV.plain(g['price'])} ({g.get('qty', 0)} shares{', hit' if g.get('done') else ''})" for g in t.get("targets") or [])
 
 
 def _parts_text(t):
     """The parts sold in one cell: "4 at 110 on 2026-12-16 11:00:00, target 1 hit; ..."."""
-    return "; ".join(f"{p['qty']} at {p['price']:g} on {p['time']}, {p['why']}" for p in t.get("parts") or [])
+    return "; ".join(f"{p['qty']} at {LV.plain(p['price'])} on {p['time']}, {p['why']}" for p in t.get("parts") or [])
 
 
 def _cell(v):

@@ -91,3 +91,10 @@ def test_targets_added_to_a_trade_that_has_sold_a_part():
         L.targets([{"price": 115, "percent": 70}], 1, 108, 95, first=2, used=40)
     with pytest.raises(ValueError, match="At most 10"):
         L.targets(list(range(111, 121)), 1, 100, 95, first=2, used=40)
+
+
+def test_a_price_over_ten_thousand_is_written_whole():
+    assert [L.plain(x) for x in (143500.55, 1000000.0, 110, .05, 1234.5)] == ["143500.55", "1000000", "110", "0.05", "1234.5"]
+    with pytest.raises(ValueError, match="143500.55"):
+        L.targets([143500], 1, 143500.55)
+    assert "₹12345.67 behind" in L.words({"mode": "rupees", "value": 12345.67, "start": "now"})
