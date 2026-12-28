@@ -21,6 +21,11 @@ bool onSomeScreen(Rect window, List<Rect> screens) => screens.any((s) {
       return bar.width >= 120 && bar.height >= 16;
     });
 
+/// The smallest window (smaller than this the lists have no room), and whether a saved size is one to go back to. A little
+/// under it counts too: sizes are rounded on a scaled display.
+const smallestWindow = Size(880, 480);
+bool sensibleSize(double w, double h) => w >= smallestWindow.width - 8 && h >= smallestWindow.height - 8;
+
 class AppTray with WindowListener, TrayListener {
   AppTray(this.app, this.navigator);
   final AppState app;
@@ -37,7 +42,7 @@ class AppTray with WindowListener, TrayListener {
     try {
       await windowManager.ensureInitialized();
       await windowManager.setPreventClose(true);
-      await windowManager.setMinimumSize(const Size(880, 480));          // smaller than this the lists have no room
+      await windowManager.setMinimumSize(smallestWindow);
       decides = true;
       await _restoreBounds();
       windowManager.addListener(this);
@@ -79,7 +84,7 @@ class AppTray with WindowListener, TrayListener {
     if (b == null) return;
     final w = (b['w'] as num?)?.toDouble(), h = (b['h'] as num?)?.toDouble();
     final x = (b['x'] as num?)?.toDouble(), y = (b['y'] as num?)?.toDouble();
-    if (w == null || h == null || w < 800 || h < 560) return;
+    if (w == null || h == null || !sensibleSize(w, h)) return;
     await windowManager.setSize(Size(w, h));
     if (x != null && y != null) {
       final screens = [
