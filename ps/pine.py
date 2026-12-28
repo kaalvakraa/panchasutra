@@ -638,7 +638,7 @@ class Run:
         self.state = {}           # (context, node id) -> state
         self.ctx = ()
         self.steps = 0
-        self.t0 = _time.time()
+        self.t0 = _time.thread_time()
         self.meta = {"title": "My indicator", "overlay": False}
         self.inputs = {}
         self.over = {}            # inputs you changed in the settings box: title -> value
@@ -806,7 +806,7 @@ class Run:
         if self.steps % 20000 == 0:
             if self.steps > MAX_STEPS:
                 raise PineError("the script needs too much work for this many candles (more than 4 million steps)", x.line)
-            if _time.time() - self.t0 > MAX_SECONDS:
+            if _time.thread_time() - self.t0 > MAX_SECONDS:       # its own work, not the time a busy computer, a scan or a clock change took
                 raise PineError(f"the script took longer than {MAX_SECONDS:g} seconds", x.line)
         k = x.k
         if k == "lit":

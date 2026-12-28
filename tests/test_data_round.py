@@ -232,3 +232,21 @@ def test_a_candle_of_a_day_nobody_traded_is_not_a_candle(monkeypatch, tmp_path):
     assert len(got) == 2
     index = d.assign(volume=0.0, high=[102, 102, 103.0])              # an index has no volume, and its candles are real
     assert len(bars.traded(index)) == 3
+
+
+def test_a_script_is_not_stopped_because_the_computer_is_busy(monkeypatch):
+    """The 6 seconds were counted on the wall clock: with every core busy, or the clock corrected, a script that is fine stopped."""
+    import time
+    from ps import pine as P
+    real, t = time.time, {"add": 0.0}
+
+    def slow():
+        t["add"] += 10
+        return real() + t["add"]
+    monkeypatch.setattr(time, "time", slow)
+    code = '//@version=5\nindicator("x")\n' + "\n".join(f"a{i} = ta.ema(close, {i + 2}) + ta.sma(close, {i + 2}) * 2 - 1" for i in range(12)) + "\nplot(a1)\n"
+    candles = [{"time": 1700019900 + i * 86400, "open": 100, "high": 101, "low": 99, "close": 100 + i % 7, "volume": 1000} for i in range(800)]
+    r = P.run(code, candles, "1d")
+    assert r["ok"], r["error"]
+    monkeypatch.setattr(P, "MAX_SECONDS", 0.0)                        # and one that works too long still does
+    assert "took longer" in P.run(code, candles, "1d")["error"]
