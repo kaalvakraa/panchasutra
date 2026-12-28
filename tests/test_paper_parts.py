@@ -220,6 +220,19 @@ def test_opened_again_after_1520_the_price_of_that_moment_is_not_the_1520_price(
     assert tr(j)["status"] == "closed" and tr(j)["exit_price"] == 104 and tr(j)["note"].startswith("Closed late")
 
 
+def test_a_stop_passed_while_the_pc_slept_comes_before_the_square_off(book):
+    book("2026-12-23 14:00:00")
+    book.price(100)
+    j, k = book.buy(product="intraday", targets=[130]), book.buy(product="intraday", stop=80, targets=[108, 130])
+    book.price(100, high=101, low=99)
+    P.step()
+    book("2026-12-23 15:20:01")
+    book.price(104, high=109, low=90)
+    P.step()
+    assert tr(j)["exit_reason"] == "stop hit" and tr(j)["exit_price"] == 95
+    assert [(p["qty"], p["price"]) for p in tr(k)["parts"]] == [(5, 108), (5, 104)]
+
+
 def test_your_own_close_and_the_square_off_end_what_is_left(book):
     i, j = book.buy(targets=[110, 120], product="intraday"), book.buy(targets=[110, 120], product="intraday")
     book.go(111)

@@ -1761,6 +1761,12 @@ def step(now_ist=None):
                     _MARK.pop(t["id"], None)
                     _event(t, "cancelled", by="15:20 cut-off")
                 else:
+                    fq, m = fresh_quote(t["symbol"]), _MARK.get(t["id"])
+                    if fq and m and m["day"] == today and mins == SQUARE_OFF[0] * 60 + SQUARE_OFF[1]:
+                        lo, hi, _ = _range(t, fq, today)            # what was touched since the last check (the PC slept) comes first
+                        changed = _check(t, lo, hi, None, fq["ltp"], fq["src"]) or changed
+                        if t["status"] != "open":
+                            continue
                     # the last live or polled price; without one, the last fresh price this trade was checked at.
                     # A check that came round more than 5 s after 15:20 takes the 15:20 price from today's live bars.
                     q = None
@@ -1768,8 +1774,7 @@ def step(now_ist=None):
                         found = _square_off_live(t["symbol"], now_ist)
                         q = {"ltp": found[0], "src": found[1]} if found else None
                     if q is None and mins == SQUARE_OFF[0] * 60 + SQUARE_OFF[1]:      # a price of 15:26 is not that of 15:20
-                        q = fresh_quote(t["symbol"])
-                    m = _MARK.get(t["id"])
+                        q = fq
                     if q is None and m and m["day"] == today and _now() - m.get("at", 0) <= 300:
                         q = {"ltp": m["ltp"], "src": "last live price seen"}
                     if q is None:              # no price of 15:20 (the PC slept, the feed is down): that day's candles will tell
