@@ -2067,10 +2067,12 @@ def search(q, limit=20, index=False):
         syms |= set(INDEX_NAMES)
         names = {**names, **INDEX_NAMES}
 
+    tight = q.replace(" ", "")                                 # a symbol has no spaces: "M & M", "tata motors"
+
     def place(s):
         """How well a stock fits: its symbol, the start of its symbol, the start of a word of its name, anywhere."""
         n = (names.get(s) or "").upper()
-        fit = 0 if s == q else 1 if s.startswith(q) else 2 if (" " + n).find(" " + q) >= 0 else 3 if q in s else 4 if q in n else None
+        fit = 0 if s == tight else 1 if s.startswith(tight) else 2 if (" " + n).find(" " + q) >= 0 else 3 if tight in s else 4 if q in n else None
         return None if fit is None else (fit, s not in fno and s not in INDEX_NAMES, s)
     picked = [p[2] for p in sorted(p for p in map(place, syms) if p)[:limit]]
     out = []

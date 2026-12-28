@@ -538,6 +538,13 @@ function beads() {
     el.innerHTML = `${txt} <b>${esc(s.name)}</b> <span class="${s.pct >= 0 ? "up" : "down"}">${pc(s.pct)}</span> ${arrow}`;
   };
   dia(lag, $("lagl"), "LAGGING SECTOR", '<span class="down">↘</span>'); dia(lead, $("leadl"), '<span class="up">↗</span> LEADING SECTOR', "");
+  if (lead && lag) {                 // two sectors with nearly the same move: their names side by side, not on top of each other
+    const a = $("lagl"), b = $("leadl"), wa = a.offsetWidth, wb = b.offsetWidth, la = parseFloat(a.style.left), lb = parseFloat(b.style.left);
+    if (la < lb + wb + 10 && lb < la + wa + 10) {
+      const from = Math.max(0, Math.min(W - wa - wb - 14, (X(lag.pct) + X(lead.pct)) / 2 - wa - 7));
+      a.style.left = from + "px"; b.style.left = (from + wa + 14) + "px";
+    }
+  }
   $("counts").style.left = (W + 10) + "px";
 }
 

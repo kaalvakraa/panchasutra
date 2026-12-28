@@ -33,7 +33,7 @@ def test_by_symbol_and_by_name():
     assert found("sbi") == ["SBIN", "SBICARD"]
     assert found("airtel") == ["BHARTIARTL"] and found("state bank") == ["SBIN"] and found("  bank   of  ") == ["SBIN"]
     assert found("tata") == ["TATAMOTORS", "TATAELXSI"] and found("tata mot") == ["TATAMOTORS"]      # its name comes from NSE's file
-    assert found("m&m") == ["M&M"]
+    assert found("m&m") == ["M&M"] and found("M & M") == ["M&M"] and found("sbi card") == ["SBICARD"]
 
 
 def test_every_nse_share_but_no_funds_or_sme():

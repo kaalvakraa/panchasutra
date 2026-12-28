@@ -126,6 +126,18 @@ class AppTray with WindowListener, TrayListener {
   @override
   Future<void> onWindowClose() async {
     if (!_stay) return _quit();
+    if (_asking) return;                       // the notice is on screen already
+    _asking = true;
+    try {
+      await _toTray();
+    } finally {
+      _asking = false;
+    }
+  }
+
+  bool _asking = false;
+
+  Future<void> _toTray() async {
     if (app.settings['tray_notice_seen'] != true) {
       final ctx = navigator.currentContext;
       if (ctx != null) {

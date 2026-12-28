@@ -155,6 +155,7 @@ const show = (sym, strat, tf) => __psChart(sym, strat || "candidate", tf || "1d"
 addEventListener("ps-chart-closed", () => { mine(); own(); });      // the chart was closed: a setup may be new, changed or gone
 // the user's own trade setups (Pine Script strategies): saved ones with their test over all stocks, and a new one
 async function mine() {
+  if (window.__psIsHidden()) { clearTimeout(mine.again); mine.again = setTimeout(mine, 3000); return; }       // a chart covers the page, or nobody sees it
   let d;
   try { const r = await fetch("/api/ps/setups"); if (!r.ok) throw 0; d = await r.json(); } catch (e) { $("mine").innerHTML = '<div class="card"><div class="empty">Your setups could not be read. They are tried again in a moment.</div></div>'; clearTimeout(mine.again); mine.again = setTimeout(mine, 8000); return; }
   const run = d.state && d.state.running, busy = id => run === id;
@@ -178,6 +179,7 @@ const owhen = t => new Date(t * 1000).toLocaleString("en-IN", {timeZone: "Asia/K
 const rs = v => v == null ? "–" : v >= 1e7 ? "₹" + (v / 1e7).toFixed(v >= 1e9 ? 0 : 1) + " crore" : "₹" + (v / 1e5).toFixed(1) + " lakh";
 const pc = v => v == null ? "" : `<span class="${v >= 0 ? "up" : "down"}">${sg(v)}%</span>`;
 async function own() {
+  if (window.__psIsHidden()) { clearTimeout(own.again); own.again = setTimeout(own, 3000); return; }       // a chart covers the page, or nobody sees it
   clearTimeout(own.again);
   const seq = ++OWN.seq;
   let d; try { const r = await fetch("/api/ps/radar"); if (!r.ok) throw 0; d = await r.json(); } catch (e) {
