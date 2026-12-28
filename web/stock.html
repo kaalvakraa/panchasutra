@@ -455,6 +455,7 @@ async function liveCandle(given) {
     // before the last candle (a late source) does not change that candle.
     const fits = min >= 555 && (min < 930 || /^1(d|wk|mo)$/.test(MTF));
     if (!fits || q.time < last.time) return price(q.ltp, q.prev);
+    if (t <= last.time && q.ltp === last.close && q.ltp <= last.high && q.ltp >= last.low) return price(q.ltp, q.prev);       // the same price again: nothing to draw
     if (t > last.time) MD.candles.push({time: t, open: q.ltp, high: q.ltp, low: q.ltp, close: q.ltp});
     else { last.high = Math.max(last.high, q.ltp); last.low = Math.min(last.low, q.ltp); last.close = q.ltp; }
     const c = MD.candles.at(-1); KC.update(c); price(q.ltp, q.prev);

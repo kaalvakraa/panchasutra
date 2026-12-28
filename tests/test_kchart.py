@@ -215,7 +215,7 @@ def test_saved_notes_and_drawings_are_never_replaced_before_they_were_read():
 
 LIVE = r"""
 const fs = require("fs"), src = fs.readFileSync(process.argv[1], "utf8").replace(/\r/g, ""), at = src.indexOf("async function liveCandle"), code = src.slice(at, src.indexOf("\n}\n", at) + 2);
-const window = {}, KC = {update() {}}; let MD, MSYM = "A", MTF, shown = [];
+let drawn = 0; const window = {}, KC = {update() { drawn++; }}; let MD, MSYM = "A", MTF, shown = [];
 const price = p => shown.push(p), t = s => Date.parse(s + "+05:30") / 1000, ist = s => new Date((s + 19800) * 1000).toISOString().slice(0, 16);
 eval(code + ";(" + async function () {
   const run = async (tf, first, ticks) => {
@@ -229,6 +229,7 @@ eval(code + ";(" + async function () {
     day: await run("1d", "2026-12-28T09:15", [["2026-12-28T15:31:00", 12], ["2026-12-29T09:05:00", 15], ["2026-12-29T09:15:02", 16]]),
     week: await run("1wk", "2026-12-28T00:00", [["2027-01-01T15:00:00", 12], ["2027-01-04T09:16:00", 13]]),
     month: await run("1mo", "2026-12-01T00:00", [["2026-12-31T15:00:00", 12], ["2027-01-01T09:16:00", 13]])};
+  drawn = 0; await run("5m", "2026-12-28T12:00", [["2026-12-28T12:01:00", 10.5], ["2026-12-28T12:01:01", 10.5], ["2026-12-28T12:01:02", 10.5], ["2026-12-28T12:01:03", 10.6]]); out.drawn = drawn;
   MSYM = "B"; MD = {sym: "A", tf: "1mo", candles: [{time: 0, open: 1, high: 1, low: 1, close: 1}]}; shown = [];       // B is still loading
   await liveCandle({ltp: 500, time: t("2026-12-28T12:00"), prev: 10}); out.other = [MD.candles.length, MD.candles[0].close, shown.length];
   console.log(JSON.stringify(out));
@@ -245,6 +246,7 @@ def test_live_prices_make_candles_of_the_session_only_and_of_their_own_chart():
     assert r["week"] == [["2026-12-28T00:00", 10, 12, 12], ["2027-01-04T00:00", 13, 13, 13]]
     assert r["month"] == [["2026-12-01T00:00", 10, 12, 12], ["2027-01-01T00:00", 13, 13, 13]]
     assert r["other"] == [1, 1, 0]
+    assert r["drawn"] == 2                                                         # the same price again draws nothing (a closed market, every second)
 
 
 OLD = r"""
