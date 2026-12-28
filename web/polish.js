@@ -144,7 +144,13 @@
       window.dispatchEvent(new Event("ps-chart-closed"));
     };
     var said = function (e) { if (e.origin === location.origin && e.data === "ps-close") end(); };
-    var esc = function (e) { if (e.key === "Escape") end(); };       // while the keyboard is still with the page
+    var esc = function (e) {                                          // while the keyboard is with the page and not the chart
+      if (e.key !== "Escape") return;
+      var d = f.contentDocument;
+      if (!d || !d.getElementById("mx")) return end();
+      f.focus();                                                      // the chart answers to it: it asks before unsaved code is lost
+      d.body.dispatchEvent(new d.defaultView.KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
+    };
     addEventListener("message", said);
     addEventListener("keydown", esc);
     w.querySelector("button").onclick = end;

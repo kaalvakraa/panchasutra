@@ -285,3 +285,30 @@ def test_the_stock_on_the_chart_is_the_one_streamed_first():
     s = (WEB / "stockwin.js").read_text(encoding="utf-8")
     assert "streamFirst(MSYM)" in s[s.index("loadChart = async function"):s.index("function feedAgain")]
     assert 'MSYM === FIRST ? SQ.get("sub")' in s                                 # "From NR7" is not said of a peer
+
+
+OVER = r"""
+const fs = require("fs"), src = fs.readFileSync(process.argv[1], "utf8").replace(/\r/g, ""), at = src.indexOf("window.__psChart = function"), code = src.slice(at, src.indexOf("\n})();", at));
+const on = {}, told = [], inside = [], location = {origin: "o"}; let there = null, covered = false, loaded = false;
+const addEventListener = (t, f) => { on[t] = f; }, removeEventListener = t => { delete on[t]; }, check = () => {}, Event = function (t) { this.type = t; };
+const window = {dispatchEvent: e => told.push(e.type)}, view = {KeyboardEvent: function (t, d) { this.key = d.key; }};
+const page = {getElementById: () => ({}), body: {dispatchEvent: e => inside.push(e.key)}, defaultView: view};
+const frame = {focus() {}, get contentDocument() { return loaded ? page : null; }}, button = {remove() {}};
+const document = {documentElement: {style: {}}, body: {appendChild: w => { there = w; }}, getElementById: () => there, createElement: () => ({style: {}, remove() { there = null; }, querySelector: s => s === "iframe" ? frame : button})};
+eval(code);
+const press = () => on.keydown({key: "Escape"}), out = {};
+window.__psChart("M&M"); out.src = there.innerHTML.match(/src="([^"]*)"/)[1]; press(); out.early = [!!there, covered, inside.length, told.length];
+loaded = true; window.__psChart("NIFTY"); press(); out.later = [!!there, covered, inside.length];
+on.message({origin: "elsewhere", data: "ps-close"}); out.stranger = !!there; on.message({origin: "o", data: "ps-close"}); out.closed = [!!there, covered, told.length, Object.keys(on).length];
+console.log(JSON.stringify(out));
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node to run the chart's own code")
+def test_escape_beside_the_chart_lets_the_chart_ask_about_unsaved_code():
+    r = node(OVER, WEB / "polish.js")
+    assert r["src"] == "/stock.html?sym=M%26M&tf=1d"
+    assert r["early"] == [False, False, 0, 1]                                      # not loaded yet: closed at once
+    assert r["later"] == [True, True, 1]                                           # loaded: the chart gets the key and decides
+    assert r["stranger"] and r["closed"] == [False, False, 2, 0]
+    assert 'addEventListener("ps-chart-closed"' in (WEB / "lab.html").read_text(encoding="utf-8")           # however it was closed
