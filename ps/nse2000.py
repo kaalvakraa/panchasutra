@@ -97,7 +97,7 @@ def _read_day(day):
     """A day's arrays, or None for a damaged file (deleted: the next download brings it again)."""
     p = _path(day)
     try:
-        with np.load(p, allow_pickle=False) as z:
+        with np.load(io.BytesIO(p.read_bytes()), allow_pickle=False) as z:       # numpy keeps a broken file open, and Windows then will not delete it
             d = {k: z[k] for k in ("sym", "series", "isin", "name", "open", "high", "low", "close", "volume", "value", "prev")}
         if len({len(v) for v in d.values()}) != 1:
             raise ValueError("uneven")
@@ -884,7 +884,10 @@ def _run(picks, log=print):
         if STATE["cancel"]:
             raise InterruptedError
         STATE.update(done=0, total=0, text="reading the daily files")
-        p, only, left, today = _with_today(panel(), log)
+        p = panel()
+        if p is None:
+            raise ValueError("the daily files on this computer were damaged and are gone. Download them again.")
+        p, only, left, today = _with_today(p, log)
         STATE["text"] = "waiting for other work to finish"
         with cpu.job("nse2000.scan", "background", full_speed=not cpu.market_hours(), duty=0.6) as j:      # it still steps aside for the screen and the scans
             STATE["text"] = ""
