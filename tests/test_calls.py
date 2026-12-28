@@ -126,6 +126,12 @@ def test_the_two_kinds_of_a_stock_are_apart_and_the_note_stays():
         C.delete({"symbol": "TCS", "kind": "eod"})
 
 
+def test_saving_many_calls_with_long_notes_is_not_too_large_for_the_engine():
+    import app
+    most = C.MAX_ROWS * (NOTES.MAX_TEXT * 4 + 2000)                      # letters of other scripts take three or four bytes each
+    assert app.BIG_BODIES["/api/ps/calls/save_all"] >= most
+
+
 def test_the_price_belongs_to_the_levels(monkeypatch):
     first = C.save(row())["call"]
     monkeypatch.setattr(C, "_prices", lambda s: {"TCS": {"ltp": 150.0}})
