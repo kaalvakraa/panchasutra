@@ -126,12 +126,36 @@ def test_the_two_kinds_of_a_stock_are_apart_and_the_note_stays():
         C.delete({"symbol": "TCS", "kind": "eod"})
 
 
+def test_saving_many_calls_with_long_notes_is_not_too_large_for_the_engine():
+    import app
+    most = C.MAX_ROWS * (NOTES.MAX_TEXT * 4 + 2000)                      # letters of other scripts take three or four bytes each
+    assert app.BIG_BODIES["/api/ps/calls/save_all"] >= most
+
+
 def test_the_price_belongs_to_the_levels(monkeypatch):
     first = C.save(row())["call"]
     monkeypatch.setattr(C, "_prices", lambda s: {"TCS": {"ltp": 150.0}})
     c = C.save(row(note="more words"))["call"]
     assert c["saved_price"]["ltp"] == 101 and c["created"] == first["created"]              # only the note changed
     assert C.save(row(entry=99))["call"]["saved_price"]["ltp"] == 150
+
+
+def test_a_split_is_said_until_the_levels_change(monkeypatch):
+    from datetime import datetime
+    from sm import market as M
+    now = [datetime(2026, 12, 21, 10, tzinfo=M.IST)]
+    monkeypatch.setattr(M, "now_ist", lambda: now[0])
+    monkeypatch.setattr(C, "_splits", lambda: [{"symbol": "TCS", "ex_date": "2026-12-22"}])
+    C.save(row())
+    now[0] = datetime(2026, 12, 23, 10, tzinfo=M.IST)
+    says = lambda: any("split" in w for w in C.for_stock("TCS")["calls"]["eod"]["warnings"])
+    assert says()
+    C.save_all({"rows": [row()]})                                        # "Edit all", nothing changed, "Save all"
+    assert says() and C.one("TCS", "eod")["updated"].startswith("2026-12-21")
+    C.save(row(note="still holding"))                                    # only a note: the levels are as old as before
+    assert says() and C.one("TCS", "eod")["updated"].startswith("2026-12-23")
+    C.save(row(note="still holding", entry=99))
+    assert not says()
 
 
 def test_a_half_finished_plan_is_a_draft_with_the_reason():
@@ -279,6 +303,25 @@ def test_without_documents_the_pdf_goes_next_to_the_data(tmp_path, monkeypatch):
     assert Path(C.pdf_finish({"job": j, "open": False})["path"]).parent == tmp_path / "exports"
 
 
+def test_two_pdfs_ready_at_the_same_moment_are_two_files(monkeypatch):
+    import threading
+    import time
+    free = NOTES.new_path
+
+    def slowly(*a):
+        p = free(*a)
+        time.sleep(.1)                                                   # the other export looks for a free name now
+        return p
+    monkeypatch.setattr(NOTES, "new_path", slowly)
+    jobs, out = [start("TCS")["job"], start("TCS")["job"]], []
+    for j in jobs:
+        C.pdf_page({"job": j, "n": 1, "image": url(png())})
+    ts = [threading.Thread(target=lambda j=j: out.append(C.pdf_finish({"job": j, "open": False})["path"])) for j in jobs]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert len(set(out)) == 2 and all(Path(p).exists() for p in out)
+
+
 def test_every_route_answers():
     assert API.post("/api/ps/calls/save_all", {"rows": [row()]})["saved"] == 1
     assert API.get("/api/ps/calls", {})["calls"] and API.get("/api/ps/calls", {"symbol": "TCS"})["calls"]["eod"]
@@ -321,6 +364,27 @@ def test_the_pages_are_300_dots_an_inch_and_nothing_overlaps():
     assert "".join(d["wrap"][4:]) == "नमस्तेनमस्तेनमस्ते" and all(not x or x[0] not in "्ेा" for x in d["wrap"])       # never cut inside a letter
     assert d["wrap"][:4] == ["one", "two", "three", ""]
     assert sum(d["plan"]) == 60 and len(d["plan"]) > 1
+
+
+FIRST_PAGE = r"""
+const fs = require("fs"); global.window = global; window.ResizeObserver = class {}; global.CF = n => "#" + n.slice(4);
+const said = []; let font = 0, row = false;
+const g = {scale() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, textAlign: "left", set font(f) { font = parseFloat(f.split(" ")[1]); }, get font() { return ""; },
+  fillText(t, x, y, most) { const w = Math.min([...t].length * font * .6, most || 1e9); said.push([t, y, this.textAlign === "right" ? x - w : x, this.textAlign === "right" ? x : x + w]); }};
+global.document = {createElement: () => ({getContext: () => { g.canvas = {}; return g; }})};
+const P = new Function(fs.readFileSync(process.argv[1], "utf8") + "; return CALLPDF;")();
+const c = {symbol: "MRF", kind: "eod", side: "buy", entry: 143500.55, stop: 140000.55, targets: [{price: 145123.45}, {price: 150000.65}, {price: 155000.65}], qty_used: 10000000, risk_rupees: 35000000000, now: {ltp: 143510.5}};
+P.summary([c], {}, async () => {}).then(() => { const y = said.find(s => s[0] === "1,43,500.55")[1]; console.log(JSON.stringify(said.filter(s => s[1] === y))); });
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node to run the page's own code")
+def test_prices_over_a_lakh_do_not_run_into_each_other_on_the_first_page():
+    r = subprocess.run([NODE, "-e", FIRST_PAGE, str(WEB / "callpdf.js")], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr[-800:]
+    line = sorted(json.loads(r.stdout), key=lambda s: s[2])
+    assert len(line) == 7                                                 # side, entry, stop, targets, shares, at risk, price now
+    assert all(a[3] <= b[2] for a, b in zip(line, line[1:])), line
 
 
 def test_one_drawing_code_for_one_stock_and_for_all():

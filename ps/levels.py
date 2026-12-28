@@ -37,6 +37,11 @@ def _num(v, what):
     return x
 
 
+def plain(v):
+    """A price in words: every rupee and paisa of it (":g" keeps six digits only, so 143500.55 became 143501)."""
+    return f"{v:.4f}".rstrip("0").rstrip(".")
+
+
 def split(n):
     """The usual share of the position for each of n targets, in percent (they add up to 100)."""
     if n in SPLITS:
@@ -61,7 +66,7 @@ def targets(raw, sgn, entry, stop=None, first=1, used=0.0, ref="the entry"):
         px = round(_num(d.get("price"), f"Target {i}"), 2)
         if last is not None and sgn * (px - last) <= 0:
             than = ref if i == first else f"target {i - 1}"
-            raise ValueError(f"Target {i} must be {'above' if sgn > 0 else 'below'} {than} ({last:g}).")
+            raise ValueError(f"Target {i} must be {'above' if sgn > 0 else 'below'} {than} ({plain(last)}).")
         pct = d.get("percent")
         out.append({"price": px, "percent": None if pct in (None, "") else round(_num(pct, f"Target {i}'s share"), 2)})
         last = px
@@ -82,7 +87,7 @@ def targets(raw, sgn, entry, stop=None, first=1, used=0.0, ref="the entry"):
 def stop_ok(sgn, entry, stop):
     """A new trade's stop: on the losing side of the entry."""
     if stop is not None and entry is not None and sgn * (entry - stop) <= 0:
-        raise ValueError(f"The stop loss must be {'below' if sgn > 0 else 'above'} the entry ({entry:g}).")
+        raise ValueError(f"The stop loss must be {'below' if sgn > 0 else 'above'} the entry ({plain(entry)}).")
 
 
 def quantities(qty, tg):
@@ -245,7 +250,7 @@ def words(cfg, kind="eod"):
         return "Smart trailing stop: from +1.5R, 4 to 2.5 ATR behind the best price"
     c = "15-minute" if kind == "intraday" else "daily"
     v = cfg["value"]
-    what = {"percent": f"{v:g}% behind the best price", "rupees": f"₹{v:g} behind the best price", "atr": f"{v:g} ATR behind the best price",
+    what = {"percent": f"{v:g}% behind the best price", "rupees": f"₹{plain(v)} behind the best price", "atr": f"{v:g} ATR behind the best price",
             "step": f"up {cfg.get('by', 0):g}R for every {v:g}R gained",
             "candle": f"beyond the last {v:g} finished {c} candle{'' if v == 1 else 's'}"}[m]
     s = {"now": "from the start", "t1": "once target 1 is hit"}.get(cfg.get("start"), f"after +{cfg.get('start_r', 0):g}R")

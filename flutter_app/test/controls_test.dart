@@ -569,6 +569,25 @@ void main() {
     expect(find.textContaining('Buy 1200 TCS when a live price arrives'), findsOneWidget);
   });
 
+  testWidgets('a price of 0 is not a market order, and an order that ended at once is not called waiting', (t) async {
+    await pump(t, (r) async => r.url.path == '/api/ps/paper/order'
+        ? answer({'ok': true, 'trade': {'symbol': 'TCS', 'side': 'buy', 'qty': 5, 'status': 'cancelled', 'price': null, 'note': 'Not filled: at 1,000.50 the target was already passed.'}})
+        : null);
+    await go(t, 'Intraday');
+    await t.tap(find.text('Paper trade').first);
+    await t.pumpAndSettle();
+    final entry = find.widgetWithText(TextField, 'Entry price'), was = t.widget<TextField>(entry).controller!.text;
+    await t.enterText(entry, '0');
+    await t.pump();
+    expect(find.text('The entry price must be more than 0.'), findsOneWidget);
+    await t.enterText(entry, was);
+    await t.pump();
+    await t.tap(find.text('Place paper buy'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('the target was already passed'), findsOneWidget);
+    expect(find.textContaining('waiting'), findsNothing);
+  });
+
   testWidgets('what you typed in the ticket stays when the first price answer is late', (t) async {
     final gate = Completer<void>();
     await pump(t, (r) async {

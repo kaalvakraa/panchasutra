@@ -239,13 +239,13 @@ const CALLPDF = (() => {
       g.fillStyle = CF("--x-f1f4f8"); g.fillRect(M, y, PW, 34);
       SUM.forEach(([t, at, r]) => { g.textAlign = r ? "right" : "left"; say(g, t, M + at + (r ? 0 : 8), y + 23, 16.5, mute(), 600); }); g.textAlign = "left"; y += 34;
       for (const {c, l, h} of plan[p]) {
-        const right = (t, at, col) => { g.textAlign = "right"; say(g, t, M + at, y + 27, 17, col || ink(), 500, MONO); g.textAlign = "left"; };
+        const right = (t, at, most) => { g.textAlign = "right"; say(g, t, M + at, y + 27, 17, ink(), 500, MONO, most); g.textAlign = "left"; };      // a price over a lakh is set closer, not over the next column
         say(g, c.symbol, M + 8, y + (h > 43 ? 22 : 27), 18.5, ink(), 700, SANS, 166); say(g, KIND[c.kind], M + 8, y + 39, 14, mute());
         say(g, c.side === "sell" ? "▼ Sell" : "▲ Buy", M + 186, y + 27, 16.5, c.side === "sell" ? RED() : GREEN(), 600);
-        right(px(c.entry), 330); right(px(c.stop), 440);
+        right(px(c.entry), 330, 80); right(px(c.stop), 440, 100);
         l.forEach((t, i) => say(g, t, M + 468, y + 27 + i * 21, 15.5, ink(), 500, MONO, 268));
-        right(c.qty_used ? String(c.qty_used) : "–", 820); right(c.risk_rupees ? rs(c.risk_rupees, 0) : "–", 940);
-        right(c.now && c.now.ltp ? px(c.now.ltp) : "–", 1092);
+        right(c.qty_used ? String(c.qty_used) : "–", 820, 80); right(c.risk_rupees ? rs(c.risk_rupees, 0) : "–", 940, 110);
+        right(c.now && c.now.ltp ? px(c.now.ltp) : "–", 1092, 140);
         if (x.failed && x.failed.has(c.symbol + "|" + c.kind)) { g.textAlign = "right"; say(g, "no chart", M + 1092, y + 41, 13, mute()); g.textAlign = "left"; }
         y += h; g.strokeStyle = CF("--x-e5e7eb"); g.lineWidth = 1; g.beginPath(); g.moveTo(M, y); g.lineTo(W - M, y); g.stroke();
       }

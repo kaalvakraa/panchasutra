@@ -748,10 +748,12 @@ def test_an_intraday_trade_left_open_closes_at_that_days_1520_price(book, monkey
 
 def test_it_closes_the_same_evening_too(book, monkeypatch):
     monkeypatch.setattr(P, "LATE_TRIES", 0)                         # that day's candles cannot be had
+    monkeypatch.setattr(P.D, "fetch", lambda *a, **k: False)
     i = buy()
     j = P.place({"symbol": "AAA", "side": "buy", "qty": 1, "product": "delivery"})["id"]
-    book.now = DAY.replace(hour=18)
-    P.step(book.now)
+    for m in (0, 4):                                                # three minutes for the candles since the last check
+        book.now = DAY.replace(hour=18, minute=m)
+        P.step(book.now)
     assert P._find(i)["status"] == "closed" and P._find(j)["status"] == "open"
 
 
