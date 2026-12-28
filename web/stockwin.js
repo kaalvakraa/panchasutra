@@ -34,6 +34,7 @@ addEventListener("keydown", e => {             // Escape closes the editor first
 const _loadChart = loadChart;
 loadChart = async function () {
   planLoad();
+  QOK = Date.now(); QLOST = false;
   clearTimeout(FEEDT);
   const asked = MSYM + MTF, ok = await _loadChart();
   if (!ok) {                                    // no candles, or another chart was asked for meanwhile
@@ -300,13 +301,24 @@ function srcTag(src) {
               delayed: "Yahoo Finance, about 15 minutes late", stale: "The broker stream is unhealthy or this stock went quiet",
               last_close: "Market closed or no price today"}[src.tag] || "";
 }
+// No answer about the price for a while (the engine stopped, or no internet): the price on screen is old, and says so.
+let QOK = 0, QLOST = false;
+function priceLost() {
+  const src = MD && MD.source;
+  if (!src || QLOST || (!src.broker && src.tag === "last_close") || Date.now() - QOK < Math.max(10, 2.5 * (src.every || 30)) * 1000) return;
+  QLOST = true;
+  srcTag({tag: "stale", label: "No new price since " + new Date(QOK).toLocaleTimeString("en-IN", {timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false}) + " · trying again"});
+}
 const _liveCandle = liveCandle;
 liveCandle = async function (given) {
   let q = given;                          // one question a second gives both the candle's price and its freshness
   if (!q && MD && MD.candles.length && !(window.RT && RT[MSYM])) {
     const sym = MSYM;
-    try { q = await jget(`/api/sm/quote?sym=${encodeURIComponent(sym)}`); } catch (e) { return; }
-    if (!q || !q.ltp || sym !== MSYM) return;
+    try { q = await jget(`/api/sm/quote?sym=${encodeURIComponent(sym)}`); } catch (e) { q = null; }
+    if (sym !== MSYM) return;
+    if (!q || !q.ltp) return priceLost();
+    QOK = Date.now();
+    if (QLOST) { QLOST = false; if (MD) srcTag(MD.source); }
   }
   await _liveCandle(q);
   if (q && q.tag && MD && MD.source && MD.source.broker) srcTag({tag: q.tag, label: `${q.label} · ${MD.source.history}`});

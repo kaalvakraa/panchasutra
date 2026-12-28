@@ -245,3 +245,26 @@ def test_live_prices_make_candles_of_the_session_only_and_of_their_own_chart():
     assert r["week"] == [["2026-12-28T00:00", 10, 12, 12], ["2027-01-04T00:00", 13, 13, 13]]
     assert r["month"] == [["2026-12-01T00:00", 10, 12, 12], ["2027-01-01T00:00", 13, 13, 13]]
     assert r["other"] == [1, 1, 0]
+
+
+OLD = r"""
+const fs = require("fs"), src = fs.readFileSync(process.argv[1], "utf8").replace(/\r/g, ""), cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
+const window = {}, PINE = {on: new Set()}, said = [], srcTag = s => said.push(s.label), MSYM = "A"; let up = true, now = 1e12;
+const Date0 = Date; Date = class extends Date0 { static now() { return now; } };
+const jget = async () => { if (!up) throw 1; return {ltp: 10, tag: "live", label: "Live"}; };
+let liveCandle = async () => {}, MD = {candles: [1], source: {tag: "live", label: "at first", broker: "x", every: 1, history: "X"}};
+eval(cut("let QOK", "// background colours") + ";(" + async function () {
+  await liveCandle(); up = false; now += 4000; await liveCandle(); const soon = said.length;
+  now += 8000; await liveCandle(); now += 1000; await liveCandle(); const lost = said.slice(soon);
+  up = true; await liveCandle();
+  console.log(JSON.stringify({soon, lost, back: said.at(-1)}));
+} + ")()");
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node to run the chart's own code")
+def test_a_price_is_not_called_live_once_the_engine_stopped_answering():
+    r = node(OLD, WEB / "stockwin.js")
+    assert r["soon"] == 1                                                          # a missed answer or two is nothing
+    assert len(r["lost"]) == 1 and r["lost"][0].startswith("No new price since")
+    assert r["back"] == "Live · X"
