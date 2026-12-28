@@ -983,7 +983,7 @@ class Fyers(Broker):
                 got = read(r)
             except ValueError:
                 got = []
-            if len(got) > 50:
+            if len(got) > 50 or (got and memo.get("prime")):       # known to be Prime: a short list (the rest is streamed) has a short answer
                 memo["prime"], self.gap, self.every, self.prime = True, 0.2, 1.5, True
                 yield got
                 return

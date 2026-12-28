@@ -250,3 +250,14 @@ def test_a_script_is_not_stopped_because_the_computer_is_busy(monkeypatch):
     assert r["ok"], r["error"]
     monkeypatch.setattr(P, "MAX_SECONDS", 0.0)                        # and one that works too long still does
     assert "took longer" in P.run(code, candles, "1d")["error"]
+
+
+def test_fyers_prime_with_only_a_few_stocks_left_to_ask_for(monkeypatch):
+    """On Prime nearly every stock is streamed. The answer for the last few was taken for no answer, and after five of those
+    the whole feed was dropped and connected again."""
+    fy = B.ALL["fyers"].__class__()
+    monkeypatch.setattr(B, "call", lambda who, url, headers=None, body=None, **k: {"s": "ok", "d": [{"n": n, "v": {"lp": 10.0}} for n in body["symbols"]]})
+    memo = {}
+    key = {"api_key": "K", "api_secret": "S"}
+    assert len(list(fy.sweep(key, {"token": "t"}, {f"S{i}": f"NSE:S{i}-EQ" for i in range(500)}, memo))[0]) == 500 and memo["prime"] is True
+    assert len(list(fy.sweep(key, {"token": "t"}, {f"S{i}": f"NSE:S{i}-EQ" for i in range(7)}, memo))[0]) == 7
