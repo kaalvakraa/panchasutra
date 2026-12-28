@@ -198,6 +198,15 @@ class Budget:
                 return iv
         return INTERVALS[-1]
 
+    def spare(self, n, polled, now_ist_seconds, every=120):
+        """May something that is not the live prices take `n` requests? Only while enough of the day's allowance is left to go
+        on asking for the `polled` stocks every two minutes until the close."""
+        rounds = max(0, SESSION_END - now_ist_seconds) / every
+        now = self.clock()
+        with self.lock:
+            self._newday(now)
+            return self.win["day"].room(now) - self._reserved_left() - n >= math.ceil(polled / self.quote_batch) * rounds
+
     def meter(self):
         now = self.clock()
         with self.lock:

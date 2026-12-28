@@ -97,3 +97,25 @@ def test_a_login_that_ends_in_the_middle_is_said_and_not_kept(many, monkeypatch)
     assert dict(N.WHY_OUT)["unpriced"].startswith("without a price of today")
     _, there, left, _ = N._with_today(N.panel())                                              # logged in again: the next run asks for all of them
     assert n["i"] == 8 and len(there) == 200 and left["unpriced"] == 0
+
+
+def test_many_runs_leave_the_live_prices_their_requests(many, monkeypatch):
+    """FYERS's free plan has 5,000 requests a day. Pressing Run now again and again used them up, and the live prices of
+    every stock without a stream stopped for the rest of the day."""
+    from lab import prices as AN
+    from ps.feed import budget as BG
+    now = lambda: many["clock"]["now"].timestamp()
+    b = BG.Budget("fyers", "standard", clock=now)
+    monkeypatch.setattr(BG, "BUDGETS", {("fyers", "standard"): b})
+    monkeypatch.setitem(AN.STATUS, "polled", 410)
+    n = _answers(monkeypatch, lambda i: None)
+    many["clock"]["now"] = at(14, 0)
+    b.load({"day": "2026-12-24", "used": 3500})                                               # 500 left outside the reserve; 9 a round, 45 rounds to go
+    assert N._with_today(N.panel())[3]["from"] == "FYERS" and n["i"] == 4
+    b.load({"day": "2026-12-24", "used": 3700})
+    T._LAST["key"] = None
+    p = N.panel()
+    q, _, _, about = N._with_today(p)
+    assert q is p and "kept for the live prices" in about["why"] and n["i"] == 4
+    many["clock"]["now"] = at(15, 40)                                                         # the market is closed: nothing to keep them for
+    assert N._with_today(p)[3]["final"] is True

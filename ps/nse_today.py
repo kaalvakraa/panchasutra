@@ -58,6 +58,8 @@ def wires(b, stocks):
 def fetch(stocks, tell=lambda done, total: None, stop=lambda: False, src=None):
     """{symbol: {"open", "high", "low", "ltp", "prev", "vol"}} of today for these stocks."""
     from lab import brokers as B
+    from lab import prices as AN
+    from .feed import budget as BG
     from .feed import runtime as RT
     b, keys, login = src or source()
     key = (b.id, M.now_ist().date(), len(stocks), stocks[0]["sym"] if stocks else None)
@@ -67,6 +69,9 @@ def fetch(stocks, tell=lambda done, total: None, stop=lambda: False, src=None):
     prime = b.id == "fyers" and bool(getattr(b, "prime", False))
     w, out, bad, why, at = list(wires(b, stocks).items()), {}, 0, None, time.time()
     size = 1000 if prime else 50
+    bud, now = BG.for_broker(b.id), M.now_ist()
+    if bud is not None and not bud.spare(-(-len(w) // size), AN.STATUS.get("polled") or 0, now.hour * 3600 + now.minute * 60 + now.second):
+        raise NoPrices(f"What is left of today's requests to {b.name} is kept for the live prices.")
     for i in range(0, len(w), size):
         if stop():
             raise InterruptedError
