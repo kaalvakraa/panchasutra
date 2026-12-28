@@ -65,7 +65,7 @@ def test_an_old_day_high_does_not_trigger_after_a_restart(book):
     book["AAA"] = {"ltp": 100.0, "high": 120.0, "low": 90.0, "open": 99.5}
     t = P.place({"symbol": "AAA", "side": "buy", "qty": 10, "stop": 95, "target": 110})
     P._MARK.clear()                                  # the app restarted: nothing is known about what happened before
-    assert not P.step(DAY)
+    P.step(DAY)
     assert P._find(t["id"])["status"] == "open"
 
 

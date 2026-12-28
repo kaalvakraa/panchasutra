@@ -22,6 +22,9 @@ How fills are worked out (so the results are not better than a real account woul
 - A stop exits at the stop price (less slippage); a target exits at the target price.
 - At the first check of a day, a trade whose stop or target the opening price jumped past exits at the open.
   A waiting order the open jumped past fills at the open.
+- An intraday trade that no check saw for more than five minutes (the app was closed, the PC asleep, no fresh price) is
+  worked out from the finished 5-minute candles of that time, the stop first, before the live price goes on. What the
+  candles cannot tell is written in the journal as not known.
 - Intraday trades belong to one session. One that is still open after it (the app was closed or the PC asleep at 15:20)
   is closed at that session's 15:20 price, and a waiting intraday order lapses at the cutoff (15:15 by default).
 - Charges (ps/costs.json) and slippage (ps/costs.py) are taken off every closed trade; open trades show the
@@ -386,7 +389,7 @@ def reset():
         _STATE["doc"] = _blank()
         _STATE["doc"]["settings"] = s
         _STATE["doc"]["next_id"] = d["next_id"]           # numbers are never reused, so the journal stays readable
-        for x in (_MARK, _SAVED_AT, _REPLAY_AT, _WAIT_DAYS):
+        for x in (_MARK, _SAVED_AT, _REPLAY_AT, _WAIT_DAYS, _WAIT_FIVE, _AT_CLOSE):
             x.clear()
         _event(None, "reset", trades=n)
         _save()
@@ -930,6 +933,8 @@ def _fill(t, px, q, kind):
     _start_trail(t)
     m = _mark_of(q, _today())
     t["fill_range"] = {"low": m["low"], "high": m["high"]}          # the day so far at the fill, for _replay
+    if t["product"] == "intraday":
+        t["checked"] = dict(m, hm=M.now_ist().strftime("%H:%M"))     # what _catch_up goes on from
     if q.get("src") == "polled":
         t["note"] = "Polled fill: a price asked from your broker, at most a minute old."
     _event(t, "filled", price=t["fill_price"], how=kind, src=q.get("src"), slippage_pct=t.get("slippage_pct") if slipped else 0)
@@ -1044,7 +1049,7 @@ def _close(t, px, why, src=None, slip=True, note=None, qty=None, target=None, wh
     t.pop("wait", None)
     if note:
         t["note"] = note
-    for x in (_MARK, _SAVED_AT, _REPLAY_AT):
+    for x in (_MARK, _SAVED_AT, _REPLAY_AT, _WAIT_FIVE, _AT_CLOSE):
         x.pop(t["id"], None)
     _event(t, "closed", price=part["price"], reason=why, src=src, gross_pnl=gross, costs=ch["total"], pnl=t["pnl"],
            **({"parts": len(parts), "qty": n, "average": px} if len(parts) > 1 else {}), **({"note": note} if note else {}))
@@ -1084,6 +1089,7 @@ def close(body):
             raise ValueError("That trade is not open.")
         if M.market_status() != "open":
             raise ValueError("The market is closed, so nothing can be sold or bought now. Close it from 09:15 on the next trading day.")
+        _before_you(t)
         q = quote(t["symbol"], fetch=True)
         if not q:
             raise ValueError(f"No price for {t['symbol']} right now; try again in a moment.")
@@ -1109,6 +1115,8 @@ def modify(body):
             _save()                                         # the days before now belong to the old levels
             if t["status"] != "open":
                 raise ValueError(f"That trade has ended: {t['exit_reason']}.")
+        if is_open:
+            _before_you(t)
         new = {}
         for k in ("stop", "price"):
             if k not in body:
@@ -1246,7 +1254,7 @@ def _from_now(t, q):
             t["replayed"] = days[-1] if days else today
             _event(t, "missed days", first=days[0] if days else today, last=t["replayed"], not_known=days or [today],
                    note="The levels were changed before the candles of the time the app was closed were in: that time was not checked.")
-        t["checked"] = dict(m, hm=now.strftime("%H:%M"))
+    t["checked"] = dict(m, hm=now.strftime("%H:%M"))
 
 
 def _id(body):
@@ -1409,18 +1417,128 @@ def _want_day(t):
     return True
 
 
-def _as_filled(t, px):
-    """A stored price on the scale of the trade's own day: a split or bonus since then has rescaled the candles, not the fill."""
+def _as_filled(t, px, like=None):
+    """A stored price on the scale of the trade's own day: a split or bonus since then has rescaled the candles, not the fill.
+    like: a price to tell the scale by, when it is not `px` itself."""
     from . import adjust as ADJ
     day = _session_of(t.get("fill_time"))
     try:
         for tf in ("5m", "1d"):
             f = ADJ.factor_since(t["symbol"], day, tf)
             if f != 1.0:                       # the nearer of the two: no share moves by a split's ratio in one session
-                return min(px, px / f, key=lambda x: abs(x / t["fill_price"] - 1))
+                return px * min(1.0, 1 / f, key=lambda k: abs((like or px) * k / t["fill_price"] - 1))
     except Exception:
         pass
     return px
+
+
+GAP = 5                  # minutes without a check after which an intraday trade is worked out from candles
+YAHOO_LATE = 15          # minutes until a candle that has ended is whole in Yahoo's answer
+_WAIT_FIVE = {}          # trade id -> what _catch_up waits for: since when, until when the candles must reach, the last download
+_AT_CLOSE = {}           # trade id -> (day, the first fresh price of the 15:20 minute), while its candles are waited for
+
+
+def _five(t, day):
+    """(the finished 5-minute candles of a session before 15:20 as [(start, row)], the time up to which all of them are in)."""
+    import datetime as _dt
+    import pandas as _pd
+    df = D._load(t["symbol"], "5m")
+    if df is None or not len(df):
+        return [], None
+    five, end = _dt.timedelta(minutes=5), df.index[-1] + _dt.timedelta(minutes=5)
+    try:                                       # the newest candle is whole when it was downloaded late enough
+        got = _pd.Timestamp(D.B.path(t["symbol"], "5m").stat().st_mtime, unit="s", tz="UTC")
+    except OSError:
+        got = None
+    upto = end if got is not None and got >= end + _dt.timedelta(minutes=YAHOO_LATE) else df.index[-1]
+    cut = _pd.Timestamp(day).tz_localize(M.IST)
+    x = df[(df.index >= cut) & (df.index < cut + _pd.Timedelta(hours=SQUARE_OFF[0], minutes=SQUARE_OFF[1])) & (df.index + five <= upto)]
+    x = x[["open", "high", "low", "close"]].dropna()
+    return list(zip(x.index, x.to_dict("records"))), upto
+
+
+def _catch_up(t, now_ist, over=False, live=True, at_once=False):
+    """An intraday trade that no check saw for more than five minutes: its stop and targets against the finished 5-minute
+    candles since the last check, in order, the stop first. The trailing stop does not move for them. over: its session has
+    ended. live: a fresh price goes on from here. Returns True when the trade was worked out, False when there was nothing to
+    do, None while the candles are waited for (three minutes at most, from when they can be in)."""
+    import datetime as _dt
+    import pandas as _pd
+    c, day = t.get("checked"), _session_of(t.get("fill_time"))
+    if t["product"] != "intraday" or t["status"] != "open" or not isinstance(c, dict) or c.get("day") != day or not c.get("hm"):
+        return False                                       # a trade from an earlier version: nothing is known, nothing is made up
+    seen = _pd.Timestamp(f"{day} {c['hm']}").tz_localize(M.IST)
+    end = _pd.Timestamp(day).tz_localize(M.IST) + _pd.Timedelta(hours=SQUARE_OFF[0], minutes=SQUARE_OFF[1])
+    now = _pd.Timestamp(now_ist)
+    till = end if over else min(now, end)
+    if till <= seen or not over and till - seen <= _pd.Timedelta(minutes=GAP):
+        return False
+    w = _WAIT_FIVE.get(t["id"])
+    if w is None or w["seen"] != seen or w["over"] != over:
+        want = end if over else min(end, (now - _pd.Timedelta(minutes=YAHOO_LATE)).floor("5min"))
+        w = _WAIT_FIVE[t["id"]] = {"seen": seen, "over": over, "want": want, "since": max(now, want + _pd.Timedelta(minutes=YAHOO_LATE)), "asked": None}
+    rows, upto = _five(t, day)
+    missing = w["want"] >= seen + _pd.Timedelta(minutes=5) and (upto is None or upto < w["want"])
+    if missing and not at_once and now - w["since"] < _pd.Timedelta(seconds=UNSURE_MAX):
+        if w["asked"] is None or now - w["asked"] >= _pd.Timedelta(seconds=LATE_WAIT):
+            w["asked"] = now
+            threading.Thread(target=lambda: D.fetch(t["symbol"], "5m", "60d", lambda *_: None), daemon=True).start()
+        return None
+    _WAIT_FIVE.pop(t["id"], None)
+    sgn, five, unsure, sold = _sgn(t), _dt.timedelta(minutes=5), [], False
+    k = _as_filled(t, 1.0, rows[0][1]["close"]) if rows else 1.0
+    last, low, high, at = c.get("ltp"), c.get("low"), c.get("high"), seen
+    said = f"The app was closed or had no fresh price: worked out later from the 5-minute candles of {day}, the stop first."
+    for start, row in rows:
+        if start + five <= seen or t["status"] != "open":
+            continue
+        o, h, l, close = (float(row[x]) * k for x in ("open", "high", "low", "close"))
+        lo, hi = l, h
+        if start <= seen:                                  # the last check was inside this candle: only what is surely after it counts
+            known = [x for x in (last, close) if x]
+            lo, hi, o = min(known), max(known), last or close
+            if low is not None and l < low:
+                lo = min(lo, l)
+            if high is not None and h > high:
+                hi = max(hi, h)
+            stop, todo = t.get("stop"), _open_targets(t)
+            near, far, near0, far0 = (lo, hi, l, h) if sgn > 0 else (hi, lo, h, l)
+            if stop is not None and sgn * (near0 - stop) <= 0 < sgn * (near - stop) or todo and sgn * (far0 - todo[0][1]["price"]) >= 0 > sgn * (far - todo[0][1]["price"]):
+                unsure.append(f"{start:%H:%M}")
+        f, px = t.get("trail_from") or {}, close
+        if f.get("past") and t.get("stop") is not None:     # the stop was moved past the price: out at the next one, unless that is back
+            if sgn * (o - t["stop"]) > 0:
+                f["past"] = False
+            else:
+                px = o
+        sold = _check(t, lo, hi, None, px, "5-minute candle", f"{start + five:%Y-%m-%d %H:%M:00}", said) or sold
+        last, at = close, start + five
+        low, high = (None if low is None else min(low, l)), (None if high is None else max(high, h))
+    if t["status"] == "open":
+        stop, todo = t.get("stop"), _open_targets(t)
+        near, far = (low, high) if sgn > 0 else (high, low)
+        # after the last candle only a new low or high of the day tells more
+        hidden = stop is not None and (near is None or sgn * (near - stop) <= 0) or todo and (far is None or sgn * (far - todo[0][1]["price"]) >= 0)
+        if at < till and (missing or hidden or not live):
+            unsure.append(f"{at:%H:%M} to {till:%H:%M}")
+        m = {"ltp": last, "low": low, "high": high, "day": day, "at": _now() if live else at.timestamp()}
+        t["checked"] = dict(m, hm=f"{till if live or over else at:%H:%M}")
+        if live and last:
+            _MARK[t["id"]] = m
+    if sold or till - seen > _pd.Timedelta(minutes=GAP):
+        _event(t, "missed days", first=f"{seen:%Y-%m-%d %H:%M}", last=f"{till if t['status'] == 'open' else at:%Y-%m-%d %H:%M}", sold=sold,
+               note="Worked out later from the 5-minute candles, the stop first." + (
+                   " Not known: whether the stop or a target was touched where the candles are missing or do not tell (" + ", ".join(unsure) + ")." if unsure else ""),
+               **({"not_known": unsure} if unsure else {}))
+    return True
+
+
+def _before_you(t):
+    """Before you change or close an intraday trade: the time that no check saw belongs to the old levels."""
+    if _catch_up(t, M.now_ist(), live=fresh_quote(t["symbol"]) is not None, at_once=True):
+        _save()
+        if t["status"] != "open":
+            raise ValueError(f"That trade has ended: {t['exit_reason']}.")
 
 
 def _close_late(t, now_ist):
@@ -1437,8 +1555,16 @@ def _close_late(t, now_ist):
         q = _last_close(t["symbol"])
         found = (q["ltp"], q["src"]) if q else (t["fill_price"], "entry")
         note = "Closed late: that day's 15:20 price could not be found, so this is the last price known, not a real 15:20 price."
+    done = _catch_up(t, now_ist, over=True, live=False)      # the stop or a target passed before 15:20 comes first
+    if done is None:
+        if t.get("wait") != WAIT_DAY:
+            t["wait"] = WAIT_DAY
+            _save()
+        return False
     _LATE.pop(t["id"], None)
     t.pop("wait", None)
+    if t["status"] != "open":
+        return True
     found = (_as_filled(t, found[0]), found[1])
     _close(t, found[0], "intraday square-off at 15:20", found[1], note=note)
     return True
@@ -1781,10 +1907,18 @@ def step(now_ist=None):
                     _MARK.pop(t["id"], None)
                     _event(t, "cancelled", by="15:20 cut-off")
                 else:
-                    fq, m = fresh_quote(t["symbol"]), _MARK.get(t["id"])
-                    if fq and m and m["day"] == today and mins == SQUARE_OFF[0] * 60 + SQUARE_OFF[1]:
-                        lo, hi, _ = _range(t, fq, today)            # what was touched since the last check (the PC slept) comes first
-                        changed = _check(t, lo, hi, None, fq["ltp"], fq["src"]) or changed
+                    fq = fresh_quote(t["symbol"])
+                    if fq and mins == SQUARE_OFF[0] * 60 + SQUARE_OFF[1]:      # a price of 15:26 is not that of 15:20
+                        _AT_CLOSE.setdefault(t["id"], (today, fq))
+                    fq = _AT_CLOSE[t["id"]][1] if _AT_CLOSE.get(t["id"], ("",))[0] == today else None
+                    if fq:
+                        s = _catch_up(t, now_ist)               # what was touched since the last check (the PC slept) comes first
+                        if s is None:
+                            continue
+                        changed = s or changed
+                        if t["status"] == "open" and (_mark(t, today) or {}).get("day") == today:
+                            lo, hi, _ = _range(t, fq, today)
+                            changed = _check(t, lo, hi, None, fq["ltp"], fq["src"]) or changed
                         if t["status"] != "open":
                             continue
                     # the last live or polled price; without one, the last fresh price this trade was checked at.
@@ -1793,8 +1927,8 @@ def step(now_ist=None):
                     if (now_ist.hour * 60 + now_ist.minute) * 60 + now_ist.second > (SQUARE_OFF[0] * 60 + SQUARE_OFF[1]) * 60 + 5:
                         found = _square_off_live(t["symbol"], now_ist)
                         q = {"ltp": found[0], "src": found[1]} if found else None
-                    if q is None and mins == SQUARE_OFF[0] * 60 + SQUARE_OFF[1]:      # a price of 15:26 is not that of 15:20
-                        q = fq
+                    q = q or fq
+                    m = _MARK.get(t["id"])
                     if q is None and m and m["day"] == today and _now() - m.get("at", 0) <= 300:
                         q = {"ltp": m["ltp"], "src": "last live price seen"}
                     if q is None:              # no price of 15:20 (the PC slept, the feed is down): that day's candles will tell
@@ -1822,6 +1956,13 @@ def step(now_ist=None):
             if t.get("wait"):
                 t.pop("wait", None)
                 changed = True
+            if t["status"] == "open" and t["product"] == "intraday":
+                s = _catch_up(t, now_ist)
+                if s is None:
+                    continue
+                changed = s or changed
+                if t["status"] != "open":
+                    continue
             m = _mark(t, today)
             if m is None or m["day"] != today:          # the first look of a day: was there a split or bonus overnight?
                 s = _new_scale(t, q, today)
@@ -1854,13 +1995,12 @@ def step(now_ist=None):
                 continue
             m = _MARK[t["id"]] = _mark_of(q, today)
             changed = _trail(t, lo, hi, q["ltp"]) or changed           # for the next check, never for this one
-            if t["product"] == "delivery":
-                hm = now_ist.strftime("%H:%M")
-                t["checked"] = dict(m, hm=hm)                      # what a check after a restart, or _replay, goes on from
-                if hm >= "15:20" and (t.get("seen") or ["", 0, ""])[::2] != [today, hm]:
-                    t["seen"], changed = [today, q["ltp"], hm], True      # near the close, for the morning after (_new_scale)
-                if not 0 <= _now() - _SAVED_AT.get(t["id"], 0) < SAVE_CHECK:
-                    _SAVED_AT[t["id"]], changed = _now(), True
+            hm = now_ist.strftime("%H:%M")
+            t["checked"] = dict(m, hm=hm)                          # what a check after a restart, _replay or _catch_up goes on from
+            if t["product"] == "delivery" and hm >= "15:20" and (t.get("seen") or ["", 0, ""])[::2] != [today, hm]:
+                t["seen"], changed = [today, q["ltp"], hm], True          # near the close, for the morning after (_new_scale)
+            if not 0 <= _now() - _SAVED_AT.get(t["id"], 0) < SAVE_CHECK:
+                _SAVED_AT[t["id"]], changed = _now(), True
         if changed:
             _save(keep=True)
     return changed

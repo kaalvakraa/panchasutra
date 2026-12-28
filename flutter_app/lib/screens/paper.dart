@@ -251,7 +251,7 @@ class _PaperScreenState extends State<PaperScreen> {
         title: 'Paper trading',
         icon: Icons.science,
         info: 'Pretend trades at real prices; nothing is sent to your broker. Stops, targets and trailing stops are watched only while the app is open '
-            'and gets live prices; for days it was closed, a delivery trade is checked later on that day\'s candle. ${feed['text'] ?? ''}',
+            'and gets live prices; the time it was closed is checked later on the stored candles. ${feed['text'] ?? ''}',
         actions: [
           if (market.isNotEmpty) Pill(market == 'open' ? 'market open' : 'market $market', color: market == 'open' ? Palette.bull : null),
           OutlinedButton.icon(onPressed: d == null ? null : editSettings, icon: const Icon(Icons.tune, size: 18), label: const Text('Capital and risk')),

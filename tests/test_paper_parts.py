@@ -30,7 +30,7 @@ def book(monkeypatch, tmp_path):
     for k, v in (("DB", tmp_path / "paper.db"), ("PATH", tmp_path / "paper.json"), ("BACKUPS", tmp_path / "backups"), ("EXPORTS", tmp_path / "exports"),
                  ("_STATE", {**P._STATE, "conn": None, "db": None, "doc": None, "saved": {}, "events": [], "backup_day": None})):
         monkeypatch.setattr(P, k, v)
-    for k in ("_MARK", "_LATE", "_UNSURE", "_SAVED_AT", "_REPLAY_AT", "_WAIT_DAYS", "_CANDLES", "_QUOTES"):
+    for k in ("_MARK", "_LATE", "_UNSURE", "_SAVED_AT", "_REPLAY_AT", "_WAIT_DAYS", "_CANDLES", "_QUOTES", "_WAIT_FIVE", "_AT_CLOSE"):
         monkeypatch.setattr(P, k, {})
     monkeypatch.setattr(B, "ROOT", tmp_path / "bars")
     monkeypatch.setattr(P, "_ensure_loop", lambda: None)
@@ -70,7 +70,7 @@ def book(monkeypatch, tmp_path):
 
         def restart(self):
             P._save()
-            for x in (P._MARK, P._SAVED_AT, P._REPLAY_AT, P._WAIT_DAYS, P._CANDLES):
+            for x in (P._MARK, P._SAVED_AT, P._REPLAY_AT, P._WAIT_DAYS, P._CANDLES, P._WAIT_FIVE, P._AT_CLOSE):
                 x.clear()
             P._STATE["doc"] = None
 
@@ -81,6 +81,21 @@ def book(monkeypatch, tmp_path):
             ns = int(ist(at).timestamp() * 1e9)
             import os
             os.utime(B.path("ABC", "1d"), ns=(ns, ns))
+
+        def five(self, rows, day="2026-12-23", at=None):
+            """{"11:05": (open, high, low, close)} as the stored 5-minute candles of a day, downloaded at `at` (else long after)."""
+            import os
+            ix = pd.DatetimeIndex([ist(f"{day} {t}") for t in rows])
+            B.path("ABC", "5m").parent.mkdir(parents=True, exist_ok=True)
+            B.write(pd.DataFrame(list(rows.values()), columns=["open", "high", "low", "close"], index=ix, dtype=float).assign(volume=1e4), B.path("ABC", "5m"))
+            s = ist(at or f"{day} 23:00").timestamp()
+            os.utime(B.path("ABC", "5m"), (s, s))
+            P.D._BARS.clear()
+
+        def flat(self, a, b, price=100, **k):
+            """Quiet candles from a to b (their starting times), with those of `k` ("t1105") in their place."""
+            out = {f"{x:%H:%M}": (price,) * 4 for x in pd.date_range(f"2026-12-23 {a}", f"2026-12-23 {b}", freq="5min")}
+            return {**out, **{t[1:3] + ":" + t[3:]: v for t, v in k.items()}}
     book = Book()
     book.q = q
     P.set_settings({"costs": False, "slippage": "off"})
@@ -214,7 +229,7 @@ def test_opened_again_after_1520_the_price_of_that_moment_is_not_the_1520_price(
     book.price(112)
     P.step()
     assert tr(j)["status"] == "open"                                       # that day's candles will tell
-    monkeypatch.setattr(P, "_price_at_square_off", lambda t: (104.0, "stored candle"))
+    book.five(book.flat("13:55", "15:15", t1520=(104, 120, 80, 112)))
     book("2026-12-23 15:31:00")
     P.step()
     assert tr(j)["status"] == "closed" and tr(j)["exit_price"] == 104 and tr(j)["note"].startswith("Closed late")
@@ -229,6 +244,10 @@ def test_a_stop_passed_while_the_pc_slept_comes_before_the_square_off(book):
     book("2026-12-23 15:20:01")
     book.price(104, high=109, low=90)
     P.step()
+    assert tr(j)["status"] == "open"                                       # its candles are asked for, three minutes at most
+    book("2026-12-23 15:23:02")
+    book.price(70, high=140, low=70)                                       # after 15:20: of no use here
+    P.step()
     assert tr(j)["exit_reason"] == "stop hit" and tr(j)["exit_price"] == 95
     assert [(p["qty"], p["price"]) for p in tr(k)["parts"]] == [(5, 108), (5, 104)]
 
@@ -239,10 +258,139 @@ def test_closed_late_after_a_split_the_price_is_on_the_scale_of_the_fill(book, m
     j = book.buy(product="intraday")
     book("2026-12-24 09:20:00")                                            # 1:5 this morning: yesterday's candles were rescaled
     book.price(20.4)
-    monkeypatch.setattr(P, "_price_at_square_off", lambda t: (20.2, "stored candle"))
+    book.five({k: tuple(x / 5 for x in v) for k, v in book.flat("10:55", "15:15", 100, t1520=(101, 101, 101, 101)).items()})
     monkeypatch.setattr(ADJ, "_read", lambda: [{"symbol": "ABC", "ex_date": "2026-12-24", "factor": .2, "timeframes": ["1d", "5m"]}])
     P.step()
     assert tr(j)["status"] == "closed" and tr(j)["exit_price"] == 101 and tr(j)["pnl"] == 10
+
+
+def test_an_intraday_stop_passed_while_the_app_was_closed_is_found_in_the_candles(book):
+    i = book.buy(product="intraday", targets=[110])
+    book.restart()
+    book.five(book.flat("10:55", "14:10", t1300=(97, 98, 90, 92)))
+    book("2026-12-23 14:30")
+    book.price(104, high=105, low=90)
+    P.step()
+    t = tr(i)
+    assert t["exit_reason"] == "stop hit" and t["exit_price"] == 95 and t["exit_time"] == "2026-12-23 13:05:00" and "worked out later from the 5-minute candles" in t["note"]
+    e = next(e for e in P.journal(50, i) if e["kind"] == "missed days")
+    assert e["first"] == "2026-12-23 11:00" and e["sold"] and "not_known" not in e
+
+
+def test_the_missed_candles_are_taken_in_order_and_a_moved_stop_counts_from_the_next(book):
+    i = book.buy(product="intraday", targets=[110, 130], trail={"mode": "percent", "value": 1, "start": "now"})
+    before = tr(i)["stop"]
+    # target 1 and back to the entry in one candle, then under the moved stop
+    book.five(book.flat("10:55", "11:25", 104, t1105=(100, 111, 99, 108), t1115=(103, 104, 99, 101)))
+    book("2026-12-23 11:45")
+    book.price(101, high=111, low=99)
+    P.step()
+    assert before == 95 and [(p["qty"], p["price"], p["time"]) for p in tr(i)["parts"]] == [(5, 110, "2026-12-23 11:10:00"), (5, 100, "2026-12-23 11:20:00")]
+    j = book.buy(product="intraday", targets=[110])
+    book.five(book.flat("11:40", "12:10", t1150=(100, 112, 94, 100)))
+    book("2026-12-23 12:30")
+    book.price(100, high=112, low=94)
+    P.step()
+    assert tr(j)["exit_reason"] == "stop hit" and "both touched" in tr(j)["note"]
+
+
+def test_after_the_candles_the_live_price_goes_on_and_the_trail_did_not_move(book):
+    book.price(100, high=101, low=99)
+    i = book.buy(product="intraday", trail={"mode": "percent", "value": 2, "start": "now"})
+    book.five(book.flat("10:55", "11:25", t1110=(100, 109, 100, 100)))
+    book("2026-12-23 11:45")
+    book.price(100.5, high=109, low=99.9)
+    P.step()
+    t = tr(i)
+    assert t["status"] == "open" and t["trail_from"]["best"] == 100.5 and t["stop"] == 98.49
+    assert not any("not_known" in e for e in P.journal(50, i))
+    n = len(P.journal(50, i))
+    book.go(100.5, 100.5)
+    assert len(P.journal(50, i)) == n                                     # told once
+
+
+def test_the_candle_of_the_last_check_counts_only_for_what_came_after_it(book):
+    book("2026-12-23 11:02")
+    book.price(100, high=112, low=94)
+    i, j = book.buy(product="intraday", targets=[110]), book.buy(product="intraday", stop=90, targets=[115])
+    P.step()
+    book.five(book.flat("10:55", "11:25", t1100=(100, 112, 89, 100)))       # its high is from before the check, its low is new
+    book("2026-12-23 11:45")
+    book.price(100, high=112, low=89)
+    P.step()
+    assert tr(i)["exit_reason"] == tr(j)["exit_reason"] == "stop hit"
+    k = book.buy(product="intraday", stop=88.5, targets=[111])
+    book.five(book.flat("11:40", "12:10", t1145=(100, 112, 95, 100)))
+    book("2026-12-23 12:30")
+    book.price(100, high=112, low=89)
+    P.step()
+    assert tr(k)["status"] == "open" and next(e for e in P.journal(50, k) if e["kind"] == "missed days")["not_known"][0] == "11:45"
+
+
+def test_missing_candles_are_waited_for_and_then_said_to_be_unknown(book, monkeypatch):
+    asked = []
+    monkeypatch.setattr(P.D, "fetch", lambda *a, **k: asked.append(a[:2]))
+    i = book.buy(product="intraday", targets=[130])
+    q = P.place({"symbol": "ABC", "side": "buy", "qty": 1, "price": 90, "product": "intraday"})["id"]
+    book("2026-12-23 13:00")
+    book.price(101, high=102, low=99)
+    P.step()
+    time_up = tr(i)["checked"]["hm"]
+    book.wait(170)
+    book.price(101, high=102, low=99)
+    P.step()
+    assert time_up == tr(i)["checked"]["hm"] == "11:00" and set(asked) == {("ABC", "5m")} and len(asked) == 2
+    book.wait(20)
+    book.price(101, high=102, low=99)
+    P.step()
+    e = next(e for e in P.journal(50, i) if e["kind"] == "missed days")
+    assert tr(i)["status"] == "open" and tr(i)["checked"]["hm"] == "13:03" and e["not_known"] == ["11:00 to 13:03"] and "Not known" in e["note"]
+    assert tr(q)["status"] == "pending"
+
+
+def test_an_unfinished_candle_is_not_used_and_a_waiting_order_is_not_filled_by_candles(book):
+    i = book.buy(product="intraday")
+    q = P.place({"symbol": "ABC", "side": "buy", "qty": 1, "price": 90, "product": "intraday"})["id"]
+    book.five(book.flat("10:55", "11:25", t1125=(100, 100, 80, 99)), at="2026-12-23 11:32")       # its last candle was still on its way
+    book("2026-12-23 11:45")
+    book.price(100, high=101, low=99)
+    P.step()
+    assert tr(i)["status"] == "open" and tr(q)["status"] == "pending"
+
+
+def test_opened_the_next_day_the_stop_comes_before_the_1520_price(book):
+    i, j = book.buy(product="intraday"), book.buy(product="intraday", stop=80, targets=[120])
+    book.restart()
+    book.five(book.flat("10:55", "15:20", 104, t1300=(97, 98, 90, 92), t1520=(107, 125, 70, 80)))
+    book("2026-12-24 09:20")
+    book.price(150)
+    P.step()
+    assert tr(i)["exit_reason"] == "stop hit" and tr(i)["exit_price"] == 95 and tr(i)["exit_time"].startswith("2026-12-23 13:05")
+    assert tr(j)["exit_reason"].startswith("intraday square-off") and tr(j)["exit_price"] == 107
+
+
+def test_before_your_own_change_the_missed_time_belongs_to_the_old_levels(book):
+    i, j, k = (book.buy(product="intraday") for _ in range(3))
+    tr(k).pop("checked")                                                  # a trade of the version before: nothing is made up
+    book.five(book.flat("10:55", "11:25", t1110=(97, 98, 90, 92)))
+    book("2026-12-23 11:45")
+    book.price(104, high=105, low=90)
+    with pytest.raises(ValueError, match="has ended: stop hit"):
+        P.modify({"id": i, "stop": 80})
+    with pytest.raises(ValueError, match="has ended: stop hit"):
+        P.close({"id": j})
+    P._MARK.pop(k)
+    P.step()
+    assert tr(k)["status"] == "open" and tr(k)["checked"]["hm"] == "11:45"
+
+
+def test_a_short_trade_is_worked_out_from_the_candles_too(book):
+    i = book.buy(side="sell", product="intraday", stop=105, targets=[95, 90])
+    book.five(book.flat("10:55", "11:25", 97, t1105=(100, 101, 94, 96), t1115=(96, 106, 96, 97)))
+    book("2026-12-23 11:45")
+    book.price(97, high=106, low=94)
+    P.step()
+    assert [(p["qty"], p["price"]) for p in tr(i)["parts"]] == [(5, 95), (5, 100)]
 
 
 def test_your_own_close_and_the_square_off_end_what_is_left(book):
@@ -250,6 +398,8 @@ def test_your_own_close_and_the_square_off_end_what_is_left(book):
     book.go(111)
     P.close({"id": i})
     assert tr(i)["parts"][-1]["qty"] == 5 and tr(i)["parts"][-1]["price"] == 111
+    book("2026-12-23 15:19:00")
+    tr(j)["checked"]["hm"] = "15:19"                                       # the app was open all the time
     book("2026-12-23 15:20:01")
     book.price(112)
     P.step()
