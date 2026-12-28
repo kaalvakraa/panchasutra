@@ -140,6 +140,24 @@ def test_the_price_belongs_to_the_levels(monkeypatch):
     assert C.save(row(entry=99))["call"]["saved_price"]["ltp"] == 150
 
 
+def test_a_split_is_said_until_the_levels_change(monkeypatch):
+    from datetime import datetime
+    from sm import market as M
+    now = [datetime(2026, 12, 21, 10, tzinfo=M.IST)]
+    monkeypatch.setattr(M, "now_ist", lambda: now[0])
+    monkeypatch.setattr(C, "_splits", lambda: [{"symbol": "TCS", "ex_date": "2026-12-22"}])
+    C.save(row())
+    now[0] = datetime(2026, 12, 23, 10, tzinfo=M.IST)
+    says = lambda: any("split" in w for w in C.for_stock("TCS")["calls"]["eod"]["warnings"])
+    assert says()
+    C.save_all({"rows": [row()]})                                        # "Edit all", nothing changed, "Save all"
+    assert says() and C.one("TCS", "eod")["updated"].startswith("2026-12-21")
+    C.save(row(note="still holding"))                                    # only a note: the levels are as old as before
+    assert says() and C.one("TCS", "eod")["updated"].startswith("2026-12-23")
+    C.save(row(note="still holding", entry=99))
+    assert not says()
+
+
 def test_a_half_finished_plan_is_a_draft_with_the_reason():
     r = C.save(row(stop="", targets=[{"price": "11O"}], qty="ten", draft=True))["call"]
     assert r["complete"] is False and r["box"] == "stop" and "stop loss" in r["problem"]

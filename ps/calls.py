@@ -289,7 +289,7 @@ def _warnings(c, n, st, splits=()):
     fees, slip = _costs_per_share(c, n["qty_used"], c["entry"], st)
     out += L.warnings(c["trail"], c["entry"], c["stop"], atr, (fees + slip) / c["entry"])
     for a in splits:
-        if a.get("symbol") == c["symbol"] and str(a.get("ex_date"))[:10] > str(c.get("updated") or "9")[:10]:
+        if a.get("symbol") == c["symbol"] and str(a.get("ex_date"))[:10] > str(c.get("levels_at") or c.get("updated") or "9")[:10]:
             out.append(f"A split or bonus on {str(a['ex_date'])[:10]} changed this stock's prices after you saved this call: check every level.")
             break
     return out
@@ -414,7 +414,9 @@ def _keep(calls, c, price=None):
     levels = ("side", "entry", "stop", "targets")
     same = old is not None and all(old.get(x) == c.get(x) for x in levels) and old.get("complete") == c["complete"]
     c["created"] = (old or {}).get("created") or now
-    c["updated"] = now
+    typed = [x for x in c if x not in ("created", "updated", "levels_at", "saved_price")]
+    c["updated"] = old.get("updated") or now if old is not None and all(old.get(x) == c[x] for x in typed) else now      # "Save all" also sends rows nobody touched
+    c["levels_at"] = old.get("levels_at") or old.get("updated") if same else now                 # a new note does not make old levels new
     c["saved_price"] = old.get("saved_price") if same else price
     calls[k] = c
     return c
