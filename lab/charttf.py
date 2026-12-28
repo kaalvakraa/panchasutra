@@ -76,6 +76,9 @@ def yahoo(ysym, tf, get_json):
     df = pd.DataFrame({k: o[k] for k in ("open", "high", "low", "close", "volume")},
                       index=pd.to_datetime(d["timestamp"], unit="s", utc=True)).dropna(subset=["open", "high", "low", "close"])
     df["volume"] = df["volume"].fillna(0)
+    if interval == "1d":                     # the same candles as the scans and the radar read
+        from lab import bars
+        df = bars.traded(df)
     if rule:
         df = resample(df, rule)
     return df, d.get("meta") or {}

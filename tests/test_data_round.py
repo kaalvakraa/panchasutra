@@ -212,3 +212,23 @@ def test_a_clock_set_back_does_not_hold_up_the_evening_file(market):  # noqa: F8
         done()
     finally:
         N._TRIED["at"] = 0.0
+
+
+def test_a_candle_of_a_day_nobody_traded_is_not_a_candle(monkeypatch, tmp_path):
+    """Yahoo's daily candles have 15 Jan 2026, a holiday: the last close four times, no volume. The scans, the radar and the
+    chart read it as a day; NSE cash 2000 and the brokers' candles do not have it."""
+    import pandas as pd
+    from lab import bars
+    from lab import charttf as TF
+    monkeypatch.setattr(bars, "ROOT", tmp_path)
+    ix = pd.DatetimeIndex(["2026-01-14 09:15", "2026-01-15 09:00", "2026-01-16 09:15"]).tz_localize(M.IST)
+    d = pd.DataFrame({"open": [100, 101, 102.0], "high": [102, 101, 103.0], "low": [99, 101, 101.0], "close": [101, 101, 102.0], "volume": [5e5, 0, 6e5]}, index=ix)
+    bars.save("AAA", "1d", d)
+    assert [t.day for t in bars.load("AAA", "1d").index] == [14, 16]
+    bars.write(d, bars.path("BBB", "1d"))                             # stored by an earlier version
+    assert [t.day for t in bars.load("BBB", "1d").index] == [14, 16]
+    q = {k: list(d[k]) for k in d}
+    got, _ = TF.yahoo("AAA.NS", "1d", lambda url: {"chart": {"result": [{"timestamp": [int(t.timestamp()) for t in ix], "indicators": {"quote": [q]}}]}})
+    assert len(got) == 2
+    index = d.assign(volume=0.0, high=[102, 102, 103.0])              # an index has no volume, and its candles are real
+    assert len(bars.traded(index)) == 3
