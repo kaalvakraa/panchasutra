@@ -142,6 +142,7 @@ class _StockWindowState extends State<StockWindow> {
       if (!mounted) return _drop(c);              // closed before it was ready: nothing else would stop the page
       StockWindow.testController = c;
       setState(() => web = c);
+      _presence();                                // minimised while it was loading: it rests like any other
     } catch (e) {
       if (up) _drop(c);
       if (mounted) {
