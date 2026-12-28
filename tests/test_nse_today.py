@@ -190,3 +190,11 @@ def test_nifty_has_today_too(market, monkeypatch):
     assert n.index[-1].date() == TODAY and n["close"].iloc[-1] == 25100 and len(d) == len(DAYS)
     monkeypatch.setitem(AN.HUB, "NIFTY", {})
     assert T.nifty(TODAY)["close"].iloc[-1] == 25000                                          # not known: the last one stands in
+
+
+def test_the_evening_file_that_is_not_out_yet_is_no_error(market):
+    market["clock"]["now"] = at(18, 20)
+    N._TRIED["at"] = 0.0
+    assert N.look(at(18, 20), log=lambda *a: None) is True
+    done()
+    assert N.STATE["error"] is None and N.have()[-1] == DAYS[-1]

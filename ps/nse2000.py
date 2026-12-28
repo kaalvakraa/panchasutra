@@ -256,6 +256,8 @@ def _download(todo, log=print, then=False):
         STATE["error"], got = f"The download stopped: {str(e)[:200]}", 0
     finally:
         STATE["job"] = None
+    if then and str(STATE["error"] or "").endswith("is not out yet"):
+        STATE["error"] = None                    # asked by itself in the evening: it is asked again in 20 minutes, and nothing is wrong
     if then and got and result() is not None:
         run(_usual(), log=log, remember=False)
 
