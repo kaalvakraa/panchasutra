@@ -490,6 +490,7 @@ class _PaperTicketState extends State<PaperTicket> {
   String? _problem(double? entry, double? s, int q) {
     for (final (c, what) in [if (!atMarket) (price, 'entry price'), (stop, 'stop loss')]) {
       if (c.text.trim().isNotEmpty && _n(c) == null) return 'The $what "${c.text.trim()}" is not a number.';       // never dropped silently
+      if ((_n(c) ?? 1) <= 0) return 'The $what must be more than 0.';           // the engine reads 0 as an empty box: a market order
     }
     if (q <= 0) return 'Enter a quantity of at least 1 share.';
     if (q > 10000000) return 'The largest quantity is 1,00,00,000 shares.';
@@ -721,7 +722,9 @@ class _PaperTicketState extends State<PaperTicket> {
 void tradePlaced(BuildContext context, Map<String, dynamic>? tr) {
   if (tr == null) return;
   final what = '${sideWord('${tr['side']}')} ${tr['qty']} ${tr['symbol']}';
-  final msg = tr['status'] == 'open'
+  final msg = tr['status'] == 'cancelled'
+      ? 'No paper trade: $what. ${tr['note'] ?? 'It was cancelled.'}'
+      : tr['status'] == 'open'
       ? 'Paper trade placed: $what at ₹${fmtNum(tr['fill_price'])}. See it in Paper trading.'
       : 'Paper order waiting: $what when ${tr['price'] == null ? 'a live price arrives' : 'the price reaches ₹${fmtNum(tr['price'])}'}. See it in Paper trading.';
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
