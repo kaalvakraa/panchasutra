@@ -366,6 +366,27 @@ def test_the_pages_are_300_dots_an_inch_and_nothing_overlaps():
     assert sum(d["plan"]) == 60 and len(d["plan"]) > 1
 
 
+FIRST_PAGE = r"""
+const fs = require("fs"); global.window = global; window.ResizeObserver = class {}; global.CF = n => "#" + n.slice(4);
+const said = []; let font = 0, row = false;
+const g = {scale() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, textAlign: "left", set font(f) { font = parseFloat(f.split(" ")[1]); }, get font() { return ""; },
+  fillText(t, x, y, most) { const w = Math.min([...t].length * font * .6, most || 1e9); said.push([t, y, this.textAlign === "right" ? x - w : x, this.textAlign === "right" ? x : x + w]); }};
+global.document = {createElement: () => ({getContext: () => { g.canvas = {}; return g; }})};
+const P = new Function(fs.readFileSync(process.argv[1], "utf8") + "; return CALLPDF;")();
+const c = {symbol: "MRF", kind: "eod", side: "buy", entry: 143500.55, stop: 140000.55, targets: [{price: 145123.45}, {price: 150000.65}, {price: 155000.65}], qty_used: 10000000, risk_rupees: 35000000000, now: {ltp: 143510.5}};
+P.summary([c], {}, async () => {}).then(() => { const y = said.find(s => s[0] === "1,43,500.55")[1]; console.log(JSON.stringify(said.filter(s => s[1] === y))); });
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node to run the page's own code")
+def test_prices_over_a_lakh_do_not_run_into_each_other_on_the_first_page():
+    r = subprocess.run([NODE, "-e", FIRST_PAGE, str(WEB / "callpdf.js")], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr[-800:]
+    line = sorted(json.loads(r.stdout), key=lambda s: s[2])
+    assert len(line) == 7                                                 # side, entry, stop, targets, shares, at risk, price now
+    assert all(a[3] <= b[2] for a, b in zip(line, line[1:])), line
+
+
 def test_one_drawing_code_for_one_stock_and_for_all():
     many, one = (WEB / "callspdf.html").read_text(encoding="utf-8"), (WEB / "stock.html").read_text(encoding="utf-8")
     assert '"/callpdf.js"' in many and '"/callpdf.js"' in one
