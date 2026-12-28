@@ -126,3 +126,26 @@ def test_a_price_far_from_its_own_previous_close_is_not_used(market):  # noqa: F
     market["quotes"]["NSE:UP-EQ"] = (15000, 14000, 15200, 13900, 139, 9e5)
     q, there, left, _ = N._with_today(N.panel())
     assert q.at["UP"] not in there and left["unpriced"] == 1 and len(q.frame("UP")) == len(DAYS)
+
+
+def test_a_silent_yahoo_is_not_waited_for_1500_times(monkeypatch):
+    """Each request waits up to 30 seconds. A missed evening made up at 08:50 held the scheduler, and with it the intraday
+    scans, until noon."""
+    from ps import data as D
+    asked = []
+
+    def silent(sym, tf, rng):
+        asked.append(sym)
+        if D._YAHOO["silent"] < 0 or sym in answers:
+            return None
+        raise TimeoutError("timed out")
+    answers = set()
+    monkeypatch.setattr(D, "_download", silent)
+    monkeypatch.setitem(D._YAHOO, "silent", 5)                      # out since the batch before
+    syms = [f"S{i}" for i in range(300)]
+    D.fetch_many(syms, [("60m", "5d"), ("5m", "5d")], log=quiet, pause=0)
+    assert D.SILENT <= len(asked) <= D.SILENT + 6 and D.STATE["running"] is False
+    asked.clear()
+    answers |= set(syms[::5])                                       # some answer: the others may be only that stock's trouble
+    D.fetch_many(syms, [("1d", "5d")], log=quiet, pause=0)
+    assert len(asked) == 300
