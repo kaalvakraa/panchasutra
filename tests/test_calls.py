@@ -303,6 +303,25 @@ def test_without_documents_the_pdf_goes_next_to_the_data(tmp_path, monkeypatch):
     assert Path(C.pdf_finish({"job": j, "open": False})["path"]).parent == tmp_path / "exports"
 
 
+def test_two_pdfs_ready_at_the_same_moment_are_two_files(monkeypatch):
+    import threading
+    import time
+    free = NOTES.new_path
+
+    def slowly(*a):
+        p = free(*a)
+        time.sleep(.1)                                                   # the other export looks for a free name now
+        return p
+    monkeypatch.setattr(NOTES, "new_path", slowly)
+    jobs, out = [start("TCS")["job"], start("TCS")["job"]], []
+    for j in jobs:
+        C.pdf_page({"job": j, "n": 1, "image": url(png())})
+    ts = [threading.Thread(target=lambda j=j: out.append(C.pdf_finish({"job": j, "open": False})["path"])) for j in jobs]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert len(set(out)) == 2 and all(Path(p).exists() for p in out)
+
+
 def test_every_route_answers():
     assert API.post("/api/ps/calls/save_all", {"rows": [row()]})["saved"] == 1
     assert API.get("/api/ps/calls", {})["calls"] and API.get("/api/ps/calls", {"symbol": "TCS"})["calls"]["eod"]

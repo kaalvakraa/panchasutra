@@ -595,12 +595,13 @@ def pdf_finish(body):
             raise ValueError("There is nothing to put in the PDF.")
         j["pdf"].finish(j["title"], j["subject"])
         j["file"].close()
-        try:
-            path = NOTES.new_path(j["name"])
-            shutil.move(str(j["part"]), str(path))
-        except OSError:                                  # Windows can keep programs out of Documents: next to the app's data then
-            path = NOTES.new_path(j["name"], NOTES.FILE.with_name("exports"))
-            shutil.move(str(j["part"]), str(path))
+        with _LOCK:                                      # two PDFs ready at the same moment would pick the same free name
+            try:
+                path = NOTES.new_path(j["name"])
+                shutil.move(str(j["part"]), str(path))
+            except OSError:                              # Windows can keep programs out of Documents: next to the app's data then
+                path = NOTES.new_path(j["name"], NOTES.FILE.with_name("exports"))
+                shutil.move(str(j["part"]), str(path))
     with _LOCK:
         JOBS.pop(body.get("job"), None)
     return {"ok": True, "path": str(path), "pages": len(j["seen"]), "opened": NOTES.show(path) if body.get("open", True) else False}
