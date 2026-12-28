@@ -41,7 +41,7 @@ from . import pinestrat as PS
 
 MAX_BARS = 5000
 MAX_STEPS = 4_000_000          # expression evaluations per run
-MAX_SECONDS = 6.0
+MAX_SECONDS = 20.0            # of its own work. A laptop on battery needs four times as long as plugged in; the app waits 30 for an answer
 MAX_LOOP = 10_000              # iterations of one loop on one bar
 MAX_SOURCE = 40_000            # characters
 MAX_TEXT = 4096                # characters in one text value, as in Pine

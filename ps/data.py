@@ -139,9 +139,18 @@ def fetch(sym, tf, rng, log=print):
     return False
 
 
+def _half_adjusted(log):
+    from . import adjust as ADJ
+    try:
+        ADJ.half_adjusted(log=log)
+    except Exception as e:
+        log(f"panchasutra: checking old candles against NSE's files: {type(e).__name__}: {e}")
+
+
 def repair(log=print):
     """Candles an earlier version rescaled by mistake: downloaded again, once (ps/adjust.py)."""
     from . import adjust as ADJ
+    _half_adjusted(log)
     if not ADJ.doubtful():
         return []
     return ADJ.repair(lambda s: all(fetch(s, tf, rng, log=log) for tf, rng in (("1d", "5y"), ("60m", "1y"), ("5m", "60d"))), log=log)
@@ -237,6 +246,7 @@ def refresh_eod(u, log=print):
         top_up_daily(syms, log=log)
     except Exception as e:
         log(f"panchasutra: daily history top-up: {e}")
+    _half_adjusted(log)                          # a whole new history may bring Yahoo's half-done split back
 
 
 def eod_coverage(syms, day):

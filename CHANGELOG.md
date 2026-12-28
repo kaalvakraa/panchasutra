@@ -25,7 +25,12 @@
 - **Fixed:** the app crashed every time it closed ("Not Responding" for up to 20 seconds); Market Lab used up to three processor
   cores and most of the graphics card while nothing changed; after a broker login on a closed day every stock showed 0.00%;
   the Pine editor's Save button could be out of sight; pages with many requests at once waited a second or lost one of
-  their files; NSE cash 2000 did not show a run that started by itself; a first target too small for one whole share did
+  their files; Market Lab and open charts stood still after the engine was started again, and a dead feed still said "Live";
+  prices of before 09:15 and after 15:30 made candles; a holiday counted as a trading day in the daily candles; older prices on
+  the wrong side of a split are found with NSE's files and put right; many NSE cash 2000 runs could use up the broker requests
+  the live prices need; a stop or target passed while the app was closed is now worked out for intraday paper trades too, from
+  the 5-minute candles; a good script could be refused on a slow or busy computer; words typed while a script was being saved
+  were lost; NSE cash 2000 did not show a run that started by itself; a first target too small for one whole share did
   not move the stop.
 
 ### The app's own strategies can be changed

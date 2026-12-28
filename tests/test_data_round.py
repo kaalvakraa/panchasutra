@@ -235,7 +235,7 @@ def test_a_candle_of_a_day_nobody_traded_is_not_a_candle(monkeypatch, tmp_path):
 
 
 def test_a_script_is_not_stopped_because_the_computer_is_busy(monkeypatch):
-    """The 6 seconds were counted on the wall clock: with every core busy, or the clock corrected, a script that is fine stopped."""
+    """The seconds a script may take were counted on the wall clock: with every core busy, or the clock corrected, a script that is fine stopped."""
     import time
     from ps import pine as P
     real, t = time.time, {"add": 0.0}
