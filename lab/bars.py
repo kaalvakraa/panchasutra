@@ -75,7 +75,16 @@ def clean(df, tf):
 
 def tidy(df, tf):
     """Candles as they are kept: real session candles only, and one a day in the daily series."""
-    return _one_a_day(df) if tf == "1d" else clean(df, tf)
+    return traded(_one_a_day(df)) if tf == "1d" else clean(df, tf)
+
+
+def traded(df):
+    """Daily candles without the ones of days nobody traded: for a holiday it did not know of (15 Jan 2026) Yahoo sends the last
+    close as open, high, low and close with no volume, and every "yesterday" and "last 20 days" of a screener then reads it."""
+    if df is None or not len(df) or "volume" not in df:
+        return df
+    empty = (df["volume"].fillna(0) == 0) & (df["high"] == df["low"]) & (df["open"] == df["close"])
+    return df[~empty] if empty.any() else df
 
 
 def _one_a_day(df):

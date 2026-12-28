@@ -25,6 +25,8 @@ class Window:
         self.cap, self.seconds, self.hits = cap, seconds, deque()
 
     def _trim(self, now):
+        if self.hits and self.hits[-1] > now + 1:          # the computer's clock was set back: they count from now, not until it is that time again
+            self.hits = deque(min(t, now) for t in self.hits)
         while self.hits and self.hits[0] <= now - self.seconds:
             self.hits.popleft()
 
@@ -197,6 +199,15 @@ class Budget:
             if per_round <= self.win["s"].cap * sc * iv and per_min <= self.win["min"].cap * sc and rounds * per_round <= day_left:
                 return iv
         return INTERVALS[-1]
+
+    def spare(self, n, polled, now_ist_seconds, every=120):
+        """May something that is not the live prices take `n` requests? Only while enough of the day's allowance is left to go
+        on asking for the `polled` stocks every two minutes until the close."""
+        rounds = max(0, SESSION_END - now_ist_seconds) / every
+        now = self.clock()
+        with self.lock:
+            self._newday(now)
+            return self.win["day"].room(now) - self._reserved_left() - n >= math.ceil(polled / self.quote_batch) * rounds
 
     def meter(self):
         now = self.clock()

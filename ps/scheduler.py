@@ -400,8 +400,15 @@ def run(log=print):
         time.sleep(5)
 
 
+MARKS = ("boot_at", "eod_tried", "missed_tried", "missed_looked", "radar_looked")          # when something was last tried
+
+
 def tick(st, now, log=print, clock=time.time):
     """One pass of the scheduler loop (every 5 s): start whatever is due at `now`."""
+    t = clock()
+    if t < st.get("ticked", t) - 60:               # the computer's clock was set back: a try "in the future" must not hold the next one up
+        st.update({k: min(st[k], t) for k in MARKS if k in st})
+    st["ticked"] = t
     if now.date() != st["u_day"]:                  # a new day: the stock lists may have changed (refreshed weekly)
         st["u_day"], st["done"] = now.date(), set()
         st["u"] = D.universe()

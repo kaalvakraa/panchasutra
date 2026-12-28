@@ -97,7 +97,7 @@ def _read_day(day):
     """A day's arrays, or None for a damaged file (deleted: the next download brings it again)."""
     p = _path(day)
     try:
-        with np.load(p, allow_pickle=False) as z:
+        with np.load(io.BytesIO(p.read_bytes()), allow_pickle=False) as z:       # numpy keeps a broken file open, and Windows then will not delete it
             d = {k: z[k] for k in ("sym", "series", "isin", "name", "open", "high", "low", "close", "volume", "value", "prev")}
         if len({len(v) for v in d.values()}) != 1:
             raise ValueError("uneven")
@@ -127,6 +127,9 @@ def missing(now=None, want=WANT):
     """The days still to fetch, newest first, until `want` days are there. NSE's holidays of earlier years are not known
     beforehand: such a day has no file and is remembered as one without."""
     there, none = set(have()), set(meta()["no_file"])
+    newest = max(there, default=None)
+    if newest:                                                 # no file, and none after it either: the clock may have been wrong, not a holiday
+        none = {x for x in none if x < newest.isoformat()}
     out, d, n = [], last_out(now), 0
     first = d - dt.timedelta(days=int(want * 1.6) + 20)
     while n < want and d > first:
@@ -140,6 +143,10 @@ def missing(now=None, want=WANT):
 
 
 # ----------------------------------------------------------------------------- downloading
+class NotKept(Exception):
+    """The file came, and could not be written."""
+
+
 def _get(day):
     return M.get(BH.URL.format(d=day), 30)
 
@@ -171,8 +178,14 @@ def fetch_days(days, get=None, pace=None, log=print, now=None):
         STATE.update(done=k, text=f"{day:%d %b %Y}")
         why = None
         try:
-            put(day, BH.table(get(day), day))
+            got_rows = BH.table(get(day), day)
+            try:
+                put(day, got_rows)
+            except OSError as e:
+                raise NotKept(e.strerror or str(e)) from None
             got, failed, absent = got + 1, 0, 0
+        except NotKept as e:
+            why, failed = f"The file of {day:%d %b %Y} came, but could not be saved on this computer ({e}). Is the disk full?", failed + 1
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 absent += 1
@@ -335,7 +348,7 @@ def look(now=None, log=print, clock=time.time):
     Never while the market is open."""
     now = now or M.now_ist()
     m = now.hour * 60 + now.minute
-    if STATE["job"] or not meta()["on"] or not have() or clock() - _TRIED["at"] < RETRY or (M.is_trading_day(now.date()) and 9 * 60 <= m < 15 * 60 + 45):
+    if STATE["job"] or not meta()["on"] or not have() or 0 <= clock() - _TRIED["at"] < RETRY or (M.is_trading_day(now.date()) and 9 * 60 <= m < 15 * 60 + 45):
         return False
     newest = have()[-1]
     todo = [d for d in missing(now) if d > newest]
@@ -519,7 +532,7 @@ def frame(sym):
 
 
 # ----------------------------------------------------------------------------- which stocks
-WHY_OUT = (("sme", "on the SME board"), ("fund", "exchange traded funds"), ("no_candle", "no candle on the last day"),
+WHY_OUT = (("unpriced", "without a price of today from your broker, so not checked"), ("sme", "on the SME board"), ("fund", "exchange traded funds"), ("no_candle", "no candle on the last day"),
            ("rarely", f"traded on fewer than {MIN_TRADED} of the last {WINDOW} days"), ("cheap", f"price under ₹{MIN_PRICE:g}"),
            ("small", "half of the last 20 days under ₹5 lakh traded"), ("beyond", f"below the {SIZE} most traded"))
 
@@ -531,7 +544,7 @@ def choose(p, size=SIZE):
     traded = np.nansum(vol > 0, axis=0)
     median = np.median(np.nan_to_num(val), axis=0)               # a day without trading counts as nothing traded
     p.median = median
-    out, ok = {k: 0 for k, _ in WHY_OUT}, []
+    out, ok = {k: 0 for k, _ in WHY_OUT if k != "unpriced"}, []                  # that one only with prices of today (_with_today)
     recent = ~np.isnan(p.close[-n:]).all(axis=0)
     for j in np.flatnonzero(recent):
         s = p.stocks[j]
@@ -779,7 +792,8 @@ def _newest(log=print):
 def _with_today(p, log=print):
     """(the table with today's candles, which stocks, what is left out, about today's prices) or (p, None, None, why not)."""
     from . import nse_today as T
-    if not T.wanted(p.days[-1]):
+    now = M.now_ist()                                          # of when the prices are asked for: the answers may take over the close, or midnight
+    if not T.wanted(p.days[-1], now):
         return p, None, None, None
     ids, out = choose(p)
 
@@ -794,11 +808,12 @@ def _with_today(p, log=print):
     except Exception as e:
         log(f"panchasutra: NSE cash 2000: today's prices: {type(e).__name__}: {e}")
         return p, None, None, {"why": "Today's prices could not be read."}
-    q = T.add(p, M.now_ist().date(), rows)
+    q = T.add(p, now.date(), rows)
     there = [j for j in ids if not np.isnan(q.close[-1, j])]
+    unpriced = sum(p.stocks[j]["sym"] not in rows for j in ids)
     if not there:
         return p, None, None, {"why": "No stock has traded today yet."}
-    return q, there, {**out, "no_candle": out["no_candle"] + len(ids) - len(there)}, {"from": name, "at": int(at), "final": T.final(), "stocks": len(there)}
+    return q, there, {**out, "unpriced": unpriced, "no_candle": out["no_candle"] + len(ids) - len(there) - unpriced}, {"from": name, "at": int(at), "final": T.final(now), "stocks": len(there)}
 
 
 _TODAY = {"p": None, "time": None}          # the table of the last run with today's prices, for "why it matched"
@@ -884,7 +899,10 @@ def _run(picks, log=print):
         if STATE["cancel"]:
             raise InterruptedError
         STATE.update(done=0, total=0, text="reading the daily files")
-        p, only, left, today = _with_today(panel(), log)
+        p = panel()
+        if p is None:
+            raise ValueError("the daily files on this computer were damaged and are gone. Download them again.")
+        p, only, left, today = _with_today(p, log)
         STATE["text"] = "waiting for other work to finish"
         with cpu.job("nse2000.scan", "background", full_speed=not cpu.market_hours(), duty=0.6) as j:      # it still steps aside for the screen and the scans
             STATE["text"] = ""
