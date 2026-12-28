@@ -149,3 +149,11 @@ def test_a_silent_yahoo_is_not_waited_for_1500_times(monkeypatch):
     answers |= set(syms[::5])                                       # some answer: the others may be only that stock's trouble
     D.fetch_many(syms, [("1d", "5d")], log=quiet, pause=0)
     assert len(asked) == 300
+
+
+def test_a_full_disk_is_not_called_an_internet_problem(fresh, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(N.BH, "table", lambda raw, day: rows(day))
+    monkeypatch.setattr(N, "put", lambda *a: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+    asked = []
+    N.fetch_days(DAYS[::-1], get=lambda d: asked.append(d), log=quiet)
+    assert "disk full" in N.STATE["error"] and "internet" not in N.STATE["error"] and len(asked) == 4

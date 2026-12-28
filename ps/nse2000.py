@@ -143,6 +143,10 @@ def missing(now=None, want=WANT):
 
 
 # ----------------------------------------------------------------------------- downloading
+class NotKept(Exception):
+    """The file came, and could not be written."""
+
+
 def _get(day):
     return M.get(BH.URL.format(d=day), 30)
 
@@ -174,8 +178,14 @@ def fetch_days(days, get=None, pace=None, log=print, now=None):
         STATE.update(done=k, text=f"{day:%d %b %Y}")
         why = None
         try:
-            put(day, BH.table(get(day), day))
+            got_rows = BH.table(get(day), day)
+            try:
+                put(day, got_rows)
+            except OSError as e:
+                raise NotKept(e.strerror or str(e)) from None
             got, failed, absent = got + 1, 0, 0
+        except NotKept as e:
+            why, failed = f"The file of {day:%d %b %Y} came, but could not be saved on this computer ({e}). Is the disk full?", failed + 1
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 absent += 1
