@@ -26,6 +26,7 @@ FILE = D.DIR / "my_screeners.json"
 FIRST_ID = 1001
 MAX_SCREENERS = 50
 MAX_CONDITIONS = 25
+MAX_DELETED = 200          # deleted screeners that can be brought back
 _LOCK = threading.Lock()
 
 TF_SCAN = {"m1": "1m", "m3": "3m", "m5": "5m", "m10": "10m", "m15": "15m", "m30": "30m", "h1": "1h", "d": "1d", "w": "1wk", "mo": "1mo"}
@@ -98,6 +99,38 @@ def load():
 
 def _write(items):
     files.write(FILE, json.dumps(items, indent=1))
+
+
+def _trash():
+    return FILE.with_name("my_screeners_removed.json")
+
+
+def deleted():
+    """Your own screeners you deleted, the newest first: they can be brought back, and old scans still know their names."""
+    try:
+        d = files.load(_trash(), [])
+    except OSError:
+        return []
+    have = {x["id"] for x in load() if isinstance(x, dict) and "id" in x}
+    return [x for x in d if isinstance(x, dict) and isinstance(x.get("id"), int) and isinstance(x.get("all"), list) and x.get("title")
+            and x["id"] not in have] if isinstance(d, list) else []
+
+
+def bring_back(sid):
+    """A deleted screener as it was, with its own number. Returns it, or None when it is not among the deleted."""
+    sid = _saved_id(sid)
+    with _LOCK:
+        f = next((x for x in deleted() if x["id"] == sid), None)
+        if f is None:
+            return None
+        items = load()
+        if len(items) >= MAX_SCREENERS:
+            raise ValueError(f"you can keep up to {MAX_SCREENERS} screeners of your own: delete another one first")
+        _write(sorted(items + [f], key=lambda x: x["id"]))
+        files.write(_trash(), json.dumps([x for x in deleted() if x["id"] != sid], indent=1))
+    from . import changelog as LOG
+    LOG.note("screener", "saved", sid, str(f["title"]), json.dumps(f, indent=1, ensure_ascii=False))
+    return f
 
 
 def base_tf(defn):
@@ -182,7 +215,7 @@ def save(body):
         else:
             if len(items) >= MAX_SCREENERS:
                 raise ValueError(f"you can keep up to {MAX_SCREENERS} screeners of your own")
-            defn["id"] = max([FIRST_ID - 1, LOG.last_id("screener")] + [x["id"] for x in items]) + 1
+            defn["id"] = max([FIRST_ID - 1, LOG.last_id("screener")] + [x["id"] for x in items + deleted()]) + 1
             items.append(defn)
         _write(items)
     LOG.note("screener", "saved", defn["id"], str(defn.get("title") or defn.get("name") or "My screener"), json.dumps(defn, indent=1, ensure_ascii=False))
@@ -203,6 +236,8 @@ def delete(sid):
         left = [x for x in items if x["id"] != sid]
         if len(left) == len(items):
             return False
+        # kept aside first: if the second write fails nothing is lost
+        files.write(_trash(), json.dumps(([x for x in items if x["id"] == sid] + deleted())[:MAX_DELETED], indent=1))
         _write(left)
     from . import changelog as LOG
     gone = next(x for x in items if x["id"] == sid)
@@ -228,6 +263,65 @@ def view(defn):
         return r
     return {**{k: defn.get(k) for k in ("id", "title", "bias", "universe", "timeframe", "scan", "in_score", "note", "chartink")},
             "rows": [row(c) for c in defn.get("all", [])] + [row(c, True) for c in defn.get("any") or []]}
+
+
+# ------------------------------------------------------------------------------------------------ removing any screener
+def _families(filters):
+    """{family: its screeners that count in the score}."""
+    from . import score as SCORE
+    out = {}
+    for f in filters:
+        if f.get("in_score", True) and not f.get("custom"):
+            out.setdefault(SCORE.family(f), []).append(f)
+    return out
+
+
+def remove(ids):
+    """Take screeners out of every list, scan, score and alert: a built-in one is only marked as removed, one of your own is
+    deleted and kept aside. Returns what went, and the families of the Top 10 score that have none left."""
+    from . import scanner as SC
+    from . import score as SCORE
+    ids = [_saved_id(x) for x in ids]
+    before = SC.filters(all_=True)
+    known = {f["id"]: f for f in before}
+    lost = [x for x in ids if x not in known]
+    if lost:
+        raise ValueError("That screener is not in the list any more.")
+    fams = _families(before)
+    for x in ids:
+        if known[x].get("custom"):
+            delete(x)
+    built = [x for x in ids if not known[x].get("custom")]
+    if built:
+        with _LOCK:
+            SC.save_settings({"removed": sorted(SC.removed_ids() | set(built))})
+    after = _families(SC.filters(all_=True))
+    gone, asleep = [], []
+    for k in fams:
+        if not any(f["id"] in ids for f in fams[k]):
+            continue
+        if not after.get(k):
+            gone.append(SCORE.family_label(k))
+        elif any(f["enabled"] for f in fams[k]) and not any(f["enabled"] for f in after[k]):
+            asleep.append(SCORE.family_label(k))
+    said = [f"The Top 10 no longer looks at {k}: that was its last screener." for k in gone] \
+        + [f"The Top 10 no longer looks at {k}: its other screeners are switched off." for k in asleep]
+    return {"ok": True, "removed": ids, "families_gone": gone, "text": " ".join(said)}
+
+
+def restore(ids=None):
+    """Bring removed screeners back, all of them without `ids`. A switched-off one comes back switched off."""
+    from . import scanner as SC
+    there = {f["id"]: f for f in SC.removed_filters()}
+    ids = list(there) if ids is None else [_saved_id(x) for x in ids]
+    if any(x not in there for x in ids):
+        raise ValueError("That screener is not among the removed ones.")
+    with _LOCK:
+        SC.save_settings({"removed": sorted(SC.removed_ids() - set(ids))})
+    for x in ids:
+        if there[x].get("custom"):
+            bring_back(x)
+    return {"ok": True, "back": ids}
 
 
 # ------------------------------------------------------------------------------------------------ Chartink's scan clause

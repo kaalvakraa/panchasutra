@@ -518,7 +518,7 @@ def _gzip(body):
 
 
 # the few questions that carry more than 100 KB: the PDF's page pictures and the candles a Pine script runs on
-BIG_BODIES = {"/api/ps/pdf": 30_000_000, "/api/ps/chart/drawings": 3_000_000, "/api/ps/pine/run": 3_000_000}
+BIG_BODIES = {"/api/ps/pdf": 30_000_000, "/api/ps/calls/pdf/page": 12_000_000, "/api/ps/calls/save_all": 8_500_000, "/api/ps/chart/drawings": 3_000_000, "/api/ps/pine/run": 3_000_000}
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -1071,6 +1071,8 @@ def boot(scanner_only=False):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = 256            # connections that may wait to be taken. Python's 5 made a page with many requests wait a second for
+                                        # some of them (Windows tries again after half a second) and lose others: a page without one of its scripts
 
     def handle_error(self, request, client_address):
         import sys

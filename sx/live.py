@@ -87,7 +87,7 @@ def price(sym):
         from lab import prices as AN
         k = AN.HUB.get(sym) if AN.STATUS.get("state") == "live" else None
         if k and k.get("ltp"):
-            prev = fair_base(k["ltp"], k.get("prev"), st.get("prev"), (S["spark"].get(sym + ".NS") or {}).get("prev"))
+            prev = fair_base(k["ltp"], AN.day_base(sym, k["ltp"], k.get("prev")), st.get("prev"), (S["spark"].get(sym + ".NS") or {}).get("prev"))
             return {**st, "ltp": k["ltp"], "pct": round((k["ltp"] / prev - 1) * 100, 2) if prev else st.get("pct"), "live": True}
     except Exception:
         pass
@@ -105,8 +105,9 @@ def index_value(name):
         from lab import prices as AN
         key = {"NIFTY 50": "NIFTY", "NIFTY BANK": "BANKNIFTY", "NIFTY FINANCIAL SERVICES": "FINNIFTY", "NIFTY MIDCAP SELECT": "MIDCPNIFTY"}.get(name)
         k = AN.HUB.get(key) if key and AN.STATUS.get("state") == "live" else None
-        if k and k.get("ltp") and k.get("prev"):
-            ix.update(last=round(k["ltp"], 2), pct=round((k["ltp"] / k["prev"] - 1) * 100, 2), live=True)
+        base = AN.day_base(key, k["ltp"], k.get("prev")) if k and k.get("ltp") else None
+        if base:
+            ix.update(last=round(k["ltp"], 2), pct=round((k["ltp"] / base - 1) * 100, 2), live=True)
             return ix
     except Exception:
         pass

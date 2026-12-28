@@ -135,6 +135,12 @@ def _bars(sym, tf):
             _CACHE.move_to_end(key)
             return hit
     df = D._load(sym, src)
+    if df is None and tf == "d":             # a stock outside the usual lists: NSE's daily files have it
+        try:
+            from . import nse2000
+            df = nse2000.frame(sym)
+        except Exception:
+            df = None
     try:                                     # the newest stored candle, and when the file was written
         stored = (df.index[-1], pd.Timestamp(int(stamp[0]), unit="ns", tz="UTC").tz_convert(M.IST), df.index)
     except (TypeError, ValueError, AttributeError, IndexError):
@@ -153,7 +159,8 @@ def _bars(sym, tf):
         return None
     h, l, c = (df[k].to_numpy(dtype=float)[-120:] for k in ("high", "low", "close"))
     out = {"high": float(h[-1]), "low": float(l[-1]), "close": float(c[-1]), "atr": _atr(h, l, c),
-           "bar": str(df.index[-1])[:16]}
+           "bar": str(df.index[-1])[:16],
+           "highs": h[-50:].copy(), "lows": l[-50:].copy()}          # for a stop that follows the last candles (ps/levels.py)
     with _LOCK:
         _CACHE[key] = out
         while len(_CACHE) > _CACHE_MAX:

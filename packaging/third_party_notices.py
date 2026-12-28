@@ -28,11 +28,8 @@ MANUAL = [
     ("Qlib Alpha158 feature recipe", "MIT", "https://github.com/microsoft/qlib",
      "The AI intraday model's inputs follow the Alpha158 recipe of Microsoft's Qlib project. No Qlib code is included."),
     ("KLineChart 10.1.1", "Apache-2.0", "https://github.com/klinecharts/KLineChart",
-     "The stock window's chart. Copyright (c) 2019 lihu. Bundled unchanged in web/vendor, with its LICENSE and NOTICE "
+     "Every chart in the app. Copyright (c) 2019 lihu. Bundled unchanged in web/vendor, with its LICENSE and NOTICE "
      "files; it includes parts of TradingView's Lightweight Charts, Copyright (c) 2019 TradingView, Inc."),
-    ("TradingView Lightweight Charts 4.2.0", "Apache-2.0", "https://www.tradingview.com",
-     "Market Lab's own pages draw their charts with it. Copyright (c) 2024 TradingView, Inc. Bundled unchanged in web/vendor, "
-     "with its LICENSE file. Charts by TradingView Lightweight Charts(TM), https://www.tradingview.com/."),
     ("Inter, JetBrains Mono and Barlow Condensed (fonts)", "OFL-1.1", "https://openfontlicense.org",
      "The pages' fonts, bundled unchanged in web/vendor/fonts with their licences. Copyright (c) 2016 The Inter Project "
      "Authors, 2020 The JetBrains Mono Project Authors, 2017 The Barlow Project Authors."),

@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:http/http.dart' as http;
 
 class ApiError implements Exception {
@@ -32,6 +33,9 @@ class Engine {
   /// without it, so other programs and websites cannot use it).
   String? token;
 
+  /// Counts the times the engine was started again (a new key, perhaps another address): the open pages sign in again.
+  final ValueNotifier<int> replaced = ValueNotifier(0);
+
   static const defaultPort = 8810;
   final http.Client _client;
   bool _stopped = false;
@@ -55,9 +59,11 @@ class Engine {
           e.process?.kill();
           return false;
         }
+        final other = base != e.base || token != e.token;
         base = e.base;
         token = e.token;
         process = e.process ?? process;
+        if (other) replaced.value++;
         return true;
       } catch (_) {
         return false;
@@ -79,6 +85,7 @@ class Engine {
         if (key is String && port is num && key != token && token != null) {
           base = 'http://127.0.0.1:${port.toInt()}';
           token = key;
+          replaced.value++;
           return await request();
         }
       }

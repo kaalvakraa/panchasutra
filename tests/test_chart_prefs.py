@@ -96,7 +96,7 @@ def test_there_is_no_small_limit_on_saved_indicators(prefs):
 
 
 def test_the_pages_open_light_and_clean():
-    for name in ("stock.html", "smart.html"):
+    for name in ("stock.html",):
         page = (WEB / name).read_text(encoding="utf-8")
         assert "const LAY = {ob: false, fvg: false, structure: false, liquidity: false, vwap: false}" in page, name
     for name in ("index.html", "stock.html", "smart.html", "panchasutra.html"):

@@ -26,7 +26,11 @@ void SetEfficiency(bool on) {
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
-FlutterWindow::~FlutterWindow() {}
+// Close the window while this object is still whole. window_manager's destroy() only ends the message loop, so the window
+// is still open here; left to the base class, the members would go first, and the closing window's last messages would
+// reach a half-deleted Flutter view. That crashed the app at every quit (and Windows showed "Not Responding" while it
+// wrote the crash report).
+FlutterWindow::~FlutterWindow() { Destroy(); }
 
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
@@ -126,7 +130,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      if (flutter_controller_) flutter_controller_->engine()->ReloadSystemFonts();
       break;
     case WM_WTSSESSION_CHANGE:
       if (wparam == WTS_SESSION_LOCK) Notify("session", "locked");

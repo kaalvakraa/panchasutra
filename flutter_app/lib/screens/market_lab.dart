@@ -2,6 +2,7 @@
 // and broker setup), shown unchanged inside the app through Microsoft Edge WebView2. The pages come from the
 // engine at http://127.0.0.1:8810/, exactly as they did in the browser version.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,7 @@ import 'package:webview_windows/webview_windows.dart';
 import '../api.dart';
 import '../appearance.dart';
 import '../presence.dart';
+import '../search_bar.dart';
 import '../state.dart';
 import '../ui_state.dart';
 import '../widgets.dart';
@@ -25,6 +27,16 @@ Future<void> webShow(WebviewController c, bool on, String what) async {
     if (!on) await c.suspend();
   } catch (e) {
     debugPrint('$what: could not ${on ? 'resume' : 'suspend'} the page viewer: $e');
+  }
+}
+
+/// The engine was started again: its pages' old key is refused, and what they show would stand still. Sign an open page in
+/// again: in place when the address is the same (nothing typed in it is lost), else by loading [path] from the new one.
+Future<void> webSignAgain(Engine engine, String was, String path, {required Future<void> Function(String) script, required Future<void> Function(String) load}) async {
+  if (engine.base == was) {
+    await script('fetch(${jsonEncode(await engine.signedUrl('/favicon.ico'))}).catch(() => {})');
+  } else {
+    await load(await engine.signedUrl(path));
   }
 }
 
@@ -85,7 +97,27 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
     Appearance.theme.addListener(_restyle);
     AppPresence.value.addListener(_update);
     AppPresence.stockWindowsOpen.addListener(_update);
+    app.engine.replaced.addListener(_signAgain);
     if (useWebView) WidgetsBinding.instance.addPostFrameCallback((_) => _start());
+  }
+
+  /// The page in use, or the one of last time.
+  String get _page {
+    final last = UiState.get<String>('lab_path');
+    return last != null && last.startsWith('/') && !last.startsWith('//') ? last : widget.path;
+  }
+
+  int _signed = 0;                                       // the engine (its count) and the address the page is signed in to
+  String _base = '';
+
+  void _signAgain() {
+    final c = web, e = app.engine;
+    if (c == null || !_shown || _signed == e.replaced.value) return;           // hidden: done when it is seen again
+    _signed = e.replaced.value;
+    final was = error == null ? _base : '';
+    _base = e.base;
+    if (error != null && mounted) setState(() => error = null);
+    webSignAgain(e, was, _page, script: c.executeScript, load: c.loadUrl).catchError((Object x) => debugPrint('Market Lab: could not sign in again: $x'));
   }
 
   Future<void> _start() async {
@@ -112,8 +144,10 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
         final page = uri == null ? null : labPage(uri);
         if (page != null) UiState.set('lab_path', page);
       }));
-      final last = UiState.get<String>('lab_path');
-      await c.loadUrl(await app.engine.signedUrl(last != null && last.startsWith('/') && !last.startsWith('//') ? last : widget.path));
+      final signed = await app.engine.signedUrl(_page);
+      _signed = app.engine.replaced.value;
+      _base = app.engine.base;
+      await c.loadUrl(signed);
       subs.add(c.loadingState.listen((s) {
         if (s == LoadingState.navigationCompleted) c.executeScript(Appearance.script()).catchError((Object _) => null);
       }));
@@ -147,7 +181,7 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
     if (shown == _shown) return;
     _shown = shown;
     final c = web;
-    if (c != null) webShow(c, shown, 'Market Lab');
+    if (c != null) webShow(c, shown, 'Market Lab').then((_) => _signAgain());
   }
 
   @override
@@ -155,6 +189,7 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
     Appearance.theme.removeListener(_restyle);
     AppPresence.value.removeListener(_update);
     AppPresence.stockWindowsOpen.removeListener(_update);
+    app.engine.replaced.removeListener(_signAgain);
     for (final s in subs) {
       s.cancel();
     }
@@ -177,7 +212,14 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
           IconButton(tooltip: 'Reload', onPressed: c?.reload, icon: const Icon(Icons.refresh)),
           const SizedBox(width: 8),
           Text('Market Lab', style: t.textTheme.titleSmall),
-          const Spacer(),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 460), child: const StockSearchBar()),
+            ),
+          ),
+          const SizedBox(width: 8),
           TextButton.icon(onPressed: () async => openLink(await app.engine.signedUrl(widget.path)), icon: const Icon(Icons.open_in_new, size: 16), label: const Text('Open in browser')),
         ]),
       ),

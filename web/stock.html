@@ -11,6 +11,7 @@
 <script src="/vendor/klinecharts-10.1.1.min.js"></script>
 <script src="/kindicators.js"></script>
 <script src="/kchart.js"></script>
+<script src="/callpdf.js"></script>
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:12px/1.35 "JetBrains Mono",ui-monospace,monospace}
@@ -21,7 +22,7 @@ header h1{margin:0;font:700 19px "Barlow Condensed";letter-spacing:.6px}
 header .sub{color:var(--muted);font-size:12px}
 header .sp{flex:1}
 .live{font-size:12px;font-weight:700;display:flex;align-items:center;gap:6px}
-.dot{width:7px;height:7px;border-radius:50%;background:var(--up);animation:pl 1.2s infinite}@keyframes pl{50%{opacity:.25}}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--up);animation:pl 1.6s steps(2) infinite}@keyframes pl{50%{opacity:.25}}
 header a{font-size:12px;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:4px 10px;color:var(--ink);text-decoration:none}
 main{padding:4px 22px 24px}
 header button.rp{font:600 11.5px Inter,system-ui,sans-serif;border:1px solid var(--line);background:var(--card);border-radius:6px;padding:4px 10px;color:var(--ink);cursor:pointer}
@@ -70,7 +71,7 @@ header button#themebtn{display:inline-flex;align-items:center;gap:6px}
 .tile{--gl:var(--upR);position:relative;flex:1;border:1px solid rgba(var(--gl),.38);background:linear-gradient(155deg,rgba(255,255,255,.82),rgba(var(--gl),.10) 60%,rgba(var(--gl),.16));border-radius:5px;overflow:hidden;cursor:pointer;min-height:0;box-shadow:0 0 0 .5px rgba(var(--gl),.15),0 3px 12px -6px rgba(var(--gl),.55),inset 0 1px 0 rgba(255,255,255,.95),inset 0 -8px 16px -12px rgba(var(--gl),.35);backdrop-filter:blur(8px) saturate(1.5);-webkit-backdrop-filter:blur(8px) saturate(1.5);transition:opacity .3s ease,filter .3s ease,box-shadow .3s ease,transform .3s cubic-bezier(.2,.8,.2,1),border-color .3s}
 .tile::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 35%,rgba(255,255,255,.7) 48%,transparent 62%);transform:translateX(-130%);pointer-events:none;z-index:4}
 .tile.hl::after{animation:sheen .9s cubic-bezier(.2,.8,.2,1)}@keyframes sheen{to{transform:translateX(130%)}}
-.tile.big{animation:breathe 3.6s ease-in-out infinite}@keyframes breathe{50%{box-shadow:0 0 0 .5px rgba(var(--gl),.3),0 0 16px -2px rgba(var(--gl),.5),inset 0 1px 0 rgba(255,255,255,.95),inset 0 -8px 16px -12px rgba(var(--gl),.45)}}
+@keyframes breathe{50%{box-shadow:0 0 0 .5px rgba(var(--gl),.3),0 0 16px -2px rgba(var(--gl),.5),inset 0 1px 0 rgba(255,255,255,.95),inset 0 -8px 16px -12px rgba(var(--gl),.45)}}
 .tile.bear{--gl:var(--downR)}
 .tile canvas{position:absolute;inset:0;width:100%;height:100%}
 .tile .lab{position:absolute;left:3px;top:3px;background:color-mix(in srgb,var(--card) 72%,transparent);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);box-shadow:0 1px 0 rgba(255,255,255,.9) inset;border-radius:2px;padding:1px 4px 2px;z-index:2;max-width:70%}
@@ -119,12 +120,12 @@ button.on{background:var(--x-eef2ff);border-color:var(--blue);color:var(--blue)}
 #tpanel .ts div{background:var(--x-f1f4f8);border-radius:6px;padding:4px 6px;font-size:12px;color:var(--muted)}#tpanel .ts b{display:block;font-size:13.5px;color:var(--ink);font-family:"JetBrains Mono",monospace}
 #tpanel .tr{display:flex;justify-content:space-between;gap:6px;font-size:12px;padding:3px 4px;border-radius:5px;cursor:pointer;transition:background .15s,transform .15s;font-family:"JetBrains Mono",monospace}
 #tpanel .tr:hover{background:var(--x-e9f0fb);transform:translateX(2px)}
-#tpanel .tr.live{animation:tpulse 1.4s infinite}@keyframes tpulse{50%{background:var(--x-e3ecfd)}}
+#tpanel .tr.live{animation:tpulse 1.6s steps(2) infinite}@keyframes tpulse{50%{background:var(--x-e3ecfd)}}
 #tpanel .warn{font-size:12px;color:var(--x-8a5a00);background:var(--x-fff6dc);border-radius:6px;padding:5px 7px;margin-top:6px;line-height:1.35}
 
 #tpanel .st{border-radius:7px;padding:6px 8px;margin:6px 0;font-size:12px;line-height:1.45}
 #tpanel .st b{font-size:12px;letter-spacing:.3px}
-#tpanel .st.forming{background:var(--x-eaf1fe);border:1px solid var(--x-bcd0fb);animation:tpulse2 1.8s infinite}@keyframes tpulse2{50%{border-color:var(--x-2563eb)}}
+#tpanel .st.forming{background:var(--x-eaf1fe);border:1px solid var(--x-bcd0fb);animation:tpulse2 2s steps(2) infinite}@keyframes tpulse2{50%{border-color:var(--x-2563eb)}}
 #tpanel .st.sig{background:var(--x-e8f6ee);border:1px solid var(--x-a7dcbc)}#tpanel .st.open{background:var(--x-e8f6ee);border:1px solid var(--x-a7dcbc)}
 #tpanel .st.none{background:var(--x-f4f6f9);border:1px solid var(--line)}
 #tpanel .chk{display:flex;flex-direction:column;gap:1px;margin:3px 0}
@@ -203,7 +204,7 @@ button.on{background:var(--x-eef2ff);border-color:var(--blue);color:var(--blue)}
 #sm.dark .chip.on{border-color:var(--blue);box-shadow:0 0 0 1px rgba(77,124,255,.7),0 0 18px rgba(77,124,255,.45)}
 #sm.dark .tile{background:linear-gradient(155deg,rgba(255,255,255,.035),rgba(var(--gl),.05) 55%,rgba(var(--gl),.11));border-color:rgba(var(--gl),.28);box-shadow:0 0 0 .5px rgba(var(--gl),.12),0 6px 22px -10px rgba(var(--gl),.55),inset 0 1px 0 rgba(255,255,255,.06)}
 #sm.dark .tile::after{background:linear-gradient(115deg,transparent 35%,rgba(255,255,255,.14) 48%,transparent 62%)}
-#sm.dark .tile.big{animation-name:breathe-d}@keyframes breathe-d{50%{box-shadow:0 0 0 .5px rgba(var(--gl),.4),0 0 26px -4px rgba(var(--gl),.6),inset 0 1px 0 rgba(255,255,255,.08)}}
+@keyframes breathe-d{50%{box-shadow:0 0 0 .5px rgba(var(--gl),.4),0 0 26px -4px rgba(var(--gl),.6),inset 0 1px 0 rgba(255,255,255,.08)}}
 #sm.dark .tile.hl{animation:none;border-color:rgba(var(--gl),.95);box-shadow:0 0 0 1px rgba(var(--gl),.9),0 0 30px 2px rgba(var(--gl),.45),inset 0 1px 0 rgba(255,255,255,.12)}
 #sm.dark .tile .lab{background:color-mix(in srgb,var(--card) 78%,transparent);box-shadow:none}
 #sm.dark .tile.big .lab{background:none}
@@ -220,7 +221,7 @@ button.on{background:var(--x-eef2ff);border-color:var(--blue);color:var(--blue)}
 #sm.dark .rp-sw.o{background:rgba(77,124,255,.1)}
 #sm.dark .rp-sb{background:rgba(255,255,255,.06)}
 #sm.dark .rp-t tr[data-s]:hover{background:rgba(255,255,255,.04)}
-#sm.dark .note{color:var(--x-5d6576)}
+#sm.dark .note{color:var(--muted)}
 /* research note, dark */
 #sm.dark .rp-sec p{color:var(--x-d3d9e4)}
 #sm.dark .rp-tags span,#sm.dark .rp-kv>div{background:rgba(255,255,255,.05);color:var(--x-aab3c2)}#sm.dark .rp-tags span.b{background:rgba(77,124,255,.18);color:var(--x-8fb0ff)}#sm.dark .rp-tags em{color:var(--x-5d6576)}
@@ -284,17 +285,27 @@ html,body{background:var(--bg)}
 #plan .bt{font:700 12px Inter,system-ui,sans-serif;padding:7px 12px;border-radius:7px;cursor:pointer}
 #plan .bt.pri{background:var(--x-2563eb);border-color:var(--x-2563eb);color:var(--on)}
 #plan .foot{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px;font-size:12px}
-#prr{min-width:280px;flex:1}
+#plan .foot button,#plan .tgts button,#plan .row button{border-radius:7px}
+#plan input[type=text].sm,#plan input.sm{width:74px}
+#plan select.wide{width:auto;max-width:260px}
+#plan .tgts{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:8px}
+#plan .tg{display:flex;gap:4px;align-items:flex-end;border:1px solid var(--line);border-left:3px solid var(--up);border-radius:8px;padding:6px 8px}
+#plan .tg input{width:104px}#plan .tg input.sm{width:58px}
+#plan .tg .x{padding:6px 8px;border-color:transparent;color:var(--muted)}
+#plan .tg .rr1{font:600 12px "JetBrains Mono",monospace;color:var(--muted);min-width:62px;padding-bottom:7px}
+#plan input.bad,#plan select.bad{border-color:var(--down);box-shadow:0 0 0 1px var(--down)}
+#plan [hidden]{display:none!important}
+#pline{margin-top:10px;font-size:12.5px;line-height:1.55}#pline .w{color:var(--gold)}
 .aiwhy{margin:4px 0 6px;font-size:12px}.aiw{display:flex;justify-content:space-between;gap:6px;padding:1px 0}
 /* Pine editor */
 #pined{position:fixed;inset:0;background:rgba(10,12,18,.55);display:none;z-index:90;align-items:center;justify-content:center;padding:18px}
-#pined .pbox{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;width:min(1100px,100%);max-height:94vh;display:grid;grid-template-columns:220px minmax(0,1fr);overflow:hidden}
+#pined .pbox{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;width:min(1100px,100%);height:94vh;max-height:820px;display:grid;grid-template-columns:220px minmax(0,1fr);grid-template-rows:minmax(0,1fr);overflow:hidden}   /* the row keeps to the box: a long help text scrolls, Save stays in sight */
 #pined .side{border-right:1px solid var(--line);padding:12px;overflow:auto;display:flex;flex-direction:column;gap:6px}
 #pined .side button{text-align:left}
 #pined .main{padding:12px 14px;display:flex;flex-direction:column;gap:8px;min-height:0}
 #pname{font:600 14px Inter,system-ui,sans-serif;border:1px solid var(--line);border-radius:6px;padding:7px 9px;background:var(--card);color:var(--ink)}
-#pcode{flex:1;min-height:360px;font:13px/1.55 "JetBrains Mono",Consolas,monospace;border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--bg);color:var(--ink);tab-size:4;white-space:pre;resize:vertical}
-#pined .bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+#pcode{flex:1 1 0;min-height:60px;font:13px/1.55 "JetBrains Mono",Consolas,monospace;border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--bg);color:var(--ink);tab-size:4;white-space:pre;resize:none}
+#pined .bar{flex:none;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .pmsg{font-size:12px;min-height:16px}.pmsg.ok{color:var(--up)}.pmsg.bad{color:var(--down)}
 #pined .help{font-size:12px;color:var(--muted);line-height:1.45}
 </style>
@@ -316,15 +327,25 @@ html,body{background:var(--bg)}
       <div class="rp" id="plan">
         <div class="h">MY TRADE PLAN &amp; NOTES <span class="muted" id="psaved" style="font-weight:500;letter-spacing:0;margin-left:6px"></span></div>
         <div class="row">
-          <label>SIDE<select id="pside"><option value="long">Long</option><option value="short">Short</option></select></label>
-          <label><span id="psell">Buy</span><input id="pbuy" inputmode="decimal" placeholder="price"></label>
-          <label>TARGET<input id="ptgt" inputmode="decimal" placeholder="price"></label>
+          <label>PLAN FOR<select id="pkind" class="wide" title="A stock can have one plan for the end of day and one for intraday"><option value="eod">End of day</option><option value="intraday">Intraday</option></select></label>
+          <label>SIDE<select id="pside"><option value="long">Buy</option><option value="short">Sell short</option></select></label>
+          <label><span id="psell">BUY PRICE</span><input id="pbuy" inputmode="decimal" placeholder="price"></label>
           <label>STOP LOSS<input id="pstop" inputmode="decimal" placeholder="price"></label>
-          <button class="bt" id="pfill" type="button" title="Copy the buy, target and stop from the trade system shown on the chart">Use the system's levels</button>
-          <div id="prr"></div>
+          <label title="Leave it empty to follow the risk setting of Paper trading">SHARES<input id="pqty" class="sm" inputmode="numeric" placeholder="auto"></label>
+          <button class="bt" id="pfill" type="button" title="Copy the entry, target and stop from the trade system shown on the chart">Use the system's levels</button>
         </div>
+        <div class="tgts" id="ptgts"></div>
+        <div class="row">
+          <label>TRAILING STOP<select id="ptrail" class="wide"><option value="off">Off: the stop stays</option><option value="smart">Smart: waits for +1.5R, then follows</option><option value="percent">Percent behind the best price</option><option value="rupees">Rupees behind the best price</option><option value="atr">ATR behind the best price</option><option value="step">Steps: up with every gain</option><option value="candle">Behind the last candles</option></select></label>
+          <label id="ptvl"><span id="ptvn">PERCENT</span><input id="ptv" class="sm" inputmode="decimal"></label>
+          <label id="ptbl">MOVES BY (R)<input id="ptb" class="sm" inputmode="decimal"></label>
+          <label id="ptsl">STARTS<select id="pts" class="wide"><option value="r">After a gain of</option><option value="now">At once</option><option value="t1">After target 1</option></select></label>
+          <label id="ptrl">GAIN (R)<input id="ptr" class="sm" inputmode="decimal"></label>
+          <label>AFTER TARGET 1 THE STOP<select id="pafter" class="wide"><option value="entry">Goes to the entry plus charges</option><option value="step">Steps up with each target</option><option value="leave">Stays where it is</option></select></label>
+        </div>
+        <div id="pline" class="muted" role="status"></div>
         <textarea id="pnote" placeholder="Your commentary: why you are taking this trade, what would prove you wrong, how you will manage it…"></textarea>
-        <div class="foot"><button class="bt pri" id="ppdf" type="button">Export PDF</button><span id="ppdfmsg" class="muted">The PDF holds the chart with its indicators and your lines, your prices and your commentary.</span></div>
+        <div class="foot"><button class="bt pri" id="ppdf" type="button">Export PDF</button><span id="ppdfmsg" class="muted">The PDF holds the chart with its indicators and your lines, your levels and your commentary.</span></div>
       </div>
       <div id="rpt"></div>
     </div><div class="lv"><div id="tpanel"></div><div id="mlv"></div></div></div>
@@ -399,6 +420,9 @@ async function loadChart() {
   $("msub").textContent = s ? `${s.sector} · ${s.side === "bull" ? "BULLISH" : "BEARISH"} #${s.rank} OF ${s.side === "bull" ? D.bull.length : D.bear.length}` : ix ? "INDEX" : "";
   $("mbox").style.borderLeftColor = (s ? s.pct : ix ? ix.pct : 0) >= 0 ? "var(--up)" : "var(--down)";
   $("mlv").innerHTML = '<div class="muted">Loading…</div>';
+  if (MD && MD.sym !== MSYM) {    // another stock: its candles and price do not wait under the new name
+    MD = null; TR = null; KC.load(MSYM, MTF, []); $("mprice").innerHTML = $("mev").innerHTML = ""; tpanel();
+  }
   let d; try { d = await (await fetch(`/api/sm/chart?sym=${encodeURIComponent(MSYM)}&tf=${MTF}`)).json(); } catch (e) { d = {error: "The chart could not be read: the engine did not answer."}; }
   if (seq !== LSEQ) return false;
   if (d.error) {                  // no candles: nothing of the last chart may stay under this one's name
@@ -416,15 +440,22 @@ async function loadChart() {
 function price(ltp, prev) { if (ltp == null) return; const p = prev ? (ltp / prev - 1) * 100 : null; $("mprice").innerHTML = `₹${Number(ltp).toLocaleString("en-IN", {minimumFractionDigits: 2})} · <span class="${p >= 0 ? "up" : "down"}">${pc(p)}</span>`; }
 function candleTick(ltp, time, prev) { liveCandle({ltp, time, prev}); }
 async function liveCandle(given) {
-  if (!MD || !MD.candles.length) return;
+  if (!MD || !MD.candles.length || MD.sym !== MSYM || MD.tf !== MTF) return;      // the candles of the chart asked for are still on their way
   if (!given && window.RT && RT[MSYM]) return;          // the real-time stream is driving this chart
   try {
     const q = given || await (await fetch(`/api/sm/quote?sym=${encodeURIComponent(MSYM)}`)).json(); if (!q.ltp) return;
-    const last = MD.candles.at(-1);
+    if (MD.sym !== MSYM || MD.tf !== MTF) return;           // another chart was asked for meanwhile
+    const last = MD.candles.at(-1), min = Math.floor((q.time + 19800) % 86400 / 60), date = new Date((q.time + 19800) * 1000);
     let t;
-    if (MTF === "1wk" || MTF === "1mo") t = last.time;      // the running week / month
+    // the week from Monday and the month from the 1st, as the engine builds them
+    if (MTF === "1wk" || MTF === "1mo") t = (MTF === "1wk" ? Math.floor((q.time + 19800) / 86400) - (date.getUTCDay() + 6) % 7 : Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) / 86400000) * 86400 - 19800;
     else if (MTF === "1d") { const day = s => new Date(s * 1000).toLocaleDateString("en-CA", {timeZone: "Asia/Kolkata"}); t = day(q.time) === day(last.time) ? last.time : Date.parse(day(q.time) + "T03:45:00Z") / 1000; }
     else { const sec = {"1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "60m": 3600, "2h": 7200, "4h": 14400}[MTF], off = 13500 % sec; t = Math.floor((q.time - off) / sec) * sec + off; }
+    // candles are made between 09:15 and 15:30 only, not by the pre-open session or after the close. A price from
+    // before the last candle (a late source) does not change that candle.
+    const fits = min >= 555 && (min < 930 || /^1(d|wk|mo)$/.test(MTF));
+    if (!fits || q.time < last.time) return price(q.ltp, q.prev);
+    if (t <= last.time && q.ltp === last.close && q.ltp <= last.high && q.ltp >= last.low) return price(q.ltp, q.prev);       // the same price again: nothing to draw
     if (t > last.time) MD.candles.push({time: t, open: q.ltp, high: q.ltp, low: q.ltp, close: q.ltp});
     else { last.high = Math.max(last.high, q.ltp); last.low = Math.min(last.low, q.ltp); last.close = q.ltp; }
     const c = MD.candles.at(-1); KC.update(c); price(q.ltp, q.prev);

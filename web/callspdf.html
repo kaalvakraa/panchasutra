@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="stylesheet" href="/vendor/fonts/fonts.css"><link rel="stylesheet" href="/polish.css"><script src="/polish.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF of my calls · Panchasutra</title>
+<script>
+// Drawn on this page but for paper: the charts are light whatever the app's theme. And a page nobody looks at gets no
+// frames from the browser, so the chart's frames come from a timer: the PDF goes on when the app is minimised.
+const CVS = window.CV, PAPER = {"--up": "--x-1f8a4d", "--down": "--x-dc3f54", "--ink": "--x-141a26", "--muted": "--x-5b6375", "--line": "--x-eef1f5", "--border": "--x-d9dee6", "--card": "--x-ffffff", "--blue": "--x-2563eb"};
+window.CV = n => PAPER[n] ? CF(PAPER[n]) : n.startsWith("--x-") ? CF(n) : CVS(n);
+window.requestAnimationFrame = f => setTimeout(() => f(performance.now()), 4);
+window.cancelAnimationFrame = clearTimeout;
+</script>
+<script src="/vendor/klinecharts-10.1.1.min.js"></script>
+<script src="/kchart.js"></script>
+<script src="/callpdf.js"></script>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--card);color:var(--ink);font:14px/1.5 Inter,system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:22px 24px}
+h1{font-size:18px;margin:0 0 4px}
+#bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin:14px 0 8px}
+#bar i{display:block;height:100%;width:0;background:var(--blue);transition:width .2s}
+.muted{color:var(--muted);font-size:13px}
+.bad{color:var(--down)}
+#where{overflow-wrap:anywhere}
+button{font:600 13px Inter,system-ui,sans-serif;border:1px solid var(--border);background:var(--card);color:var(--ink);border-radius:7px;padding:7px 14px;cursor:pointer;margin-top:14px}
+button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+#host{position:fixed;left:-4000px;top:0;width:710px;height:560px}
+#mc{position:absolute;inset:0}
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Making the PDF of your calls</h1>
+  <div id="now" role="status" aria-live="polite">Starting…</div>
+  <div id="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+  <div id="where" class="muted"></div>
+  <button id="stop" type="button">Cancel</button>
+</main>
+<div id="host" aria-hidden="true"><div id="mc"></div></div>
+<script src="/callspdf.js"></script>
+</body>
+</html>

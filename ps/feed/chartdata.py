@@ -283,9 +283,15 @@ def candles(sym, tf, now=None, fetch=None, yahoo=None):
     try:
         df, _m = (yahoo or (lambda y, t: TF.yahoo(y, t, M.get_json)))(ysym, tf)
     except LookupError:
-        raise                                        # there is no such stock
+        df = _daily_files(sym, tf)                   # unknown to Yahoo, but NSE trades it: its daily candles from NSE's files
+        if df is None:
+            raise                                    # there is no such stock
+        t = FR.tag("close")
+        return df, {"tag": t["tag"], "label": "Last close · NSE's daily files", "broker": None, "every": int(YAHOO_EVERY), "history": "NSE daily files"}
     except Exception:
-        df = _stored(sym, tf)                        # no internet: the prices on this computer beat an empty chart
+        df = _stored(sym, tf)
+        if df is None:
+            df = _daily_files(sym, tf)               # no internet: the prices on this computer beat an empty chart
         if df is None:
             raise LookupError("No connection to the price service. Check the internet; the chart is tried again by itself.") from None
         t = FR.tag("close")
@@ -303,12 +309,28 @@ def candles(sym, tf, now=None, fetch=None, yahoo=None):
 
 def _stored(sym, tf):
     """The candles kept for the scans, on the chart's timeframe, or None."""
-    from lab import charttf as TF
     from ps import data as D
     base = {"1m": "5m", "3m": "5m"}.get(tf) or BASE[tf]
     df = D._load(sym, base)
     if df is None or not len(df) or tf in ("1m", "3m"):
         return None
+    return _on(df, tf)
+
+
+def _daily_files(sym, tf):
+    """The candles of a stock outside the app's normal list, from NSE's daily files (ps/nse2000.py), or None."""
+    if BASE.get(tf) != "1d":
+        return None
+    try:
+        from ps import nse2000 as N2
+        df = N2.frame(sym)
+    except Exception:
+        return None
+    return _on(df, tf) if df is not None and len(df) else None
+
+
+def _on(df, tf):
+    from lab import charttf as TF
     df = df[["open", "high", "low", "close", "volume"]].tz_convert("UTC")
     if tf in RULE:
         return TF.resample(df, RULE[tf])

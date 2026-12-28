@@ -170,10 +170,25 @@ def _applicable(sym, kind, fl, u, members=None):
     return out
 
 
+def _without(stats, hits, took_out):
+    """Take the hits of screeners you removed out of a scan's figures per stock."""
+    for h in hits:
+        f, st = took_out.get(h["filter_id"]), stats.get(h["symbol"])
+        if f is None or st is None or not f.get("in_score", True):
+            continue
+        n = len(h["details"].get("conditions") or [])
+        st["matched"] = max(0, (st["matched"] or 0) - 1)
+        if h["bias"] in ("bull", "bear"):
+            st[h["bias"]] = max(0, (st[h["bias"]] or 0) - 1)
+        for k in ("cond_passed", "cond_total"):
+            st[k] = max(0, (st[k] or 0) - n)
+
+
 def top(kind="eod", n=10, scan_id=None, why=False):
     """Top n stocks of the latest scan of `kind` ('eod' or 'intraday'), or 'combined' (latest EOD plus today's
     latest intraday scan, counted together). With `why`, each stock also gets its SHAP explanation (ps.xai)."""
     fl = {f["id"]: f for f in SC.filters(all_=True)}
+    took_out = {f["id"]: f for f in SC.removed_filters()}        # removed since the scan: their hits do not count any more
     u = D.universe()
     kinds = ["eod", "intraday"] if kind == "combined" else [kind]
     scans = []
@@ -187,7 +202,10 @@ def top(kind="eod", n=10, scan_id=None, why=False):
     members = {}
     for s in scans:
         hits = S.hits(s["id"])
-        for st in S.stats(s["id"]):
+        stats = {st["symbol"]: st for st in S.stats(s["id"])}
+        _without(stats, hits, took_out)
+        hits = [h for h in hits if h["filter_id"] not in took_out]
+        for st in stats.values():
             a = agg.setdefault(st["symbol"], {"symbol": st["symbol"], "matched": 0, "bull": 0, "bear": 0, "cond_passed": 0, "cond_total": 0,
                                                "close": st["close"], "rvol": st["rvol"], "filters": [], "near": [], "of": 0,
                                                "fams_of": set(), "extra": {}, "kinds": set()})

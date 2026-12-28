@@ -2,6 +2,37 @@
 
 ## 0.3.0 (December 2026)
 
+### Targets, trailing stops, your own calls, and NSE cash 2000
+- **Any number of targets** (up to 10) on every paper trade, intraday and delivery, each with its share of the position. The stop
+  can stay, move to the entry plus costs, or step up as targets are hit. A trade sold in parts counts once in the win rate.
+- **Trailing stops of seven kinds:** off, smart, percent, rupees, ATR, steps of R, or the last candles, with when it starts.
+  Separate defaults for intraday and delivery. It never loosens by itself and needs the app open with fresh prices.
+- A delivery trade whose stop or target was crossed while the app was closed is worked out from the daily candles, stop first.
+- **Top 10: Enter my levels** for all ten stocks at once: buy or sell price, stop, targets, trail, quantity, with the risk of each
+  and of all together. The same boxes are under every stock's chart. **My calls** keeps them after a stock leaves the list.
+- **Export all calls to PDF:** a summary and one page a call, with charts drawn at print size.
+- **NSE cash 2000**, inside End of day: filters, screeners, trade setups, strategies and indicators on the 2,000 most traded NSE
+  shares, from NSE's own daily files. Thin trading, delivery-only series and likely circuits are shown. A data file laid
+  beside the setup (`tools/nse2000_pack.py`) brings the first year, so nothing has to be downloaded. (The download button
+  never started on a new installation; fixed.)
+  Every run uses the newest prices there are: NSE's newest file is fetched first, and on a trading day today's prices come from
+  your broker (FYERS: 40 requests, a bit over a minute), marked "today, not final" until the close.
+- **One chart everywhere:** Smart Money, the Sector Map and the Swing Lab open the full stock window, on KLineChart, with its
+  drawing tools, your scripts and your levels. TradingView's chart library is gone from the app.
+- **A search bar on Market Lab** finds any NSE share by name or symbol, and Nifty, Sensex and the other indices.
+- **Any screener can be removed**, the built-in ones too, and brought back.
+- **Stocks in radar** shows what each of your own trade setups and indicators picks, under its name.
+- **Fixed:** the app crashed every time it closed ("Not Responding" for up to 20 seconds); Market Lab used up to three processor
+  cores and most of the graphics card while nothing changed; after a broker login on a closed day every stock showed 0.00%;
+  the Pine editor's Save button could be out of sight; pages with many requests at once waited a second or lost one of
+  their files; Market Lab and open charts stood still after the engine was started again, and a dead feed still said "Live";
+  prices of before 09:15 and after 15:30 made candles; a holiday counted as a trading day in the daily candles; older prices on
+  the wrong side of a split are found with NSE's files and put right; many NSE cash 2000 runs could use up the broker requests
+  the live prices need; a stop or target passed while the app was closed is now worked out for intraday paper trades too, from
+  the 5-minute candles; a good script could be refused on a slow or busy computer; words typed while a script was being saved
+  were lost; NSE cash 2000 did not show a run that started by itself; a first target too small for one whole share did
+  not move the stop.
+
 ### The app's own strategies can be changed
 - **Settings and Edit rules** on every built-in trade strategy: the 23 daily ones for stocks and the 39 five-minute ones for
   indices. Settings changes its numbers (lengths, stop, target, longest hold, long or short only); Edit rules opens it in Pine

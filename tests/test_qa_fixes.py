@@ -71,7 +71,7 @@ def test_a_save_waits_for_a_reader_instead_of_failing(tmp_path, monkeypatch):
     monkeypatch.setattr(NOTES, "FILE", tmp_path / "notes.json")
     NOTES.save({"symbol": "TCS", "text": "one"})
     engine.write_private(tmp_path / "engine.json", "a")
-    held = [open(tmp_path / "notes.json", "rb"), open(tmp_path / "engine.json", "rb")]     # another request, and the app, are reading
+    held = [open(tmp_path / "calls.json", "rb"), open(tmp_path / "engine.json", "rb")]     # another request, and the app, are reading
     threading.Timer(0.2, lambda: [f.close() for f in held]).start()
     assert NOTES.save({"symbol": "TCS", "text": "two"})["text"] == "two"
     engine.write_private(tmp_path / "engine.json", "b")
@@ -244,7 +244,7 @@ def test_a_trailing_stop_raised_past_the_price_exits_at_the_price(paper):
     paper(0, 100, 100.5, 99.5)
     PAPER.place({"symbol": "TCS", "side": "buy", "qty": 10, "stop": 96})
     paper(1, 100, 100.5, 99.5)
-    t = paper(1800, 104, 130, 99.5)                   # the computer slept: up to 130 and back to 104 meanwhile
+    t = paper(240, 104, 130, 99.5)                    # too short a sleep to ask for candles: up to 130 and back to 104 meanwhile
     assert t["stop"] > 120 and t["status"] == "open"
     t = paper(1, 104.1, 130, 99.5)
     assert t["status"] == "closed" and t["exit_price"] == 104.1                # nobody could have sold at 125

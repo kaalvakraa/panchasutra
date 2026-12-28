@@ -52,8 +52,8 @@ def test_the_pdf_holds_every_page_and_your_text(tmp_path):
     # the cross-reference table points at every object
     xref = int(pdf.rsplit(b"startxref", 1)[1].split()[0])
     assert pdf[xref:xref + 4] == b"xref"
-    with pytest.raises(ValueError, match="JPEG"):
-        NOTES.export_pdf({"symbol": "TCS", "pages": ["data:image/png;base64,AAAA"]})
+    with pytest.raises(ValueError, match="JPEG or PNG"):
+        NOTES.export_pdf({"symbol": "TCS", "pages": ["data:image/gif;base64,AAAA"]})
     with pytest.raises(ValueError, match="nothing"):
         NOTES.export_pdf({"symbol": "TCS", "pages": []})
 

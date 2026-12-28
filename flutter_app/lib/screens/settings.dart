@@ -9,6 +9,7 @@ import '../api.dart';
 import '../presence.dart';
 import '../appearance.dart';
 import '../intraday_switch.dart';
+import '../levels.dart';
 import '../first_run.dart';
 import '../scroll.dart';
 import '../state.dart';
@@ -776,7 +777,8 @@ class _MoneyCardState extends State<_MoneyCard> with ReadsOnShow {
               Stat('Last intraday paper trade', '${s['intraday_cutoff'] ?? '15:15'}'),
               Stat('Charges', s['costs'] == false ? 'off' : 'on'),
               Stat('Slippage', '${s['slippage'] ?? 'auto'}' == 'off' ? 'off' : 'on'),
-              Stat('Smart trailing stop', '${s['trail'] ?? 'smart'}' == 'off' ? 'off' : 'on'),
+              Stat('Trailing stop, intraday', trailShort(s['trail_intraday'] ?? s['trail'] ?? 'smart')),
+              Stat('Trailing stop, delivery', trailShort(s['trail_delivery'] ?? s['trail'] ?? 'smart')),
             ]),
             const SizedBox(height: Gap.sm),
             Text('Suggested quantities risk this share of the capital if the stop loss is hit. Paper trades only: no order goes to a broker.',

@@ -98,6 +98,7 @@ def _wait_gate():
 
 
 _YAHOO = {"silent": 0}                       # downloads in a row that got no answer at all
+SILENT = 12
 
 
 def _yahoo_answered(ok):
@@ -138,9 +139,18 @@ def fetch(sym, tf, rng, log=print):
     return False
 
 
+def _half_adjusted(log):
+    from . import adjust as ADJ
+    try:
+        ADJ.half_adjusted(log=log)
+    except Exception as e:
+        log(f"panchasutra: checking old candles against NSE's files: {type(e).__name__}: {e}")
+
+
 def repair(log=print):
     """Candles an earlier version rescaled by mistake: downloaded again, once (ps/adjust.py)."""
     from . import adjust as ADJ
+    _half_adjusted(log)
     if not ADJ.doubtful():
         return []
     return ADJ.repair(lambda s: all(fetch(s, tf, rng, log=log) for tf, rng in (("1d", "5y"), ("60m", "1y"), ("5m", "60d"))), log=log)
@@ -148,13 +158,17 @@ def repair(log=print):
 
 def fetch_many(syms, jobs, workers=6, label="", log=print, pause=0.1):
     """jobs: [(tf, range)]. Runs a few symbols at a time over reused connections, with a short pause per request;
-    a 429 (too many requests) pauses every thread for a minute."""
+    a 429 (too many requests) pauses every thread for a minute. When Yahoo stops answering the rest is left for the next time."""
     STATE.update(done=0, total=len(syms), progress=label, running=True)
     from . import cpu
     workers = max(1, min(workers, {"light": 2, "balanced": 4, "full": 6}[cpu.mode()]))   # downloads per performance mode
 
+    give_up = _YAHOO["silent"] + SILENT          # no answer to so many in a row: the others would each wait 30 seconds for nothing
+
     def one(s):
         for tf, rng in jobs:
+            if _YAHOO["silent"] >= give_up:
+                return
             fetch(s, tf, rng, log)
             time.sleep(pause)
         with _COUNT:
@@ -232,6 +246,7 @@ def refresh_eod(u, log=print):
         top_up_daily(syms, log=log)
     except Exception as e:
         log(f"panchasutra: daily history top-up: {e}")
+    _half_adjusted(log)                          # a whole new history may bring Yahoo's half-done split back
 
 
 def eod_coverage(syms, day):

@@ -101,6 +101,7 @@ WebviewWindowsPlugin::WebviewWindowsPlugin(flutter::TextureRegistrar* textures,
 }
 
 WebviewWindowsPlugin::~WebviewWindowsPlugin() {
+  WebviewBridge::engine_gone = true;
   instances_.clear();
   UnregisterClass(window_class_.lpszClassName, nullptr);
 }

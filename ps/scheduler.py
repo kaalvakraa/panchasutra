@@ -400,8 +400,15 @@ def run(log=print):
         time.sleep(5)
 
 
+MARKS = ("boot_at", "eod_tried", "missed_tried", "missed_looked", "radar_looked")          # when something was last tried
+
+
 def tick(st, now, log=print, clock=time.time):
     """One pass of the scheduler loop (every 5 s): start whatever is due at `now`."""
+    t = clock()
+    if t < st.get("ticked", t) - 60:               # the computer's clock was set back: a try "in the future" must not hold the next one up
+        st.update({k: min(st[k], t) for k in MARKS if k in st})
+    st["ticked"] = t
     if now.date() != st["u_day"]:                  # a new day: the stock lists may have changed (refreshed weekly)
         st["u_day"], st["done"] = now.date(), set()
         st["u"] = D.universe()
@@ -441,6 +448,10 @@ def tick(st, now, log=print, clock=time.time):
             if st.get("deep_due") and LIVE.active():   # the deep history comes from your broker
                 st["deep_due"] = False
                 _bg(_deep_history, u, log)
+    if clock() - st.setdefault("radar_looked", clock()) > 120 and not SC.RUNNING["eod"]:      # not in the first two minutes: the start has enough to do
+        st["radar_looked"] = clock()
+        _bg(_radar, log)
+        _bg(_nse2000, log)
     st_ = SC.settings()
     if (st_.get("intraday_on") is False and st_.get("intraday_auto_on") and M.is_trading_day(now.date())
             and now.hour * 60 + now.minute >= OPEN_M and (st_.get("intraday_off_day") or "") < now.date().isoformat()):
@@ -481,11 +492,28 @@ def tick(st, now, log=print, clock=time.time):
 
 
 def _setups(log=print):
-    """After the end-of-day scan: your own trade setups, checked on every stock for tomorrow's entries."""
-    from . import setups as SU
-    todo = SU.stale()
-    if todo:
-        SU.test_in_background(todo, log=log)
+    """After the end-of-day scan: your own trade setups and indicators, checked on every stock (STOCKS IN RADAR)."""
+    from . import radar as RADAR
+    RADAR.after_close(log=log)
+
+
+def _radar(log=print):
+    """Now and then: a setup or an indicator whose list is out of date (a missed evening, an update of the app)."""
+    try:
+        from . import radar as RADAR
+        RADAR.look(log=log)
+    except Exception as e:
+        log(f"panchasutra: stocks in radar: {e}")
+
+
+def _nse2000(log=print):
+    """Now and then: the evening's file for the NSE cash 2000 list, once you have switched it on (ps/nse2000.py)."""
+    try:
+        from . import nse2000 as N2
+        N2.starter(log) or N2.look(log=log)
+        N2.let_go()
+    except Exception as e:
+        log(f"panchasutra: NSE cash 2000: {e}")
 
 
 def _models(log=print):

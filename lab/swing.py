@@ -75,8 +75,8 @@ def features(d, nifty):
     return f
 
 
-def nifty_table():
-    d = B.load("NIFTY", "1d")
+def nifty_table(d=None):
+    d = B.load("NIFTY", "1d") if d is None else d
     if d is None or not len(d):                 # a new computer before its first download: no market filter yet, not an error
         return pd.DataFrame({"c": [], "sma200": [], "roc63": []}, dtype=float)
     c = d.close

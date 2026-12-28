@@ -19,6 +19,10 @@ class WebviewBridge {
                 std::unique_ptr<Webview> webview);
   ~WebviewBridge();
 
+  // The app is quitting: Flutter's engine is already gone when the plugin is
+  // destroyed, so its messenger and texture registrar must not be called.
+  static bool engine_gone;
+
   TextureBridge* texture_bridge() const { return texture_bridge_.get(); }
 
   int64_t texture_id() const { return texture_id_; }

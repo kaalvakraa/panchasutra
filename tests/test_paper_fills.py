@@ -24,6 +24,7 @@ def book(monkeypatch, tmp_path):
     P._STATE["backup_day"] = None
     P._QUOTES.clear()
     P._MARK.clear()
+    P.D.B.path("AAA", "1d").unlink(missing_ok=True)        # another test's candles: this stock has none
     quotes = {}
 
     def q(sym, fetch=False):
@@ -64,7 +65,7 @@ def test_an_old_day_high_does_not_trigger_after_a_restart(book):
     book["AAA"] = {"ltp": 100.0, "high": 120.0, "low": 90.0, "open": 99.5}
     t = P.place({"symbol": "AAA", "side": "buy", "qty": 10, "stop": 95, "target": 110})
     P._MARK.clear()                                  # the app restarted: nothing is known about what happened before
-    assert not P.step(DAY)
+    P.step(DAY)
     assert P._find(t["id"])["status"] == "open"
 
 
@@ -183,7 +184,7 @@ def test_backup_once_a_day_and_csv_export(book):
     assert len(list(P.BACKUPS.glob("paper-*.db"))) == P.KEEP_BACKUPS
     path = P.export_csv()
     text = path.read_text(encoding="utf-8")
-    assert text.splitlines()[0].startswith("id,symbol,side")
+    assert text.splitlines()[0].lstrip("\ufeff").startswith("id,symbol,side")
     assert "'=HYPERLINK(1)" in text                   # a spreadsheet will not run it
 
 

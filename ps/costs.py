@@ -37,9 +37,22 @@ def rates():
     return _CACHE["rates"]
 
 
-def charges(product, buy_value, sell_value):
+def charges(product, buy_value, sell_value, dp=True):
     """Charges for one round trip (a buy leg and a sell leg; either may be 0 for one leg alone), in rupees,
     with the parts named."""
+    return _charges(product, ((buy_value, True, 1.0), (sell_value, False, 1.0)), dp)
+
+
+def part(product, side, entry_value, share, exit_value, dp=True):
+    """Charges for selling a part of a position (buying it back, for a short): this exit's own order, and its `share` (0 to
+    1) of what the one entry order of `entry_value` cost. dp: False when the day's demat charge for the stock is paid
+    already (it is taken once per stock and day, however many times you sell)."""
+    buy = side == "buy"
+    return _charges(product, ((entry_value, buy, share), (exit_value, not buy, 1.0)), dp)
+
+
+def _charges(product, legs, dp):
+    """legs: (the order's value, is it a buy, the share of its charges to count)."""
     r = rates()
     p = r["delivery" if product == "delivery" else "intraday"]
 
@@ -49,14 +62,15 @@ def charges(product, buy_value, sell_value):
         b = v * p["brokerage_pct"] / 100
         return min(b, p["brokerage_cap"]) if p.get("brokerage_cap") else b
 
-    turnover = buy_value + sell_value
+    turnover = sum(v * k for v, _, k in legs)
+    buy_value, sell_value = (sum(v * k for v, buy, k in legs if buy is want) for want in (True, False))
     out = {
-        "brokerage": brokerage(buy_value) + brokerage(sell_value),
+        "brokerage": sum(brokerage(v) * k for v, _, k in legs),
         "stt": buy_value * p["stt_buy_pct"] / 100 + sell_value * p["stt_sell_pct"] / 100,
         "exchange": turnover * r["exchange_pct"] / 100,
         "sebi": turnover * r["sebi_per_crore"] / 1e7,
         "stamp": buy_value * p["stamp_buy_pct"] / 100,
-        "dp": p.get("dp_sell", 0.0) if sell_value > 0 else 0.0,
+        "dp": p.get("dp_sell", 0.0) if sell_value > 0 and dp else 0.0,
     }
     out["gst"] = (out["brokerage"] + out["exchange"] + out["sebi"]) * r["gst_pct"] / 100
     out = {k: round(v, 2) for k, v in out.items()}

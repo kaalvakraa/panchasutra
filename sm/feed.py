@@ -361,7 +361,7 @@ def quote(sym):
             src = "stream" if k.get("src") == "stream" else "poll"
             tg = FR.tag(src, k.get("t"), k.get("rt"), market_open=M.market_status() == "open",
                         conn_healthy=src != "stream" or RT.stream_healthy(k.get("via")))
-            return {"ltp": k["ltp"], "time": int(k.get("t") or time.time()), "prev": k.get("prev"), "live": True,
+            return {"ltp": k["ltp"], "time": int(k.get("t") or time.time()), "prev": AN.day_base(sym, k["ltp"], k.get("prev")), "live": True,
                     "tag": tg["tag"], "label": tg["label"]}
     except Exception:
         pass
@@ -407,7 +407,8 @@ def chart(sym, tf="5m"):
         try:
             from lab import prices as AN
             k = AN.HUB.get(sym) or {}
-            ltp, prev = k.get("ltp") or (float(df["close"].iloc[-1]) if len(df) else None), k.get("prev") or prev
+            ltp = k.get("ltp") or (float(df["close"].iloc[-1]) if len(df) else None)
+            prev = AN.day_base(sym, k.get("ltp"), k.get("prev")) or prev
         except Exception:
             pass
     return {"sym": sym, "tf": tf, "ltp": ltp, "prev": prev, "candles": TF.candles(df), "read": rd, "source": src}

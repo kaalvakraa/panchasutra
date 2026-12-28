@@ -21,12 +21,17 @@ bool onSomeScreen(Rect window, List<Rect> screens) => screens.any((s) {
       return bar.width >= 120 && bar.height >= 16;
     });
 
+/// The smallest window (smaller than this the lists have no room), and whether a saved size is one to go back to. A little
+/// under it counts too: sizes are rounded on a scaled display.
+const smallestWindow = Size(880, 480);
+bool sensibleSize(double w, double h) => w >= smallestWindow.width - 8 && h >= smallestWindow.height - 8;
+
 class AppTray with WindowListener, TrayListener {
   AppTray(this.app, this.navigator);
   final AppState app;
   final GlobalKey<NavigatorState> navigator;
   Timer? _watch;
-  bool _hidden = false;
+  bool _hidden = false, _quitting = false;
 
   /// The tray is running, so [onWindowClose] decides whether closing the window quits the app (and stops the scanner).
   bool decides = false;
@@ -37,7 +42,7 @@ class AppTray with WindowListener, TrayListener {
     try {
       await windowManager.ensureInitialized();
       await windowManager.setPreventClose(true);
-      await windowManager.setMinimumSize(const Size(880, 480));          // smaller than this the lists have no room
+      await windowManager.setMinimumSize(smallestWindow);
       decides = true;
       await _restoreBounds();
       windowManager.addListener(this);
@@ -79,7 +84,7 @@ class AppTray with WindowListener, TrayListener {
     if (b == null) return;
     final w = (b['w'] as num?)?.toDouble(), h = (b['h'] as num?)?.toDouble();
     final x = (b['x'] as num?)?.toDouble(), y = (b['y'] as num?)?.toDouble();
-    if (w == null || h == null || w < 800 || h < 560) return;
+    if (w == null || h == null || !sensibleSize(w, h)) return;
     await windowManager.setSize(Size(w, h));
     if (x != null && y != null) {
       final screens = [
@@ -121,6 +126,18 @@ class AppTray with WindowListener, TrayListener {
   @override
   Future<void> onWindowClose() async {
     if (!_stay) return _quit();
+    if (_asking) return;                       // the notice is on screen already
+    _asking = true;
+    try {
+      await _toTray();
+    } finally {
+      _asking = false;
+    }
+  }
+
+  bool _asking = false;
+
+  Future<void> _toTray() async {
     if (app.settings['tray_notice_seen'] != true) {
       final ctx = navigator.currentContext;
       if (ctx != null) {
@@ -171,14 +188,25 @@ class AppTray with WindowListener, TrayListener {
   }
 
   Future<void> _quit() async {
+    if (_quitting) return;
+    _quitting = true;
     _watch?.cancel();
+    try {
+      await windowManager.hide();          // gone at once; what is left to put away is done out of sight
+    } catch (_) {}
     UiState.flush();
     app.engine.stop();
     try {
       await trayManager.destroy();
     } catch (_) {}
-    await windowManager.setPreventClose(false);
-    await windowManager.destroy();
+    try {
+      await windowManager.setPreventClose(false);
+    } catch (_) {}
+    try {
+      await windowManager.destroy();
+    } catch (_) {
+      exit(0);                                   // hidden and with nothing left to do: never stay behind
+    }
   }
 
   void dispose() {

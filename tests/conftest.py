@@ -54,6 +54,9 @@ def _block_network(monkeypatch):
     # the paper-trading loop asks for prices in the background; tests drive fills themselves
     from ps import paper as _paper
     monkeypatch.setattr(_paper, "_ensure_loop", lambda: None)
+    # STOCKS IN RADAR runs your scripts on every stock in the background after a save; tests run it themselves
+    from ps import radar as _radar
+    monkeypatch.setattr(_radar, "_start", lambda: None)
     # NSE's holiday list: known to be empty unless a test says otherwise (background threads asked NSE for it)
     from sm import market as _market
     monkeypatch.setattr(_market, "_HOLI_MEM", {"days": set(), "until": float("inf")})
@@ -78,9 +81,17 @@ def _block_network(monkeypatch):
     yield
 
 
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    BLOCKED.extend(getattr(node, "workeroutput", {}).get("blocked", []))       # tests run side by side (pytest-xdist): each process has its own list
+
+
 def pytest_sessionfinish(session, exitstatus):
     # a test that swallowed the error still counts as touching the network
-    if BLOCKED and exitstatus == 0:
+    if hasattr(session.config, "workeroutput"):
+        session.config.workeroutput["blocked"] = list(BLOCKED)
+        return
+    if BLOCKED:
         print(f"\nTests tried to reach the network: {sorted(set(BLOCKED))}")
         print("\n".join(STACKS[:3]))
         session.exitstatus = 1

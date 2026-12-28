@@ -109,11 +109,17 @@ const KC = (() => {
   }
 
   // ------------------------------------------------------------------------------------------------ price lines (PDH, your plan)
+  // names of lines close to each other stand side by side: each looks at the lines drawn before it (d.before, prices)
+  const column = (d, mine) => {
+    let left = 0;
+    for (const [price, name] of d.before || []) { const o = y(price); if (o != null && Math.abs(o - mine) < 15) left += name.length * 8 + 14; }
+    return left;
+  };
   K.registerOverlay({
     name: "psLine", totalStep: 2, needDefaultPointFigure: false, needDefaultXAxisFigure: false, needDefaultYAxisFigure: false,
     createPointFigures: ({overlay: o, coordinates: [p], bounding: b}) => {
       const d = o.extendData, out = [{type: "line", ignoreEvent: true, attrs: {coordinates: [{x: 0, y: p.y}, {x: b.width, y: p.y}]}, styles: {style: d.dash ? "dashed" : "solid", dashedValue: [5, 4], size: d.width || 1, color: d.color}}];
-      if (d.title) out.push({type: "text", ignoreEvent: true, attrs: {x: b.width - 4, y: p.y - 2, text: d.title, align: "right", baseline: "bottom"},
+      if (d.title) out.push({type: "text", ignoreEvent: true, attrs: {x: b.width - 4 - column(d, p.y), y: p.y - 2, text: d.title, align: "right", baseline: "bottom"},
         styles: {color: d.color, backgroundColor: "transparent", borderColor: "transparent", size: 12, weight: 600, family: FONT, paddingLeft: 2, paddingRight: 2, paddingTop: 0, paddingBottom: 0}});
       return out;
     },

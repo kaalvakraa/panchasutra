@@ -26,7 +26,7 @@ def test_every_bundled_file_a_page_names_is_there():
     fonts = WEB / "vendor/fonts"
     names = re.findall(r"url\(([^)]+)\)", (fonts / "fonts.css").read_text(encoding="utf-8"))
     assert len(names) == 24 and all((fonts / n).read_bytes()[:4] == b"wOF2" for n in names)
-    for lic in ("fonts/inter-LICENSE.txt", "fonts/jetbrains-mono-LICENSE.txt", "fonts/barlow-condensed-LICENSE.txt", "lightweight-charts-LICENSE.txt"):
+    for lic in ("fonts/inter-LICENSE.txt", "fonts/jetbrains-mono-LICENSE.txt", "fonts/barlow-condensed-LICENSE.txt"):
         assert (WEB / "vendor" / lic).stat().st_size > 1000
 
 

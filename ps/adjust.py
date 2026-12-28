@@ -207,6 +207,52 @@ def repair(download, log=print):
     return fixed
 
 
+def half_adjusted(syms=None, log=print):
+    """Daily histories that Yahoo put on a split's scale only part of the way back (TRENT in 2026: the days from 1 January, not
+    the ones before). The stored price jumps by a split's ratio on a day on which NSE's own file has no jump: the days before
+    are rescaled. Needs the daily files of NSE cash 2000 for both days; without them nothing is touched. Returns the stocks."""
+    from . import nse2000 as N
+    files_there = {d.isoformat(): d for d in N.have()}
+    if len(files_there) < 2:
+        return []
+    fixed, closes = [], {}
+
+    def close(day, sym):
+        if day not in closes:
+            z = N._read_day(files_there[day])
+            closes[day] = {} if z is None else {str(s): float(c) for s, k, c in zip(z["sym"], z["series"], z["close"]) if str(k) in ("EQ", "BE")}
+        return closes[day].get(sym)
+
+    for p in sorted(B.path("X", "1d").parent.glob("*.pkl")):
+        sym = p.stem
+        if syms is not None and sym not in syms:
+            continue
+        df = B.tidy(B.read(p), "1d")
+        if df is None or len(df) < 2:
+            continue
+        c = df["close"].astype(float).to_numpy()
+        move = c[1:] / c[:-1]
+        days = [x.date().isoformat() for x in _ist(df).index]
+        for i in range(len(move)):
+            if 1 / 1.22 < move[i] < 1.22 or days[i] not in files_there or days[i + 1] not in files_there:
+                continue
+            a, b = close(days[i], sym), close(days[i + 1], sym)
+            if not a or not b or not 1 / 1.22 < b / a < 1.22:
+                continue                                  # NSE's price moved too: a real split day, a demerger, or a wild session
+            f = float(move[i] / (b / a))
+            if not split_like(f):
+                continue
+            ex = df.index[i + 1]
+            if rescale(sym, "1d", ex, f):
+                record(sym, ex, f, "NSE's daily files", ["1d"])
+                align(sym)
+                fixed.append(sym)
+            break                                         # one at a time: a second one is found at the next look
+    if fixed:
+        log("panchasutra: older daily candles put on the scale of the newer ones, as NSE's files show no jump: " + ", ".join(fixed))
+    return fixed
+
+
 def save(sym, tf, df, source="yahoo"):
     """Store downloaded bars like lab.bars.save (merge, the new bars win on the same times), after putting the
     stored bars on the new download's scale when a split or bonus happened in between."""
