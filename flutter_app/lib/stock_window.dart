@@ -69,6 +69,7 @@ class _StockWindowState extends State<StockWindow> {
     super.initState();
     AppPresence.value.addListener(_presence);
     Appearance.theme.addListener(_retheme);
+    widget.engine.replaced.addListener(_signAgain);
     if (WebSetup.available) WidgetsBinding.instance.addPostFrameCallback((_) => _start());
   }
 
@@ -82,7 +83,20 @@ class _StockWindowState extends State<StockWindow> {
     final on = AppPresence.shown;
     if (c == null || on == _awake) return;
     _awake = on;
-    webShow(c, on, 'stock window');
+    webShow(c, on, 'stock window').then((_) => _signAgain());
+  }
+
+  int _signed = 0;                                       // the engine (its count) and the address the page is signed in to
+  String _base = '';
+
+  void _signAgain() {
+    final c = web, e = widget.engine;
+    if (c == null || !_awake || _signed == e.replaced.value) return;           // hidden: done when it is seen again
+    _signed = e.replaced.value;
+    final was = error == null ? _base : '';
+    _base = e.base;
+    if (error != null && mounted) setState(() => error = null);
+    webSignAgain(e, was, path, script: c.executeScript, load: c.loadUrl).catchError((Object x) => debugPrint('stock window: could not sign in again: $x'));
   }
 
   Future<void> _start() async {
@@ -119,7 +133,12 @@ class _StockWindowState extends State<StockWindow> {
       subs.add(c.loadingState.listen((s) {        // the app's theme once the page is in (unless the chart has its own)
         if (s == LoadingState.navigationCompleted) c.executeScript(Appearance.script(follow: Appearance.chartFollows)).catchError((Object _) => null);
       }));
-      if (mounted) await c.loadUrl(await signed());
+      if (mounted) {
+        final url = await signed();
+        _signed = widget.engine.replaced.value;
+        _base = widget.engine.base;
+        await c.loadUrl(url);
+      }
       if (!mounted) return _drop(c);              // closed before it was ready: nothing else would stop the page
       StockWindow.testController = c;
       setState(() => web = c);
@@ -146,6 +165,7 @@ class _StockWindowState extends State<StockWindow> {
     }
     AppPresence.value.removeListener(_presence);
     Appearance.theme.removeListener(_retheme);
+    widget.engine.replaced.removeListener(_signAgain);
     if (StockWindow.testController == web) StockWindow.testController = null;
     web?.dispose();
     super.dispose();
