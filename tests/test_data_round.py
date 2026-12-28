@@ -53,3 +53,47 @@ def test_days_asked_for_with_a_wrong_clock_are_asked_for_again(fresh, monkeypatc
     assert N.have()[-2:] == [dt.date(2026, 12, 24), dt.date(2026, 12, 28)]
     clock["now"] = dt.datetime(2026, 12, 29, 20, 0, tzinfo=M.IST)
     assert N.missing(want=5)[0] == dt.date(2026, 12, 29)
+
+
+def _answers(monkeypatch, step):
+    """FYERS answering for made-up stocks; step(i) is called with the number of each request and may raise or move the clock."""
+    n = {"i": 0}
+
+    def call(who, url, *a, **k):
+        from urllib.parse import parse_qs, urlparse
+        n["i"] += 1
+        step(n["i"])
+        return {"s": "ok", "d": [{"n": x, "v": {"lp": 10, "open_price": 10, "high_price": 11, "low_price": 9, "prev_close_price": 10, "volume": 5}} for x in parse_qs(urlparse(url).query)["symbols"][0].split(",")]}
+    monkeypatch.setattr(B, "call", call)
+    return n
+
+
+@pytest.fixture
+def many(market, monkeypatch):  # noqa: F811
+    for i, d in enumerate(DAYS):
+        N.put(d, [{**x, "volume": 1e6 + i} for x in rows(d, 200)])
+    return market
+
+
+def test_prices_asked_for_before_the_close_are_not_called_closing_prices(many, monkeypatch):
+    many["clock"]["now"] = at(15, 29)
+    _answers(monkeypatch, lambda i: many["clock"].update(now=at(15, 34)))                      # the request waited its turn over the close
+    assert N._with_today(N.panel())[3]["final"] is False
+
+
+def test_prices_that_take_over_midnight_stay_on_their_day(many, monkeypatch):
+    many["clock"]["now"] = at(23, 59)
+    _answers(monkeypatch, lambda i: many["clock"].update(now=at(0, 1, 25)))
+    assert N._with_today(N.panel())[0].days[-1] == dt.date(2026, 12, 24)
+
+
+def test_a_login_that_ends_in_the_middle_is_said_and_not_kept(many, monkeypatch):
+    def step(i):
+        if i in (3, 4):
+            raise B.Refused("FYERS refused: token expired")
+    n = _answers(monkeypatch, step)
+    _, there, left, about = N._with_today(N.panel())
+    assert len(there) == 100 == about["stocks"] and left["unpriced"] == 100 and left["no_candle"] == 0
+    assert dict(N.WHY_OUT)["unpriced"].startswith("without a price of today")
+    _, there, left, _ = N._with_today(N.panel())                                              # logged in again: the next run asks for all of them
+    assert n["i"] == 8 and len(there) == 200 and left["unpriced"] == 0

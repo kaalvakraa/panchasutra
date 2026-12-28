@@ -87,7 +87,8 @@ def fetch(stocks, tell=lambda done, total: None, stop=lambda: False, src=None):
     good = {s: k for s, k in out.items() if _whole(k)}
     if len(good) < LEAST * max(1, len(w)):
         raise NoPrices(why or f"{b.name} sent today's prices for only {len(good)} of {len(w)} stocks.")
-    _LAST.update(key=key, at=at, rows=good)
+    if why is None:                                      # a round that was cut short is asked for again by the next run
+        _LAST.update(key=key, at=at, rows=good)
     return good, b.name, at
 
 

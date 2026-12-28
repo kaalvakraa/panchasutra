@@ -524,7 +524,7 @@ def frame(sym):
 # ----------------------------------------------------------------------------- which stocks
 WHY_OUT = (("sme", "on the SME board"), ("fund", "exchange traded funds"), ("no_candle", "no candle on the last day"),
            ("rarely", f"traded on fewer than {MIN_TRADED} of the last {WINDOW} days"), ("cheap", f"price under ₹{MIN_PRICE:g}"),
-           ("small", "half of the last 20 days under ₹5 lakh traded"), ("beyond", f"below the {SIZE} most traded"))
+           ("small", "half of the last 20 days under ₹5 lakh traded"), ("unpriced", "without a price of today from your broker, so not checked"), ("beyond", f"below the {SIZE} most traded"))
 
 
 def choose(p, size=SIZE):
@@ -534,7 +534,7 @@ def choose(p, size=SIZE):
     traded = np.nansum(vol > 0, axis=0)
     median = np.median(np.nan_to_num(val), axis=0)               # a day without trading counts as nothing traded
     p.median = median
-    out, ok = {k: 0 for k, _ in WHY_OUT}, []
+    out, ok = {k: 0 for k, _ in WHY_OUT if k != "unpriced"}, []                  # that one only with prices of today (_with_today)
     recent = ~np.isnan(p.close[-n:]).all(axis=0)
     for j in np.flatnonzero(recent):
         s = p.stocks[j]
@@ -782,7 +782,8 @@ def _newest(log=print):
 def _with_today(p, log=print):
     """(the table with today's candles, which stocks, what is left out, about today's prices) or (p, None, None, why not)."""
     from . import nse_today as T
-    if not T.wanted(p.days[-1]):
+    now = M.now_ist()                                          # of when the prices are asked for: the answers may take over the close, or midnight
+    if not T.wanted(p.days[-1], now):
         return p, None, None, None
     ids, out = choose(p)
 
@@ -797,11 +798,12 @@ def _with_today(p, log=print):
     except Exception as e:
         log(f"panchasutra: NSE cash 2000: today's prices: {type(e).__name__}: {e}")
         return p, None, None, {"why": "Today's prices could not be read."}
-    q = T.add(p, M.now_ist().date(), rows)
+    q = T.add(p, now.date(), rows)
     there = [j for j in ids if not np.isnan(q.close[-1, j])]
+    unpriced = sum(p.stocks[j]["sym"] not in rows for j in ids)
     if not there:
         return p, None, None, {"why": "No stock has traded today yet."}
-    return q, there, {**out, "no_candle": out["no_candle"] + len(ids) - len(there)}, {"from": name, "at": int(at), "final": T.final(), "stocks": len(there)}
+    return q, there, {**out, "unpriced": unpriced, "no_candle": out["no_candle"] + len(ids) - len(there) - unpriced}, {"from": name, "at": int(at), "final": T.final(now), "stocks": len(there)}
 
 
 _TODAY = {"p": None, "time": None}          # the table of the last run with today's prices, for "why it matched"
