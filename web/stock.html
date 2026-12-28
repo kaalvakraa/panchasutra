@@ -420,6 +420,9 @@ async function loadChart() {
   $("msub").textContent = s ? `${s.sector} · ${s.side === "bull" ? "BULLISH" : "BEARISH"} #${s.rank} OF ${s.side === "bull" ? D.bull.length : D.bear.length}` : ix ? "INDEX" : "";
   $("mbox").style.borderLeftColor = (s ? s.pct : ix ? ix.pct : 0) >= 0 ? "var(--up)" : "var(--down)";
   $("mlv").innerHTML = '<div class="muted">Loading…</div>';
+  if (MD && MD.sym !== MSYM) {    // another stock: its candles and price do not wait under the new name
+    MD = null; TR = null; KC.load(MSYM, MTF, []); $("mprice").innerHTML = $("mev").innerHTML = ""; tpanel();
+  }
   let d; try { d = await (await fetch(`/api/sm/chart?sym=${encodeURIComponent(MSYM)}&tf=${MTF}`)).json(); } catch (e) { d = {error: "The chart could not be read: the engine did not answer."}; }
   if (seq !== LSEQ) return false;
   if (d.error) {                  // no candles: nothing of the last chart may stay under this one's name
@@ -437,15 +440,21 @@ async function loadChart() {
 function price(ltp, prev) { if (ltp == null) return; const p = prev ? (ltp / prev - 1) * 100 : null; $("mprice").innerHTML = `₹${Number(ltp).toLocaleString("en-IN", {minimumFractionDigits: 2})} · <span class="${p >= 0 ? "up" : "down"}">${pc(p)}</span>`; }
 function candleTick(ltp, time, prev) { liveCandle({ltp, time, prev}); }
 async function liveCandle(given) {
-  if (!MD || !MD.candles.length) return;
+  if (!MD || !MD.candles.length || MD.sym !== MSYM || MD.tf !== MTF) return;      // the candles of the chart asked for are still on their way
   if (!given && window.RT && RT[MSYM]) return;          // the real-time stream is driving this chart
   try {
     const q = given || await (await fetch(`/api/sm/quote?sym=${encodeURIComponent(MSYM)}`)).json(); if (!q.ltp) return;
-    const last = MD.candles.at(-1);
+    if (MD.sym !== MSYM || MD.tf !== MTF) return;           // another chart was asked for meanwhile
+    const last = MD.candles.at(-1), min = Math.floor((q.time + 19800) % 86400 / 60), date = new Date((q.time + 19800) * 1000);
     let t;
-    if (MTF === "1wk" || MTF === "1mo") t = last.time;      // the running week / month
+    // the week from Monday and the month from the 1st, as the engine builds them
+    if (MTF === "1wk" || MTF === "1mo") t = (MTF === "1wk" ? Math.floor((q.time + 19800) / 86400) - (date.getUTCDay() + 6) % 7 : Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) / 86400000) * 86400 - 19800;
     else if (MTF === "1d") { const day = s => new Date(s * 1000).toLocaleDateString("en-CA", {timeZone: "Asia/Kolkata"}); t = day(q.time) === day(last.time) ? last.time : Date.parse(day(q.time) + "T03:45:00Z") / 1000; }
     else { const sec = {"1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "60m": 3600, "2h": 7200, "4h": 14400}[MTF], off = 13500 % sec; t = Math.floor((q.time - off) / sec) * sec + off; }
+    // candles are made between 09:15 and 15:30 only, not by the pre-open session or after the close. A price from
+    // before the last candle (a late source) does not change that candle.
+    const fits = min >= 555 && (min < 930 || /^1(d|wk|mo)$/.test(MTF));
+    if (!fits || q.time < last.time) return price(q.ltp, q.prev);
     if (t > last.time) MD.candles.push({time: t, open: q.ltp, high: q.ltp, low: q.ltp, close: q.ltp});
     else { last.high = Math.max(last.high, q.ltp); last.low = Math.min(last.low, q.ltp); last.close = q.ltp; }
     const c = MD.candles.at(-1); KC.update(c); price(q.ltp, q.prev);
