@@ -312,3 +312,29 @@ def test_escape_beside_the_chart_lets_the_chart_ask_about_unsaved_code():
     assert r["later"] == [True, True, 1]                                           # loaded: the chart gets the key and decides
     assert r["stranger"] and r["closed"] == [False, False, 2, 0]
     assert 'addEventListener("ps-chart-closed"' in (WEB / "lab.html").read_text(encoding="utf-8")           # however it was closed
+
+
+SAVE = r"""
+const fs = require("fs"), src = fs.readFileSync(process.argv[1], "utf8").replace(/\r/g, ""), cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
+const el = {}, $ = id => el[id] = el[id] || {value: "", textContent: "", className: "", innerHTML: "", disabled: false, style: {}, dataset: {}, focus() {}, addEventListener() {}};
+const window = {}, PINE = {list: [], on: new Set()}, esc = x => x, LAY = {trades: true}, bar = () => {}, builtinShow = () => {}, pineSaveOn = () => {}, pineRefresh = () => {}, toast = () => {}, sent = [];
+const pineList = async () => { PINE.list = [{id: 7, name: sent[0].name, code: sent[0].code}]; };
+const jpost = async (path, body) => { sent.push(body); await new Promise(r => setTimeout(r, 30)); return {ok: true, id: 7}; };
+let MSYM = "A";
+eval(cut("let PINE_WAS", 'const pineDirty') + cut("const pineDirty", "async function pineLeave") + cut("function pineOpen", '$("pclose")') + cut("function pmsg", '$("prun")') + cut('$("psave").onclick', '$("pdel").onclick').replace(/^/, "") + ";(" + async function () {
+  const out = {}, wait = ms => new Promise(r => setTimeout(r, ms));
+  pineOpen(null); $("pcode").value = "one"; let p = $("psave").onclick(); out.shut = $("psave").disabled; $("pcode").value += " two"; await p;
+  out.typed = [$("pcode").value, $("pcode").dataset.id, pineDirty()];
+  sent.length = 0; $("pcode").value = "three"; p = $("psave").onclick(); await p; out.plain = [$("pcode").value, sent[0].id, pineDirty()];
+  p = $("psave").onclick(); pineClose(); await p; out.closed = $("pined").style.display;
+  console.log(JSON.stringify(out));
+} + ")()");
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node to run the chart's own code")
+def test_what_is_typed_while_a_script_is_being_saved_stays():
+    r = node("let PINE_OPEN = false;" + SAVE, WEB / "stockwin.js")
+    assert r["shut"]                                                               # a second press cannot save a new script twice
+    assert r["typed"] == ["one two", 7, True]
+    assert r["plain"] == ["three", 7, False] and r["closed"] == "none"

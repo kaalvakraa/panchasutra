@@ -363,7 +363,7 @@ overDraw = function () {
 
 // ---------------------------------------------------------------------------------------------- the Pine editor
 // Code that was typed and not saved is not thrown away without a question.
-let PINE_WAS = "", PINE_NAME = "", PINE_ASK = false;
+let PINE_WAS = "", PINE_NAME = "", PINE_ASK = false, PINE_AT = 0;         // PINE_AT: which opening of the editor this is
 const pineDirty = () => PINE_OPEN && ($("pcode").value !== PINE_WAS && $("pcode").value.trim() !== "" || $("pname").value !== PINE_NAME);
 async function pineLeave(then) {
   if (PINE_ASK) return;
@@ -376,7 +376,7 @@ async function pineLeave(then) {
   then();
 }
 function pineOpen(s, setup) {
-  PINE_OPEN = true;
+  PINE_OPEN = true; PINE_AT++;
   $("pined").style.display = "flex";
   $("pname").value = s ? s.name : "";
   $("pcode").value = s ? s.code : (setup ? window.SETUP_EXAMPLE : window.PINE_EXAMPLE) || "";
@@ -419,20 +419,26 @@ $("prun").onclick = async () => {
     + (r.overlay ? ", drawn on the price chart" : ", drawn under the chart") + (r.warnings.length ? ". " + r.warnings.join(". ") : "") + ". Save it to keep it in the Pine menu.", true);
 };
 $("psave").onclick = async () => {
-  const id = $("pcode").dataset.id;
-  const r = await jpost("/api/ps/pine/save", {id: id ? +id : null, base: id ? undefined : $("pcode").dataset.base || undefined, name: $("pname").value, code: $("pcode").value}).catch(() => NO_ENGINE);
-  if (!r.ok) return pmsg(r.error, false);
+  const id = $("pcode").dataset.id, code = $("pcode").value, name = $("pname").value, at = PINE_AT, here = () => PINE_OPEN && at === PINE_AT;
+  $("psave").disabled = true;                        // pressed twice, a new script would be saved twice
+  const r = await jpost("/api/ps/pine/save", {id: id ? +id : null, base: id ? undefined : $("pcode").dataset.base || undefined, name, code}).catch(() => NO_ENGINE);
+  $("psave").disabled = false;
+  if (!r.ok) return here() ? pmsg(r.error, false) : toast("The script was not saved: " + r.error);
+  const saved = text => {                            // closed, another script opened, or typed in meanwhile: that stays as it is
+    if (!here()) return;
+    if ($("pcode").value === code && $("pname").value === name) { pineOpen(PINE.list.find(x => x.id === r.id)); return pmsg(text, true); }
+    $("pcode").dataset.id = r.id; $("pcode").dataset.base = ""; PINE_WAS = code; PINE_NAME = name; $("pdel").style.display = "";
+    pmsg("Saved as it was when you pressed Save. What you typed since is not saved yet.", true);
+  };
   if (r.kind === "strategy") {                     // a trade setup: into the trade list, chosen and shown
     await pineList();
-    pineOpen(PINE.list.find(x => x.id === r.id));
-    pmsg("Saved. It is in the trade list on every stock's chart, and shown on this one.", true);
+    saved("Saved. It is in the trade list on every stock's chart, and shown on this one.");
     if (!LAY.trades) { LAY.trades = true; bar(); }
     return builtinShow(r.id);
   }
   PINE.on.add(r.id); pineSaveOn();
   await pineList();
-  pineOpen(PINE.list.find(x => x.id === r.id));
-  pmsg("Saved. It is in the Pine menu of every stock's chart, and switched on.", true);
+  saved("Saved. It is in the Pine menu of every stock's chart, and switched on.");
   pineRefresh();
 };
 $("pdel").onclick = async () => {
