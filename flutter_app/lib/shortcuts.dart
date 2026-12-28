@@ -80,7 +80,7 @@ class _StockSearchState extends State<StockSearch> {
   Future<void> _search(String q) async {
     final run = ++_run;
     if (q.trim().isEmpty) {
-      setState(() => (results = const [], error = null));
+      setState(() => (results = const [], error = null, _found = ''));
       return;
     }
     await Future<void>.delayed(const Duration(milliseconds: 150));
@@ -95,11 +95,15 @@ class _StockSearchState extends State<StockSearch> {
         error = null;
       });
     } catch (e) {
-      if (mounted && run == _run) setState(() => error = 'The search did not answer. Check that the scanner is running (Health), then try again.');
+      if (mounted && run == _run) setState(() => (results = const [], _found = '', error = 'The search did not answer. Check that the scanner is running (Health), then try again.'));
     }
   }
 
+  bool _opened = false;
+
   void _open(Map<String, dynamic> r) {
+    if (_opened) return;                   // Enter twice while the search was slow: a second one would close the chart just opened
+    _opened = true;
     Navigator.pop(context);
     openStockWindow(context, '${r['symbol']}', sub: 'Search');
   }

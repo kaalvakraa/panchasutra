@@ -69,7 +69,7 @@ class _StockSearchBarState extends State<StockSearchBar> {
       });
       if (_scroll.hasClients) _scroll.jumpTo(0);
     } catch (e) {
-      if (run == _run && mounted) setState(() => (results = const [], error = 'The search did not answer. Try again in a moment.'));
+      if (run == _run && mounted) setState(() => (results = const [], _found = '', error = 'The search did not answer. Try again in a moment.'));
     }
   }
 
