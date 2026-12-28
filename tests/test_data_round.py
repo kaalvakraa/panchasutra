@@ -29,3 +29,27 @@ def test_a_run_on_nothing_but_damaged_files_says_so(market):  # noqa: F811
     assert N.run(["f:1"], log=quiet)
     done()
     assert "damaged" in N.STATE["error"] and "NoneType" not in N.STATE["error"]
+
+
+def test_days_asked_for_with_a_wrong_clock_are_asked_for_again(fresh, monkeypatch):  # noqa: F811
+    """The clock five days ahead: NSE has no files of days still to come. They must not count as holidays for good."""
+    clock = {"now": dt.datetime(2026, 12, 23, 20, 0, tzinfo=M.IST)}
+    out = {d for d in DAYS if d <= clock["now"].date()}
+    monkeypatch.setattr(M, "now_ist", lambda: clock["now"])
+
+    def get(day):
+        if day not in out:
+            raise urllib.error.HTTPError("", 404, "", {}, None)
+        return day
+    monkeypatch.setattr(N.BH, "table", lambda raw, day: rows(day))
+    monkeypatch.setattr(N, "WANT", 5)
+    N.fetch_days(N.missing(want=5), get=get, log=quiet)
+    clock["now"] = dt.datetime(2026, 12, 31, 20, 0, tzinfo=M.IST)
+    N.fetch_days(N.missing(want=5), get=get, log=quiet)
+    clock["now"] = dt.datetime(2026, 12, 28, 20, 0, tzinfo=M.IST)                       # right again; NSE has the days by now
+    assert N.missing(want=5)[:3] == [dt.date(2026, 12, 28), dt.date(2026, 12, 25), dt.date(2026, 12, 24)]
+    out |= {dt.date(2026, 12, 28), dt.date(2026, 12, 24)}
+    N.fetch_days(N.missing(want=5), get=get, log=quiet)
+    assert N.have()[-2:] == [dt.date(2026, 12, 24), dt.date(2026, 12, 28)]
+    clock["now"] = dt.datetime(2026, 12, 29, 20, 0, tzinfo=M.IST)
+    assert N.missing(want=5)[0] == dt.date(2026, 12, 29)

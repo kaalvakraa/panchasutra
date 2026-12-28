@@ -127,6 +127,9 @@ def missing(now=None, want=WANT):
     """The days still to fetch, newest first, until `want` days are there. NSE's holidays of earlier years are not known
     beforehand: such a day has no file and is remembered as one without."""
     there, none = set(have()), set(meta()["no_file"])
+    newest = max(there, default=None)
+    if newest:                                                 # no file, and none after it either: the clock may have been wrong, not a holiday
+        none = {x for x in none if x < newest.isoformat()}
     out, d, n = [], last_out(now), 0
     first = d - dt.timedelta(days=int(want * 1.6) + 20)
     while n < want and d > first:
