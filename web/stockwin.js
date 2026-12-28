@@ -31,17 +31,26 @@ addEventListener("keydown", e => {             // Escape closes the editor first
   if (PINE_OPEN || typing) { e.stopImmediatePropagation(); if (PINE_OPEN) pineLeave(pineClose); }
 }, true);
 
+// The stock on this chart is the one the engine streams first (ps/feed/runtime.py), also after a click on a peer.
+let FIRST = null, FOCUSED = null;
+function streamFirst(sym, last) {
+  if (sym === FOCUSED) return;
+  FOCUSED = sym;
+  jpost("/api/ps/live/focus", {window: sym}, last).catch(() => {});
+}
+addEventListener("pagehide", () => { if (FOCUSED) streamFirst(null, true); });
+
 const _loadChart = loadChart;
 loadChart = async function () {
   planLoad();
-  QOK = Date.now(); QLOST = false;
+  streamFirst(MSYM); QOK = Date.now(); QLOST = false;
   clearTimeout(FEEDT);
   const asked = MSYM + MTF, ok = await _loadChart();
   if (!ok) {                                    // no candles, or another chart was asked for meanwhile
     if (!MD && asked === MSYM + MTF) FEEDT = setTimeout(() => { if (!MD && asked === MSYM + MTF) loadChart(); }, 20000);      // no connection: again by itself
     return;
   }
-  $("msub").textContent = SQ.get("sub") || "";
+  $("msub").textContent = MSYM === FIRST ? SQ.get("sub") || "" : "";          // which screener found it: said of the stock it was opened for, not of its peers
   const ch = MD.prev ? MD.ltp / MD.prev - 1 : 0;
   $("mbox").style.borderLeftColor = ch >= 0 ? "var(--up)" : "var(--down)";
   document.title = `${MSYM} · Panchasutra`;
@@ -822,7 +831,7 @@ $("ppdf").onclick = $("ppdftop").onclick = exportPdf;
   const change = /^edit:/.test(TSTRAT); if (change) TSTRAT = TSTRAT.slice(5) || "candidate";       // from the dashboard's list: "Change this strategy"
   if (SQ.get("strat") === "new") setTimeout(() => pineOpen(null, true), 0);
   if (!sym) { $("mname").textContent = "No stock chosen"; return; }
-  MSYM = sym;
+  MSYM = FIRST = sym;
   MTF = tf || (TSTRAT === AI_KEY ? "5m" : isIdx(sym) ? "5m" : "1d");
   loadChart();
   if (change) builtinEdit(false);

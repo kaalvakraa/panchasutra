@@ -268,3 +268,20 @@ def test_a_price_is_not_called_live_once_the_engine_stopped_answering():
     assert r["soon"] == 1                                                          # a missed answer or two is nothing
     assert len(r["lost"]) == 1 and r["lost"][0].startswith("No new price since")
     assert r["back"] == "Live · X"
+
+
+PEER = r"""
+const fs = require("fs"), src = fs.readFileSync(process.argv[1], "utf8").replace(/\r/g, ""), cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
+const sent = [], left = {}, jpost = async (path, body) => { sent.push([path, body.window]); }, addEventListener = (t, f) => { left[t] = f; };
+eval(cut("let FIRST", "const _loadChart") + "streamFirst('TCS'); streamFirst('TCS'); streamFirst('INFY'); left.pagehide();");
+console.log(JSON.stringify(sent));
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node to run the chart's own code")
+def test_the_stock_on_the_chart_is_the_one_streamed_first():
+    way = "/api/ps/live/focus"
+    assert node(PEER, WEB / "stockwin.js") == [[way, "TCS"], [way, "INFY"], [way, None]]          # a peer too, and none once it is closed
+    s = (WEB / "stockwin.js").read_text(encoding="utf-8")
+    assert "streamFirst(MSYM)" in s[s.index("loadChart = async function"):s.index("function feedAgain")]
+    assert 'MSYM === FIRST ? SQ.get("sub")' in s                                 # "From NR7" is not said of a peer
