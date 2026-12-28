@@ -233,6 +233,18 @@ def test_a_stop_passed_while_the_pc_slept_comes_before_the_square_off(book):
     assert [(p["qty"], p["price"]) for p in tr(k)["parts"]] == [(5, 108), (5, 104)]
 
 
+def test_closed_late_after_a_split_the_price_is_on_the_scale_of_the_fill(book, monkeypatch):
+    from ps import adjust as ADJ
+    book.price(100)
+    j = book.buy(product="intraday")
+    book("2026-12-24 09:20:00")                                            # 1:5 this morning: yesterday's candles were rescaled
+    book.price(20.4)
+    monkeypatch.setattr(P, "_price_at_square_off", lambda t: (20.2, "stored candle"))
+    monkeypatch.setattr(ADJ, "_read", lambda: [{"symbol": "ABC", "ex_date": "2026-12-24", "factor": .2, "timeframes": ["1d", "5m"]}])
+    P.step()
+    assert tr(j)["status"] == "closed" and tr(j)["exit_price"] == 101 and tr(j)["pnl"] == 10
+
+
 def test_your_own_close_and_the_square_off_end_what_is_left(book):
     i, j = book.buy(targets=[110, 120], product="intraday"), book.buy(targets=[110, 120], product="intraday")
     book.go(111)

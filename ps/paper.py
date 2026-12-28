@@ -1409,6 +1409,20 @@ def _want_day(t):
     return True
 
 
+def _as_filled(t, px):
+    """A stored price on the scale of the trade's own day: a split or bonus since then has rescaled the candles, not the fill."""
+    from . import adjust as ADJ
+    day = _session_of(t.get("fill_time"))
+    try:
+        for tf in ("5m", "1d"):
+            f = ADJ.factor_since(t["symbol"], day, tf)
+            if f != 1.0:                       # the nearer of the two: no share moves by a split's ratio in one session
+                return min(px, px / f, key=lambda x: abs(x / t["fill_price"] - 1))
+    except Exception:
+        pass
+    return px
+
+
 def _close_late(t, now_ist):
     """The app was closed (or the PC asleep) at 15:20: close the intraday trade at that day's 15:20 price, once that day's
     candles are in. Returns False while they are still being asked for."""
@@ -1425,6 +1439,7 @@ def _close_late(t, now_ist):
         note = "Closed late: that day's 15:20 price could not be found, so this is the last price known, not a real 15:20 price."
     _LATE.pop(t["id"], None)
     t.pop("wait", None)
+    found = (_as_filled(t, found[0]), found[1])
     _close(t, found[0], "intraday square-off at 15:20", found[1], note=note)
     return True
 
