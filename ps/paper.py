@@ -175,8 +175,9 @@ def _event(t, what, **data):
         pass
 
 
-def _save():
-    """Write what changed (trades, settings, the journal's new lines) in one transaction."""
+def _save(keep=False):
+    """Write what changed (trades, settings, the journal's new lines) in one transaction. When that fails, what you asked for
+    did not happen. keep: a check of the prices did happen, so it stays in memory and is written with the next check."""
     with _LOCK:
         d = _STATE["doc"]
         if d is None:
@@ -191,8 +192,8 @@ def _save():
         gone = [i for i in _STATE["saved"] if i not in ids]
         sets = dict(d["settings"], next_id=d["next_id"])
         ev = list(_STATE["events"])
-        c.execute("BEGIN IMMEDIATE")
         try:
+            c.execute("BEGIN IMMEDIATE")
             c.executemany("INSERT OR REPLACE INTO trades(id, data) VALUES (?, ?)", rows)
             c.executemany("DELETE FROM trades WHERE id = ?", [(i,) for i in gone])
             c.executemany("INSERT OR REPLACE INTO settings(k, v) VALUES (?, ?)", [(k, json.dumps(v)) for k, v in sets.items()])
@@ -204,8 +205,11 @@ def _save():
                 c.execute("ROLLBACK")
             except sqlite3.Error:
                 pass                                  # a full disk has rolled it back already
-            _STATE["doc"] = None                      # what is on disk is what happened: read it again
-            del _STATE["events"][:]
+            if keep:
+                _STATE["unsaved"] = True
+            else:
+                _STATE["doc"] = None                  # what is on disk is what happened: read it again
+                del _STATE["events"][:]
             if isinstance(e, sqlite3.OperationalError):
                 raise ValueError(f"Not saved: the paper trading file could not be written ({e}). Is the disk full?") from e
             raise
@@ -1734,6 +1738,7 @@ def step(now_ist=None):
     late = mins >= SQUARE_OFF[0] * 60 + SQUARE_OFF[1]
     cut = cutoff_minutes()
     with _LOCK:
+        changed = _STATE.pop("unsaved", False)
         for t in _doc()["trades"]:
             if t["status"] not in ("pending", "open"):
                 continue
@@ -1842,7 +1847,7 @@ def step(now_ist=None):
                 if not 0 <= _now() - _SAVED_AT.get(t["id"], 0) < SAVE_CHECK:
                     _SAVED_AT[t["id"]], changed = _now(), True
         if changed:
-            _save()
+            _save(keep=True)
     return changed
 
 

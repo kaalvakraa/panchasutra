@@ -493,6 +493,40 @@ def test_the_export_has_whole_prices_and_opens_in_excel(book):
     assert row["status"] == "open" and row["pnl"] == row["r"] == ""        # no result yet: the screen's R counts the shares still held too
 
 
+class FullDisk:
+    def __init__(self, conn, on):
+        self.conn, self.on = conn, on
+
+    def __getattr__(self, name):
+        def call(sql, *a):
+            if sql.startswith(self.on):
+                raise sqlite3.OperationalError("database or disk is full")
+            return getattr(self.conn, name)(sql, *a)
+        return call if name in ("execute", "executemany") else getattr(self.conn, name)
+
+
+def test_a_stop_hit_while_the_disk_was_full_is_not_forgotten(book):
+    i = book.buy(product="intraday", targets=[110])
+    book.go(100)
+    real = P._STATE["conn"]
+    P._STATE["conn"] = FullDisk(real, "INSERT")
+    with pytest.raises(ValueError, match="Not saved"):
+        book.go(94)
+    P._STATE["conn"] = real
+    book.go(101)                                                         # room again, and the price is back above the stop
+    P._STATE["doc"] = None                                               # as on file
+    assert tr(i)["exit_reason"] == "stop hit" and tr(i)["exit_price"] == 95 and kinds(i) == ["order", "filled", "closed"]
+
+
+def test_an_order_that_could_not_be_saved_does_not_exist(book):
+    real = P._conn()
+    P._STATE["conn"] = FullDisk(real, "BEGIN")                             # another program holds the file
+    with pytest.raises(ValueError, match="Not saved"):
+        book.buy()
+    P._STATE["conn"] = real
+    assert P.view()["open"] == [] and book.buy() == 1
+
+
 def test_a_split_after_a_part_was_sold(monkeypatch, book):
     monkeypatch.undo()                                    # only the pure change of scale is wanted here
     t = {"id": 1, "symbol": "ABC", "side": "buy", "qty": 10, "product": "delivery", "status": "open", "fill_price": 1000.0, "stop": 950.0, "price": None, "atr": 20.0,
@@ -726,7 +760,7 @@ def _sum_up(t, capital=None):
 @pytest.mark.parametrize("seed", range(6))
 def test_many_random_trades_add_up(book, monkeypatch, seed):
     r = random.Random(seed)
-    monkeypatch.setattr(P, "_save", lambda: None)             # the file has its own tests; this one is about the arithmetic
+    monkeypatch.setattr(P, "_save", lambda keep=False: None)             # the file has its own tests; this one is about the arithmetic
     monkeypatch.setattr(P, "_event", lambda *a, **k: None)
     P._doc()["settings"].update(costs=seed % 3 != 0, slippage="auto" if seed % 2 else "off")
     bars = candles(monkeypatch)
