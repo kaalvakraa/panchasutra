@@ -157,3 +157,58 @@ def test_a_full_disk_is_not_called_an_internet_problem(fresh, monkeypatch):  # n
     asked = []
     N.fetch_days(DAYS[::-1], get=lambda d: asked.append(d), log=quiet)
     assert "disk full" in N.STATE["error"] and "internet" not in N.STATE["error"] and len(asked) == 4
+
+
+def test_a_clock_set_back_does_not_stop_the_budget():
+    """An hour ahead until Windows corrected it: the last minute's requests then stood an hour in the future."""
+    from ps.feed import budget as BG
+    t = {"now": 1_798_430_000.0}
+    b = BG.Budget("fyers", "standard", clock=lambda: t["now"])
+    for _ in range(10):
+        while not b.take("poll"):
+            t["now"] += 1
+        assert b.take("poll") and b.take("poll") and b.take("poll")
+    assert not b.take("poll")
+    t["now"] -= 3600
+    assert b.wait("poll") <= 60
+    t["now"] += 61
+    assert b.take("poll") and b.win["day"].used(t["now"]) == 41
+
+
+def test_a_clock_set_back_does_not_hold_up_the_evening(monkeypatch):
+    from ps import scheduler as SCH
+    asked, now = [], {"t": dt.datetime(2026, 12, 28, 19, 20, tzinfo=M.IST)}
+    clock = lambda: now["t"].timestamp()
+    monkeypatch.setattr(SCH, "_bg", lambda *a, **k: None)
+    monkeypatch.setattr(SCH, "missed_evening", lambda now: None)
+    monkeypatch.setattr(SCH, "eod_done", lambda day: False)
+    monkeypatch.setattr(SCH.D, "universe", lambda *a, **k: {"fno": ["A"], "cash": ["A"]})
+
+    def scan(kind, **k):
+        asked.append(now["t"].strftime("%H:%M"))
+        raise SCH.SC.NotOutYet("waiting")
+    monkeypatch.setattr(SCH.SC, "run_now", scan)
+    st = {"done": set(), "filled_day": None, "eod_tried": 0.0, "u_day": now["t"].date(), "u": {"fno": ["A"], "cash": ["A"]}}
+
+    def tick():
+        try:
+            SCH.tick(st, now["t"], quiet, clock)
+        except SCH.SC.NotOutYet:
+            pass
+    tick()
+    now["t"] -= dt.timedelta(hours=2)
+    for _ in range(30):
+        tick()
+        now["t"] += dt.timedelta(minutes=1)
+    assert asked == ["19:20", "17:41"]
+
+
+def test_a_clock_set_back_does_not_hold_up_the_evening_file(market):  # noqa: F811
+    N._TRIED["at"] = at(23, 0).timestamp()
+    try:
+        assert N.look(now=at(19, 0), log=quiet, clock=lambda: at(19, 0).timestamp()) is False         # nothing missing yet
+        market["clock"]["now"] = at(19, 0)
+        assert N.look(now=at(19, 0), log=quiet, clock=lambda: at(19, 0).timestamp()) is True
+        done()
+    finally:
+        N._TRIED["at"] = 0.0

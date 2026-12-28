@@ -348,7 +348,7 @@ def look(now=None, log=print, clock=time.time):
     Never while the market is open."""
     now = now or M.now_ist()
     m = now.hour * 60 + now.minute
-    if STATE["job"] or not meta()["on"] or not have() or clock() - _TRIED["at"] < RETRY or (M.is_trading_day(now.date()) and 9 * 60 <= m < 15 * 60 + 45):
+    if STATE["job"] or not meta()["on"] or not have() or 0 <= clock() - _TRIED["at"] < RETRY or (M.is_trading_day(now.date()) and 9 * 60 <= m < 15 * 60 + 45):
         return False
     newest = have()[-1]
     todo = [d for d in missing(now) if d > newest]

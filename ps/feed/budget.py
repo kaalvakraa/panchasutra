@@ -25,6 +25,8 @@ class Window:
         self.cap, self.seconds, self.hits = cap, seconds, deque()
 
     def _trim(self, now):
+        if self.hits and self.hits[-1] > now + 1:          # the computer's clock was set back: they count from now, not until it is that time again
+            self.hits = deque(min(t, now) for t in self.hits)
         while self.hits and self.hits[0] <= now - self.seconds:
             self.hits.popleft()
 
