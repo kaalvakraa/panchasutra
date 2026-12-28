@@ -532,9 +532,9 @@ def frame(sym):
 
 
 # ----------------------------------------------------------------------------- which stocks
-WHY_OUT = (("sme", "on the SME board"), ("fund", "exchange traded funds"), ("no_candle", "no candle on the last day"),
+WHY_OUT = (("unpriced", "without a price of today from your broker, so not checked"), ("sme", "on the SME board"), ("fund", "exchange traded funds"), ("no_candle", "no candle on the last day"),
            ("rarely", f"traded on fewer than {MIN_TRADED} of the last {WINDOW} days"), ("cheap", f"price under ₹{MIN_PRICE:g}"),
-           ("small", "half of the last 20 days under ₹5 lakh traded"), ("unpriced", "without a price of today from your broker, so not checked"), ("beyond", f"below the {SIZE} most traded"))
+           ("small", "half of the last 20 days under ₹5 lakh traded"), ("beyond", f"below the {SIZE} most traded"))
 
 
 def choose(p, size=SIZE):
