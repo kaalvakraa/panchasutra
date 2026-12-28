@@ -1767,7 +1767,8 @@ def step(now_ist=None):
                     if (now_ist.hour * 60 + now_ist.minute) * 60 + now_ist.second > (SQUARE_OFF[0] * 60 + SQUARE_OFF[1]) * 60 + 5:
                         found = _square_off_live(t["symbol"], now_ist)
                         q = {"ltp": found[0], "src": found[1]} if found else None
-                    q = q or fresh_quote(t["symbol"])
+                    if q is None and mins == SQUARE_OFF[0] * 60 + SQUARE_OFF[1]:      # a price of 15:26 is not that of 15:20
+                        q = fresh_quote(t["symbol"])
                     m = _MARK.get(t["id"])
                     if q is None and m and m["day"] == today and _now() - m.get("at", 0) <= 300:
                         q = {"ltp": m["ltp"], "src": "last live price seen"}

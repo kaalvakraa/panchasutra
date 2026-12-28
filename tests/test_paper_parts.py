@@ -205,6 +205,21 @@ def test_shorts_buy_back_in_parts(book):
     assert tr(i)["pnl"] == 25 and tr(i)["status"] == "closed"
 
 
+def test_opened_again_after_1520_the_price_of_that_moment_is_not_the_1520_price(book, monkeypatch):
+    book("2026-12-23 14:00:00")
+    book.price(100)
+    j = book.buy(product="intraday")
+    book.restart()
+    book("2026-12-23 15:26:00")
+    book.price(112)
+    P.step()
+    assert tr(j)["status"] == "open"                                       # that day's candles will tell
+    monkeypatch.setattr(P, "_price_at_square_off", lambda t: (104.0, "stored candle"))
+    book("2026-12-23 15:31:00")
+    P.step()
+    assert tr(j)["status"] == "closed" and tr(j)["exit_price"] == 104 and tr(j)["note"].startswith("Closed late")
+
+
 def test_your_own_close_and_the_square_off_end_what_is_left(book):
     i, j = book.buy(targets=[110, 120], product="intraday"), book.buy(targets=[110, 120], product="intraday")
     book.go(111)
