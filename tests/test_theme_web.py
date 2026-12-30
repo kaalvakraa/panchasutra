@@ -74,5 +74,5 @@ def test_words_on_coloured_buttons_can_be_read_in_the_dark_themes():
     """White on the pale accent of a dark theme, and the accent on a light blue that stays light, could hardly be read."""
     lab, sector, stock = ((WEB / n).read_text(encoding="utf-8") for n in ("lab.html", "sector.html", "stock.html"))
     assert re.search(r"\.btn2\.main\{background:var\(--x-2563eb\)[^}]*color:var\(--on\)", lab)
-    assert ".seg button.on{background:var(--bluebg);color:var(--blue)}" in sector
+    assert re.search(r"\.period select\{[^}]*background:var\(--card\);color:var\(--blue\)", sector)
     assert "#sm.dark .note{color:var(--muted)}" in stock

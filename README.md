@@ -263,12 +263,13 @@ the app: Market Lab's own window (`web/stock.html`, the same page in a browser).
 ### Pine Script indicators
 The app runs many **Pine Script version 5** scripts (Pine Script and TradingView are trademarks of TradingView, Inc.; this app is independent of them). They are run by the engine's own
 interpreter (`ps/pine.py`, written for this app; no TradingView code or service is used), bar by bar as Pine does:
-`indicator()`, `input.*`, `var`, `if` / `for` / `while`, your own functions, history `x[1]`, `plot`, `plotshape`,
-`plotchar`, `hline`, `bgcolor`, `barcolor`, and `ta.sma ema rma wma vwma hma rsi atr stdev highest lowest change roc
+`indicator()`, `input.*`, `var`, `if` / `switch` / `for` / `while`, your own functions, types, methods and enums, arrays, maps and
+matrices, history `x[1]`, `plot`, `plotshape`, `plotchar`, `hline`, `fill`, `bgcolor`, `barcolor`, the drawings `line`, `label`, `box`,
+`table`, `linefill` and `polyline`, `request.security` (higher timeframes, and other stocks whose prices are stored), `str.*`, and `ta.sma ema rma wma vwma hma rsi atr stdev highest lowest change roc
 crossover crossunder rising falling barssince valuewhen cum macd bb stoch cci mfi vwap supertrend dmi pivothigh
 pivotlow linreg correlation`, `math.*`, `nz`, `na`, `color.new` and `color.rgb`. RSI, EMA, MACD, ADX/DI and VWAP give
-the same numbers as the scans (tested). Not yet supported, each named with its line when used: `request.security`,
-drawings (`line`, `label`, `box`, `table`), arrays, matrices, maps, types and imports. A script that
+the same numbers as the scans (tested). Not yet supported, each named with its line when used: imported libraries,
+`request.*` other than `request.security`, and candles smaller than the chart's. A script that
 loops too long is stopped with a message. Scripts are kept in `data/ps/pine.json`.
 
 ### Your own trade setups

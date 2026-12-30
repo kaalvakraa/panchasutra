@@ -581,12 +581,17 @@ class Webview extends StatefulWidget {
   /// unless specifying a [scaleFactor].
   final FilterQuality filterQuality;
 
+  /// Panchasutra: a notch of the wheel glides over a few frames instead of
+  /// jumping. Off for a page whose wheel does something else (a chart zooms).
+  final bool glide;
+
   const Webview(this.controller,
       {this.width,
       this.height,
       this.permissionRequested,
       this.scaleFactor,
-      this.filterQuality = FilterQuality.none});
+      this.filterQuality = FilterQuality.none,
+      this.glide = false});
 
   @override
   _WebviewState createState() => _WebviewState();
@@ -603,6 +608,34 @@ class _WebviewState extends State<Webview> {
   WebviewController get _controller => widget.controller;
 
   StreamSubscription? _cursorSubscription;
+
+  Offset _left = Offset.zero;
+  Timer? _gliding;
+
+  void _wheel(Offset delta) {
+    final page = (_key.currentContext?.findRenderObject() as RenderBox?)?.size ??
+        const Size(1000, 700);
+    // Windows' "one screen at a time" comes as billions of pixels
+    final d = Offset(delta.dx.clamp(-page.width * .9, page.width * .9),
+        delta.dy.clamp(-page.height * .9, page.height * .9));
+    if (!widget.glide || (d.distance < 24 && _gliding == null)) {
+      _controller._setScrollDelta(-d.dx, -d.dy);
+      return;
+    }
+    _left += d;
+    _gliding ??= Timer.periodic(const Duration(milliseconds: 16), (_) => _step());
+    _step();
+  }
+
+  void _step() {
+    final part = _left.distance < 3 ? _left : _left * .28;
+    _left -= part;
+    _controller._setScrollDelta(-part.dx, -part.dy);
+    if (_left == Offset.zero) {
+      _gliding?.cancel();
+      _gliding = null;
+    }
+  }
 
   @override
   void initState() {
@@ -704,8 +737,10 @@ class _WebviewState extends State<Webview> {
                     },
                     onPointerSignal: (signal) {
                       if (signal is PointerScrollEvent) {
-                        _controller._setScrollDelta(
-                            -signal.scrollDelta.dx, -signal.scrollDelta.dy);
+                        // Panchasutra: a turn of the wheel says itself where
+                        // the mouse is (after a touch, moves are not passed on)
+                        _controller._setCursorPos(signal.localPosition);
+                        _wheel(signal.scrollDelta);
                       }
                     },
                     onPointerPanZoomUpdate: (signal) {
@@ -735,5 +770,6 @@ class _WebviewState extends State<Webview> {
   void dispose() {
     super.dispose();
     _cursorSubscription?.cancel();
+    _gliding?.cancel();
   }
 }

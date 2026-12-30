@@ -26,6 +26,7 @@ from sx import live as L
 from sm import market as SM
 from sx import market as M
 from sx import news as N
+from sx import periods as PD
 from sx import smc
 from sx import universe as U
 from lab import demand as DEMAND
@@ -133,7 +134,26 @@ def ret(series, n):
     return float(series.iloc[-1] / series.iloc[-1 - n] - 1) * 100
 
 
+def long_months(rng):
+    """The months of a range that sx/periods.py measures; None for today, the week and the 1 and 3 months below."""
+    return None if rng in ("today", "w1", "m1", "m3") else PD.months(rng)
+
+
+def long_moves(n):
+    """Every sector over the last `n` months, now and a week ago, and how each was measured."""
+    def work():
+        now, week, how = {}, {}, {}
+        for s in U.SECTORS:
+            mem = sec_members(s)
+            now[s["name"]], how[s["name"]] = PD.sector(s, mem, n)
+            week[s["name"]] = PD.sector(s, mem, n, back=5)[0]
+        return now, week, how
+    return cached(("long", n), 300, work)
+
+
 def sector_move(sec, rng):
+    if long_months(rng):
+        return long_moves(long_months(rng))[0].get(sec["name"])
     ix = L.index_value(sec["index"])
     if rng == "today":
         return ix.get("pct")
@@ -144,6 +164,8 @@ def sector_move(sec, rng):
 
 
 def nifty_move(rng):
+    if long_months(rng):
+        return PD.move(PD.index("NIFTY 50"), PD.window(long_months(rng)))
     ix = L.index_value("NIFTY 50")
     if rng == "today":
         return ix.get("pct")
@@ -218,16 +240,27 @@ def pins(items, dates):
     return out
 
 
-def rel_chart(a, b, items):
-    """Two series rebased to 100 over the same days, with headline pins."""
+def rel_chart(a, b, items, months=None):
+    """Two series rebased to 100 over the same days (the last 55, or the last `months`), with headline pins."""
+    if months:
+        a, b = PD.cut(a, PD.window(months)), PD.cut(b, PD.window(months))
     if a is None or b is None:
         return None
-    df = pd.concat([a, b], axis=1).ffill().dropna().iloc[-55:]
+    df = pd.concat([a, b], axis=1).ffill().dropna()
+    df = df if months else df.iloc[-55:]
     if len(df) < 5:
         return None
-    df = df / df.iloc[0] * 100
+    df = PD.thin(df / df.iloc[0] * 100)
     dates = [str(d.date()) for d in df.index]
     return {"dates": dates, "a": [r2(x) for x in df.iloc[:, 0]], "b": [r2(x) for x in df.iloc[:, 1]], "pins": pins(items, dates)}
+
+
+def span(rng):
+    """The days a number of months covers, and the sectors measured by their stocks because no index past is to be had."""
+    win = PD.window(PD.months(rng)) if PD.months(rng) else None
+    how = long_moves(long_months(rng))[2] if long_months(rng) else {}
+    return {"from": str(win[0].date()) if win else None, "to": str(win[1].date()) if win else None,
+            "by_stocks": [k for k, v in how.items() if v == "stocks"]}
 
 
 def horizon(rng):
@@ -251,6 +284,11 @@ def horizon(rng):
     if rng != "today":
         prev = {}
         for sec in U.SECTORS:
+            if long_months(rng):
+                was = long_moves(long_months(rng))[1].get(sec["name"])
+                if was is not None:
+                    prev[sec["name"]] = was
+                continue
             sr = all_series().get(sec["name"])
             n = {"w1": 5, "m1": 21, "m3": 63}[rng]
             if sr is not None and len(sr) > n + 6:
@@ -266,13 +304,15 @@ def horizon(rng):
         h["since"] = since(h["sector"], h["time"])
     mk = _C.get("mk", (0, []))[1]
     n = nifty_hist()
+    if PD.months(rng):
+        n = PD.cut(PD.index("NIFTY 50"), PD.window(PD.months(rng)))
     chart = None
     if n is not None:
-        c = n.iloc[-60:]
+        c = PD.thin(n) if PD.months(rng) else n.iloc[-60:]
         dates = [str(d.date()) for d in c.index]
         chart = {"dates": dates, "a": [r2(x) for x in c], "pins": pins(mk + news, dates)}
     return {"range": rng, "nifty": {"v": r2(nifty_move(rng)), "last": L.index_value("NIFTY 50").get("last")}, "sectors": secs, "groups": U.GROUPS,
-            "climb": climb, "themes": themes() if rng == "today" else [], "news": news[:14], "chart": chart,
+            **span(rng), "climb": climb, "themes": themes() if rng == "today" else [], "news": news[:14], "chart": chart,
             "snaps": [{"m": s["m"], "nifty": s["nifty"]} for s in snaps]}
 
 
@@ -289,7 +329,18 @@ def stock_row(s, c=None):
             "vol_ratio": r2(vr), "high52": r2(c.get("high52") or st.get("high52")), "dma50": r2(st.get("dma50"))}
 
 
-def sector_view(name, rng):
+def stock_move(row, rng):
+    if rng == "today":
+        return row["pct"]
+    return r2(PD.stock(row["sym"], long_months(rng))) if long_months(rng) else row.get(rng)
+
+
+def middle(rows, key="v"):
+    v = [r[key] for r in rows if r[key] is not None]
+    return r2(np.median(v)) if v else None
+
+
+def sector_view(name, rng="today"):
     sec = next((x for x in U.SECTORS if x["name"].lower() == name.lower()), None)
     if not sec:
         return {"error": "unknown sector"}
@@ -297,21 +348,23 @@ def sector_view(name, rng):
     L.focus(mem)
     rows = [stock_row(s) for s in mem]
     rows = [r for r in rows if r["ltp"]]
+    for r in rows:
+        r["v"] = stock_move(r, rng)                  # the move over the time asked for: what the map draws
     groups = {}
     for r in rows:
         groups.setdefault(r["group"], []).append(r)
-    glist = [{"name": g, "n": len(v), "mid": r2(np.median([r["pct"] for r in v if r["pct"] is not None])), "above50": sum(bool(r["above50"]) for r in v),
+    glist = [{"name": g, "n": len(v), "mid": middle(v), "above50": sum(bool(r["above50"]) for r in v),
               "stocks": sorted(v, key=lambda r: -(r["mcap"] or 0))} for g, v in groups.items()]
     glist.sort(key=lambda g: -sum(r["mcap"] or 0 for r in g["stocks"]))
     if len(glist) > 6:     # small groups fold into one
         rest = [r for g in glist[5:] for r in g["stocks"]]
-        glist = glist[:5] + [{"name": "Other index members", "n": len(rest), "mid": r2(np.median([r["pct"] for r in rest])),
+        glist = glist[:5] + [{"name": "Other index members", "n": len(rest), "mid": middle(rest),
                               "above50": sum(bool(r["above50"]) for r in rest), "stocks": rest}]
     ix = L.index_value(sec["index"])
-    rk, vals = ranks_now("today")
+    rk, vals = ranks_now(rng)
     snaps = L.S["day"]["snaps"]
     first = snaps[0]["sec"] if snaps else {}
-    rk_open = sorted(first, key=lambda k: -first[k]).index(sec["name"]) + 1 if sec["name"] in first else None
+    rk_open = sorted(first, key=lambda k: -first[k]).index(sec["name"]) + 1 if rng == "today" and sec["name"] in first else None
     # stocks the sector index holds that NSE's classification files under another sector
     ix_mem = set((L.S["members"].get(sec["index"]) or {}).keys())
     own = set(U.members(sec))
@@ -330,22 +383,23 @@ def sector_view(name, rng):
     news = N.sector(sec["name"])
     for h in news:
         h["since"] = since(sec["name"], h["time"])
-    mid = r2(np.median([r["pct"] for r in rows if r["pct"] is not None])) if rows else None
     nifty_pe = (L.S["indices"].get("NIFTY 50") or {}).get("pe")
-    return {"name": sec["name"], "index": sec["index"], "group": sec["group"],
+    months = PD.months(rng)
+    chart = rel_chart(PD.path(sec, mem, months), PD.index("NIFTY 50"), news, months) if months else rel_chart(ser, nifty_hist(), news)
+    return {"name": sec["name"], "index": sec["index"], "group": sec["group"], "range": rng, "v": r2(vals.get(sec["name"])), "nifty_v": r2(nifty_move(rng)), **span(rng),
             "ix": {"last": ix.get("last"), "pct": ix.get("pct"), "w1": r2(sector_move(sec, "w1")), "m1": r2(sector_move(sec, "m1")),
                    "m3": r2(sector_move(sec, "m3")), "pe": ix.get("pe"), "live": bool(ix.get("live"))},
             "nifty": {"pct": r2(nifty_move("today")), "w1": r2(nifty_move("w1")), "m1": r2(nifty_move("m1")), "m3": r2(nifty_move("m3")), "pe": nifty_pe},
-            "rank": rk.get(sec["name"]), "rank_open": rk_open, "n": len(rows), "middle": mid, "groups": glist, "others": others[:14],
+            "rank": rk.get(sec["name"]), "rank_open": rk_open, "n": len(rows), "middle": middle(rows), "groups": glist, "others": others[:14],
             "rank_hist": rank_history(sec["name"]),
             "inside": {"above50": sum(bool(r["above50"]) for r in rows), "above50_wk": wk_above, "rose_week": sum((r["w1"] or 0) > 0 for r in rows),
                        "near_high": sum(r["near_high"] for r in rows), "busy": sum((r["vol_ratio"] or 0) > 1.5 for r in rows), "n": len(rows)},
             "movers": sorted([r for r in rows if r["w1"] is not None], key=lambda r: -r["w1"])[:6],
             "laggards": sorted([r for r in rows if r["w1"] is not None], key=lambda r: r["w1"])[:4],
-            "news": news[:10], "chart": rel_chart(ser, nifty_hist(), news)}
+            "news": news[:10], "chart": chart}
 
 
-def stock_view(sym):
+def stock_view(sym, rng="today"):
     sym = sym.upper()
     c = U.U["cls"].get(sym) or {}
     try:
@@ -366,8 +420,9 @@ def stock_view(sym):
     against = []
     if sec:
         sx = L.index_value(sec["index"])
-        for k, lab in (("today", "Today"), ("w1", "Week"), ("m1", "1 month"), ("m3", "3 months")):
-            a = row["pct"] if k == "today" else row[k]
+        more = long_months(rng)
+        for k, lab in (("today", "Today"), ("w1", "Week"), ("m1", "1 month"), ("m3", "3 months"), *([(rng, f"{more} months")] if more else [])):
+            a = stock_move(row, k)
             b = sx.get("pct") if k == "today" else sector_move(sec, k)
             against.append({"label": lab, "stock": r2(a), "sector": r2(b), "gap": r2(a - b) if a is not None and b is not None else None})
     rank = None
@@ -387,13 +442,25 @@ def stock_view(sym):
             lines["sector"] = [r2(x / ss.iloc[0] * 100) for x in ss]
         lines["m3"] = {"stock": r2(ret(h["close"], 63)), "sector": r2(sector_move(sec, "m3")) if sec else None, "nifty": r2(nifty_move("m3"))}
     news = N.stock(sym, c.get("name"))
+    months = PD.months(rng)
+    if months:                                       # the price lines over the months asked for
+        win, lines = PD.window(months), None
+        own = PD.cut(PD.closes(sym), win)
+        if own is not None:
+            ix = PD.cut(PD.index("NIFTY 50"), win)
+            sp = PD.path(sec, sec_members(sec), months) if sec else None
+            t = PD.thin(pd.DataFrame({"stock": own, "nifty": ix.reindex(own.index).ffill().bfill() if ix is not None else None,
+                                      "sector": sp.reindex(own.index).ffill().bfill() if sp is not None else None}))
+            lines = {k: [r2(x / t[k].iloc[0] * 100) for x in t[k]] for k in t if t[k].notna().all()}
+            lines["m3"] = {"stock": stock_move(row, rng), "sector": r2(sector_move(sec, rng)) if sec else None, "nifty": r2(nifty_move(rng))}
     vol60 = st.get("vol60")
     return {"sym": sym, "row": row, "cls": {k: c.get(k) for k in ("sector", "industry", "basic", "pe", "mcap", "delivery", "high52", "low52", "name")},
             "sector": sec and {"name": sec["name"], "index": sec["index"]}, "peers": sorted(peers, key=lambda p: -(p["pct"] or -99)),
             "against": against, "rank": rank, "lines": lines, "news": news,
             "volume": {"today": q.get("volume"), "normal": r2(vol60), "ratio": r2((q.get("volume") or 0) / vol60) if vol60 else None},
             "delivery": c.get("delivery"), "dma50": r2(st.get("dma50")),
-            "chart": rel_chart(h["close"] if h is not None else None, nifty_hist(), news)}
+            "range": rng, **span(rng),
+            "chart": rel_chart(PD.closes(sym), PD.index("NIFTY 50"), news, months) if months else rel_chart(h["close"] if h is not None else None, nifty_hist(), news)}
 
 
 def search(q):
@@ -518,7 +585,8 @@ def _gzip(body):
 
 
 # the few questions that carry more than 100 KB: the PDF's page pictures and the candles a Pine script runs on
-BIG_BODIES = {"/api/ps/pdf": 30_000_000, "/api/ps/calls/pdf/page": 12_000_000, "/api/ps/calls/save_all": 8_500_000, "/api/ps/chart/drawings": 3_000_000, "/api/ps/pine/run": 3_000_000}
+BIG_BODIES = {"/api/ps/pdf": 30_000_000, "/api/ps/calls/pdf/page": 12_000_000, "/api/ps/calls/save_all": 8_500_000, "/api/ps/chart/drawings": 3_000_000, "/api/ps/pine/run": 3_000_000,
+              "/api/ps/pine/save": 1_000_000, "/api/ps/pine/check": 1_000_000}
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -975,13 +1043,14 @@ class Handler(SimpleHTTPRequestHandler):
                                        "classified": len(U.U["cls"]), "history": len(U.U["hist"])})
             if u.path == "/api/horizon":
                 rng = q.get("range", "today")
-                if rng not in ("today", "w1", "m1", "m3"):
-                    return self.send_json({"error": "range must be today, w1, m1 or m3"}, 400)
+                if not PD.known(rng):
+                    return self.send_json({"error": "range must be today, w1, or m1 to m60"}, 400)
                 return self.send_json(horizon(rng))
-            if u.path == "/api/sector":
-                return self.send_json(sector_view(q.get("name", "Energy"), q.get("range", "today")))
-            if u.path == "/api/stock":
-                return self.send_json(stock_view(q.get("sym", "RELIANCE")))
+            if u.path in ("/api/sector", "/api/stock"):
+                rng = q.get("range", "today")
+                if not PD.known(rng):
+                    return self.send_json({"error": "range must be today, w1, or m1 to m60"}, 400)
+                return self.send_json(sector_view(q.get("name", "Energy"), rng) if u.path == "/api/sector" else stock_view(q.get("sym", "RELIANCE"), rng))
             if u.path == "/api/search":
                 return self.send_json(search(q.get("q", "")))
             if u.path == "/api/chart":
@@ -1048,6 +1117,7 @@ def boot(scanner_only=False):
             try:
                 if not U.U["list"]:
                     U.U["list"] = U.nifty500()
+                PD.load_indices(log)
                 U.build_classification(log)
                 U.build_history(log)
             except Exception as e:

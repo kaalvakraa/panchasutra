@@ -108,8 +108,9 @@ def build_classification(log=print):
     log(f"classification: {len(cls)} stocks")
 
 
-def yahoo_daily(y, rng="1y"):
-    d = M.get_json(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(y)}?interval=1d&range={rng}")["chart"]["result"][0]
+def yahoo_daily(y, rng="1y", start=None):
+    span = f"period1={start}&period2={int(time.time())}" if start else f"range={rng}"
+    d = M.get_json(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(y)}?interval=1d&{span}")["chart"]["result"][0]
     o = d["indicators"]["quote"][0]
     return pd.DataFrame({"close": o["close"], "high": o["high"], "volume": o["volume"]},
                         index=pd.to_datetime(d["timestamp"], unit="s", utc=True).tz_convert(M.IST).normalize().tz_localize(None)).dropna(subset=["close"])

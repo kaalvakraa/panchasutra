@@ -221,8 +221,6 @@ class Webview {
       devtools_protocol_event_receiver_;
   wil::com_ptr<ICoreWebView2Settings2> settings2_;
   POINT last_cursor_pos_ = {0, 0};
-  double scroll_rest_x_ = 0;
-  double scroll_rest_y_ = 0;
   VirtualKeyState virtual_keys_;
   WebviewPopupWindowPolicy popup_window_policy_ =
       WebviewPopupWindowPolicy::Allow;
@@ -257,5 +255,4 @@ class Webview {
       HWND hwnd, bool offscreen_only);
   void RegisterEventHandlers();
   void EnableSecurityUpdates();
-  void SendScroll(double offset, bool horizontal);
 };

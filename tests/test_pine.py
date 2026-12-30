@@ -105,11 +105,11 @@ bgcolor(close > open ? color.new(color.green, 85) : na)
 @pytest.mark.parametrize("src,want", [
     ("plot(close", "line 1"),
     ('indicator("x")\nx := 1\nplot(x)', "line 2: 'x' has not been declared"),
-    ('indicator("x")\nplot(request.security("TCS", "D", close))', "line 2 (request.* (other symbols or timeframes))"),
+    ('indicator("x")\nplot(request.financial("TCS", "EPS", "FQ"))', "line 2 (request.* other than request.security)"),
     ('indicator("s")\nstrategy.entry("L", strategy.long)', "needs strategy("),
     ('indicator("x")\nplot(nosuch)', "line 2: unknown name 'nosuch'"),
     ('indicator("x")\nwhile true\n    a = 1\nplot(close)', "loop ran more than"),
-    ('indicator("x")\nline.new(bar_index, low, bar_index, high)\nplot(close)', "not supported"),
+    ('indicator("x")\nimport me/lib/1 as z\nplot(close)', "line 2 (an imported library"),
     ('indicator("x")\na = 1', "drew nothing"),
 ])
 def test_what_it_cannot_do_is_named_with_the_line(candles, src, want):
@@ -154,11 +154,11 @@ def test_version_6_scripts_run_and_older_ones_are_asked_to_convert(candles):
 
 
 def test_every_unsupported_line_is_listed_at_once(candles):
-    src = ('//@version=6\nindicator("x")\nh = request.security(syminfo.tickerid, "D", high)\nlabel.new(bar_index, high, "x")\n'
-           'a = array.new_float(0)\nplot(close)')
+    src = ('//@version=6\nindicator("x")\nh = request.financial("TCS", "EPS", "FQ")\nimport me/lib/1 as z\n'
+           't = ticker.heikinashi("TCS")\nplot(close)')
     r = P.run(src, candles[0])
     assert not r["ok"]
-    for want in ("line 3 (request.*", "line 4 (drawings", "line 5 (arrays"):
+    for want in ("line 3 (request.*", "line 4 (an imported", "line 5 (ticker.*"):
         assert want in r["error"]
     assert P.check(src) == [r["error"]]
 

@@ -1,0 +1,158 @@
+//@version=6
+indicator(title = "Opening Range + Fibonacci Levels", shorttitle = "OR+FIB", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 100)
+
+// ═══════════════════════════════════════
+//   SETTINGS
+// ═══════════════════════════════════════
+
+grp_or         = "Opening Range"
+num_candles    = input.int(15,    "Number of Opening Candles",   minval = 1, maxval = 120, group = grp_or)
+num_days       = input.int(1,     "Plot for N Past Sessions",    minval = 1, maxval = 30,  group = grp_or)
+show_prev_days = input.bool(true, "Show Previous Day(s) Levels", group = grp_or)
+
+grp_fib     = "Fibonacci Levels"
+show_fib    = input.bool(true,   "Show Fibonacci Levels", group = grp_fib)
+fib_level_1 = input.float(1.272, "Lakshman Rekha Level",  group = grp_fib, step = 0.001)
+fib_level_2 = input.float(1.618, "Target 1 Level",        group = grp_fib, step = 0.001)
+fib_level_3 = input.float(2.618, "Target 2 Level",        group = grp_fib, step = 0.001)
+fib_level_4 = input.float(3.618, "Target 3 Level",        group = grp_fib, step = 0.001)
+
+grp_style   = "Style & Colors"
+or_high_col = input.color(color.new(#2196F3, 0),  "OR High Color",      group = grp_style)
+or_low_col  = input.color(color.new(#FF5722, 0),  "OR Low Color",       group = grp_style)
+or_mid_col  = input.color(color.new(#9C27B0, 0),  "OR Mid Color",       group = grp_style)
+or_bg_col   = input.color(color.new(#2196F3, 85), "OR Zone Edge Color", group = grp_style)
+fib_up_col  = input.color(color.new(#00BCD4, 0),  "Fib Upper Color",    group = grp_style)
+fib_dn_col  = input.color(color.new(#FF9800, 0),  "Fib Lower Color",    group = grp_style)
+line_width  = input.int(1, "Line Width", minval = 1, maxval = 4, group = grp_style)
+show_edges  = input.bool(true, "Show OR Zone Edges", group = grp_style)
+line_style  = input.string("Dashed", "Fib Line Style", options = ["Solid", "Dashed", "Dotted"], group = grp_style)
+
+grp_ema1  = "EMA 1"
+show_ema1 = input.bool(true,    "Show EMA 1",   group = grp_ema1)
+ema1_type = input.string("EMA", "Type", options = ["SMA", "EMA", "WMA", "RMA"], group = grp_ema1)
+ema1_len  = input.int(20,       "EMA 1 Length", minval = 1, group = grp_ema1)
+ema1_tf   = input.timeframe("", "Timeframe",    group = grp_ema1)
+
+grp_tab   = "Table"
+show_tab  = input.bool(true, "Show Table", group = grp_tab)
+tab_pos   = input.string("Top Right", "Position", options = ["Top Right", "Bottom Left"], group = grp_tab)
+
+// ─── helpers ───
+f_style(string s) =>
+    switch s
+        "Solid"  => line.style_solid
+        "Dashed" => line.style_dashed
+        "Dotted" => line.style_dotted
+        => line.style_solid
+
+ma(float source, simple int length, string type) =>
+    switch type
+        "SMA" => ta.sma(source, length)
+        "EMA" => ta.ema(source, length)
+        "WMA" => ta.wma(source, length)
+        => ta.rma(source, length)
+
+ema1 = request.security(syminfo.tickerid, ema1_tf, ma(close, ema1_len, ema1_type))
+plot(show_ema1 ? ema1 : na, "EMA 1", color = color.orange, linewidth = 2)
+
+// ─── opening range ───
+is_new_day = ta.change(time("D")) != 0 or barstate.isfirst
+var int   bar_no   = 0
+var float or_high  = na
+var float or_low   = na
+var int   or_start = na
+var bool  or_done  = false
+
+if is_new_day
+    bar_no   := 0
+    or_high  := high
+    or_low   := low
+    or_start := bar_index
+    or_done  := false
+bar_no += 1
+
+if bar_no <= num_candles
+    or_high := math.max(or_high, high)
+    or_low  := math.min(or_low, low)
+
+// ─── drawings of every session ───
+var array<line>  all_lines  = array.new<line>()
+var array<label> all_labels = array.new<label>()
+var array<box>   all_boxes  = array.new<box>()
+var array<int>   day_lines  = array.new_int()
+var array<int>   day_labels = array.new_int(0)
+var line[] today_lines = array.new_line(0)
+var int made_l = 0
+var int made_b = 0
+
+f_line(float y, color col, string sty) =>
+    ln = line.new(x1 = or_start, y1 = y, x2 = bar_index, y2 = y, xloc = xloc.bar_index, extend = extend.none, color = col, style = f_style(sty), width = line_width)
+    array.push(all_lines, ln)
+    array.push(today_lines, ln)
+    ln
+
+f_label(float y, string txt, color col) =>
+    lb = label.new(bar_index + 2, y, txt + " " + str.tostring(y, format.mintick),
+         style = label.style_label_left, color = color.new(col, 80), textcolor = col, size = size.small)
+    all_labels.push(lb)
+
+f_purge(int keep) =>
+    while array.size(day_lines) > keep
+        n = array.shift(day_lines)
+        for i = 1 to n
+            line.delete(array.shift(all_lines))
+        m = array.shift(day_labels)
+        for i = 1 to m
+            label.delete(all_labels.shift())
+        if array.size(all_boxes) > 0
+            box.delete(all_boxes.shift())
+
+if bar_no == num_candles and not or_done
+    or_done := true
+    array.clear(today_lines)
+    before_l = array.size(all_lines)
+    before_b = array.size(all_labels)
+    rng = or_high - or_low
+    mid = math.avg(or_high, or_low)
+    f_line(or_high, or_high_col, "Solid")
+    f_line(or_low, or_low_col, "Solid")
+    f_line(mid, or_mid_col, "Dotted")
+    f_label(or_high, "OR High", or_high_col)
+    f_label(or_low, "OR Low", or_low_col)
+    if show_edges
+        all_boxes.push(box.new(or_start, or_high, bar_index, or_low, border_color = or_high_col, bgcolor = or_bg_col))
+    if show_fib
+        levels = array.from(fib_level_1, fib_level_2, fib_level_3, fib_level_4)
+        names  = array.from("Lakshman Rekha", "Target 1", "Target 2", "Target 3")
+        for [i, lv] in levels
+            up = or_low + rng * lv
+            dn = or_high - rng * lv
+            f_line(up, fib_up_col, line_style)
+            f_line(dn, fib_dn_col, line_style)
+            f_label(up, names.get(i) + " ▲", fib_up_col)
+            f_label(dn, names.get(i) + " ▼", fib_dn_col)
+    array.push(day_lines, array.size(all_lines) - before_l)
+    array.push(day_labels, array.size(all_labels) - before_b)
+    f_purge(show_prev_days ? num_days + 1 : 1)
+
+// today's lines go on to the latest candle
+if or_done and array.size(today_lines) > 0
+    for ln in today_lines
+        line.set_x2(ln, bar_index)
+
+long_break  = or_done and ta.crossover(close, or_high)
+short_break = or_done and ta.crossunder(close, or_low)
+plotshape(long_break,  "Long break",  shape.labelup,   location.belowbar, color.green, text = "BUY",  textcolor = color.white, size = size.small)
+plotshape(short_break, "Short break", shape.labeldown, location.abovebar, color.red,   text = "SELL", textcolor = color.white, size = size.small)
+alertcondition(long_break, "OR breakout up", "Price broke the opening range high")
+
+var table info = table.new(tab_pos == "Top Right" ? position.top_right : position.bottom_left, 2, 4, border_width = 1, frame_color = color.gray, frame_width = 1)
+if barstate.islast and show_tab
+    rows = array.from("OR High", "OR Low", "Range")
+    vals = array.from(or_high, or_low, or_high - or_low)
+    table.cell(info, 0, 0, "Opening range", text_color = color.white, bgcolor = color.blue)
+    table.cell(info, 1, 0, syminfo.ticker, text_color = color.white, bgcolor = color.blue)
+    for i = 0 to array.size(rows) - 1
+        table.cell(info, 0, i + 1, array.get(rows, i), text_halign = text.align_left)
+        table.cell(info, 1, i + 1, str.tostring(array.get(vals, i), "#.##"), text_color = i == 2 ? color.purple : color.black)

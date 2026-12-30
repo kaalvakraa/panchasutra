@@ -266,14 +266,14 @@ addEventListener("click", e => {
 
 function pineDraw() {
   if (!KC.ready || !MD) return;
-  const errs = [], keep = new Set(), look = ({title, type, color, colors, linewidth, data}) => ({title, type, color, colors, linewidth, data});
+  const errs = [], keep = new Set(), look = ({id, title, type, color, colors, linewidth, data}) => ({k: id, title, type, color, colors, linewidth, data});
   PINE.drawn = 0;
   for (const id of PINE.on) {
     const r = PINE.res[id], s = PINE.list.find(x => x.id === id);
     if (!r) continue;
     if (!r.ok) { errs.push(`${s ? s.name : "Indicator"}: ${r.error}`); continue; }
     const plots = r.plots.filter(p => !p.hidden).map(look);
-    KC.study("pine_" + id, pineLook(id, {title: s ? s.name : r.title, overlay: r.overlay, times: r.times, plots, hlines: r.hlines.map(h => ({...h}))}));       // under the price: a panel of its own
+    KC.study("pine_" + id, pineLook(id, {title: s ? s.name : r.title, overlay: r.overlay, times: r.times, plots, hlines: r.hlines.map((h, n) => ({...h, k: "h" + n})), fills: (r.fills || []).map(f => ({...f, op: 100})), draw: r.drawings}));       // under the price: a panel of its own
     keep.add("pine_" + id); PINE.drawn += plots.length;
   }
   KC.studies("pine_").forEach(i => { if (!keep.has(i)) KC.unstudy(i); });
@@ -415,7 +415,8 @@ $("prun").onclick = async () => {
     return pmsg(`It runs: ${n} finished trade${n === 1 ? "" : "s"} on ${r.bars} candles` + (n ? `, ${s.win}% won, ${s.avgR > 0 ? "+" : ""}${s.avgR}R on average before charges` : "")
       + (r.warnings.length ? ". " + r.warnings.join(". ") : "") + ". Save it to put it in the trade list.", true);
   }
-  pmsg(`It runs: ${r.plots.length} line${r.plots.length === 1 ? "" : "s"}, ${r.shapes.length} marker${r.shapes.length === 1 ? "" : "s"} on ${r.bars} candles`
+  const drawn = Object.values(r.drawings || {}).reduce((a, q) => a + q.length, 0);
+  pmsg(`It runs: ${r.plots.length} line${r.plots.length === 1 ? "" : "s"}, ${r.shapes.length} marker${r.shapes.length === 1 ? "" : "s"}${drawn ? `, ${drawn} drawing${drawn === 1 ? "" : "s"}` : ""} on ${r.bars} candles`
     + (r.overlay ? ", drawn on the price chart" : ", drawn under the chart") + (r.warnings.length ? ". " + r.warnings.join(". ") : "") + ". Save it to keep it in the Pine menu.", true);
 };
 $("psave").onclick = async () => {

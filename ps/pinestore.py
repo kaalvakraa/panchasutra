@@ -44,11 +44,12 @@ def _write(items):
 
 def listing():
     return {"scripts": load(), "example": P.EXAMPLE, "setup_example": PS.EXAMPLE, "limit": MAX_SCRIPTS,
-            "supports": ("indicator(), strategy() with strategy.entry, exit, close, cancel and position_size, inputs, var, if / for / while, your own functions, plot, plotshape, plotchar, hline, bgcolor, barcolor, "
+            "supports": ("indicator(), strategy() with strategy.entry, exit, close, cancel and position_size, inputs, var, if / switch / for / while, your own functions, types, methods, enums, arrays, maps, matrices, plot, plotshape, plotchar, hline, fill, bgcolor, barcolor, "
+                         "line, label, box, table, linefill and polyline drawings, request.security, str.* and time functions, "
                          "and ta.sma, ema, rma, wma, vwma, hma, rsi, atr, stdev, highest, lowest, change, roc, crossover, crossunder, "
                          "rising, falling, barssince, valuewhen, cum, macd, bb, stoch, cci, mfi, vwap, supertrend, dmi, pivothigh, "
                          "pivotlow, linreg, correlation, nifty.* and daily.* (Nifty's prices and the stock's day before), plus math.*, nz, na, color.new and color.rgb"),
-            "not_supported": "request.security, line / label / box / table drawings, arrays, matrices, maps, types, methods, imports"}
+            "not_supported": "imported libraries, request.* other than request.security, candles smaller than the chart's"}
 
 
 def _short_title(code):
