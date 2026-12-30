@@ -44,7 +44,7 @@ def get(url, timeout=20):
     conns = getattr(_POOL, "conns", None)
     if conns is None:
         conns = _POOL.conns = {}
-    path = u.path + ("?" + u.query if u.query else "")
+    path = (u.path or "/") + ("?" + u.query if u.query else "")
     for attempt in (0, 1):
         c = conns.get(u.netloc)
         if c is None:

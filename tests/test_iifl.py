@@ -99,7 +99,7 @@ def test_topics_and_history_body():
 
 def test_static_ip_rejection_is_explained_plainly():
     msg = IF.explain(403, '{"message": "Request not allowed from this IP"}')
-    assert msg == IF.STATIC_IP_MESSAGE and "static" in msg and "changes" in msg
+    assert msg == IF.STATIC_IP_MESSAGE and "static" in msg and len(msg) <= 200
     assert IF.explain(400, "Your account is on XTS") == IF.XTS_MESSAGE
     assert IF.explain(400, "bad symbol") is None
 
@@ -227,3 +227,30 @@ def test_iifl_card_shows_stream_history_and_untested():
     assert c["redirect"].endswith("/broker/iifl/callback")
     assert [f["key"] for f in c["fields"]] == ["app_key", "app_secret"]
     assert c["fields"][1]["secret"] is True                  # the App Secret is kept with Windows DPAPI like other keys
+
+
+def test_the_public_ip_question_is_a_whole_request(monkeypatch):
+    """An address without a path was asked for as "GET ?format=json", which every server refuses."""
+    import sm.market as MK
+    asked = []
+
+    class Conn:
+        timeout = sock = None
+
+        def __init__(self, host, **k):
+            asked.append(host)
+
+        def request(self, method, path, headers=None):
+            asked.append(path)
+            raise OSError("no network in tests")
+
+        def close(self):
+            pass
+    monkeypatch.setattr(MK.http.client, "HTTPSConnection", Conn)
+    monkeypatch.setattr(MK.urllib.request, "getproxies", lambda: {})
+    monkeypatch.setattr(MK, "_POOL", type("P", (), {})())
+    for url in (IF.PUBLIC_IP_SERVICE, "https://api.ipify.org?format=json"):
+        asked.clear()
+        with pytest.raises(Exception):
+            MK.get(url, 1)
+        assert asked[:2] == ["api.ipify.org", "/?format=json"]
