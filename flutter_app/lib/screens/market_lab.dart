@@ -239,7 +239,7 @@ class _MarketLabScreenState extends State<MarketLabScreen> {
     } else if (c == null) {
       body = const Center(child: SizedBox(width: 260, child: LinearProgressIndicator()));
     } else {
-      body = Webview(c);
+      body = Webview(c, glide: true);
     }
     if (_paused) {
       body = Stack(children: [

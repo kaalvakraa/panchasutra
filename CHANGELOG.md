@@ -17,6 +17,11 @@
   never started on a new installation; fixed.)
   Every run uses the newest prices there are: NSE's newest file is fetched first, and on a trading day today's prices come from
   your broker (FYERS: 40 requests, a bit over a minute), marked "today, not final" until the close.
+- **Sector Map over any period:** a list of Today, 1 week and 1 to 60 months. The view inside a sector and of one stock now follow
+  it too (they always showed today). Prices from before a split are put on today's scale; a stock split into separate companies is
+  left out of a period that crosses that day; a sector without old index prices is measured by its stocks, and says so.
+- **The mouse wheel works on Market Lab and the charts again.** Every turn away from the page's top left corner was lost. The Windows
+  setting "scroll one screen at a time" works too, there and in the app's own lists.
 - **One chart everywhere:** Smart Money, the Sector Map and the Swing Lab open the full stock window, on KLineChart, with its
   drawing tools, your scripts and your levels. TradingView's chart library is gone from the app.
 - **A search bar on Market Lab** finds any NSE share by name or symbol, and Nifty, Sensex and the other indices.

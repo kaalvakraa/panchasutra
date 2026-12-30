@@ -74,6 +74,7 @@ class _SmoothPosition extends ScrollPositionWithSingleContext {
   @override
   void pointerScroll(double delta) {
     if (delta == 0.0) return super.pointerScroll(delta);
+    delta = delta.clamp(-viewportDimension * 0.9, viewportDimension * 0.9);     // Windows' "one screen at a time" comes as billions of pixels
     // a precision touchpad sends many small steps: follow them directly
     if (delta.abs() < 24 && _target == null) return super.pointerScroll(delta);
     glideBy(delta);

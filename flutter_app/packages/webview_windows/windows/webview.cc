@@ -584,45 +584,37 @@ void Webview::SetPointerButtonState(WebviewPointerButton button, bool is_down) {
                                           last_cursor_pos_);
 }
 
-void Webview::SendScroll(double delta, bool horizontal) {
-  // Panchasutra: Flutter gives the delta in pixels (100 for one notch of a
-  // mouse wheel), and the page scrolls 100 pixels for WHEEL_DELTA (120). The
-  // plugin multiplied by 6, five notches for every one. What is left after
-  // rounding is kept, so a slow touchpad is not lost.
-  constexpr double kScrollMultiplier = 1.2;
-  double& rest = horizontal ? scroll_rest_x_ : scroll_rest_y_;
-  const double exact = delta * kScrollMultiplier + rest;
-  const auto offset = static_cast<short>(exact);
-  rest = exact - offset;
-  if (offset == 0) {
-    return;
-  }
-
-  // Panchasutra: the wheel belongs to what is under the mouse (a side list, a
-  // menu, the chart), not to the page's top left corner.
-  const POINT point = last_cursor_pos_;
-
-  if (horizontal) {
-    composition_controller_->SendMouseInput(
-        COREWEBVIEW2_MOUSE_EVENT_KIND_HORIZONTAL_WHEEL, virtual_keys_.state(),
-        offset, point);
-  } else {
-    composition_controller_->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL,
-                                            virtual_keys_.state(), offset,
-                                            point);
-  }
-}
-
 void Webview::SetScrollDelta(double delta_x, double delta_y) {
-  if (!IsValid()) {
+  if (!IsValid() || (delta_x == 0.0 && delta_y == 0.0)) {
     return;
   }
 
-  if (delta_x != 0.0) {
-    SendScroll(delta_x, true);
+  // Panchasutra: Windows' "scroll one screen at a time" reaches us as billions
+  // of pixels: make it most of the page's height (or width).
+  RECT bounds{};
+  webview_controller_->get_Bounds(&bounds);
+  const double page_x = 0.9 * (bounds.right - bounds.left) / scale_factor_;
+  const double page_y = 0.9 * (bounds.bottom - bounds.top) / scale_factor_;
+  const double dx = std::clamp(-delta_x, -page_x, page_x);
+  const double dy = std::clamp(-delta_y, -page_y, page_y);
+
+  // Panchasutra: SendMouseInput loses a wheel turn unless it is said to be at
+  // the page's top left corner, where it cannot reach the list or the chart
+  // under the mouse. The browser's own input command takes any place, in the
+  // page's pixels.
+  const std::wstring event = std::format(
+      L"{{\"type\":\"mouseWheel\",\"x\":{:.2f},\"y\":{:.2f},"
+      L"\"deltaX\":{:.3f},\"deltaY\":{:.3f}}}",
+      last_cursor_pos_.x / scale_factor_, last_cursor_pos_.y / scale_factor_,
+      dx, dy);
+  if (SUCCEEDED(webview_->CallDevToolsProtocolMethod(
+          L"Input.dispatchMouseEvent", event.c_str(), nullptr))) {
+    return;
   }
-  if (delta_y != 0.0) {
-    SendScroll(delta_y, false);
+  if (dy != 0.0) {
+    composition_controller_->SendMouseInput(
+        COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL, virtual_keys_.state(),
+        static_cast<short>(std::clamp(-dy * 1.2, -32000.0, 32000.0)), {0, 0});
   }
 }
 
