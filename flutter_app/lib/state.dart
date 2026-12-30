@@ -98,7 +98,10 @@ class AppState extends ChangeNotifier {
     _retryEvents = Timer(const Duration(seconds: 30), _openEvents);
   }
 
+  int _news = 0;                  // counts the statuses taken in, so a slow answer cannot put back an older one
+
   void _apply(Map<String, dynamic> s) {
+    _news++;
     final running = Map<String, bool>.from((s['running'] as Map?)?.map((k, v) => MapEntry('$k', v == true)) ?? {});
     if (_wasRunning.entries.any((e) => e.value && running[e.key] == false)) scansDone.value++;
     _wasRunning = running;
@@ -125,9 +128,10 @@ class AppState extends ChangeNotifier {
   Future<void> refresh() async {
     if (_busy) return;
     _busy = true;
+    final before = _news;
     try {
       final s = await engine.get('/api/ps/status');
-      if (_disposed) return;
+      if (_disposed || _news != before) return;       // the events channel brought a newer one meanwhile
       _apply(s);
     } catch (e) {
       error = e.toString();
@@ -135,6 +139,15 @@ class AppState extends ChangeNotifier {
       _busy = false;
       _changed();
     }
+  }
+
+  /// The status as it is now, for a decision that cannot wait for the next one (closing the window). Gives up soon: the
+  /// last known one is used then.
+  Future<void> latest() async {
+    try {
+      final s = await engine.get('/api/ps/status').timeout(const Duration(milliseconds: 1500));
+      if (!_disposed) _apply(s);
+    } catch (_) {}
   }
 
   bool running(String kind) => (status['running'] as Map?)?[kind] == true;

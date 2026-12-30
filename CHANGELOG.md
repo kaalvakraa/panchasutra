@@ -20,6 +20,8 @@
 - **IIFL login:** after logging in, IIFL sent the browser to a page of its own ("You don't have permission to access") instead of back to
   the app. The return address is now sent the way IIFL reads it. Prices are asked for in
   the form IIFL understands (it answered HTTP 400), and Nifty, Bank Nifty and the BE shares are found in its list of stocks.
+- **Closing the window** always follows the setting as it is now (just after a start it could still go to the tray), and the app is gone
+  within five seconds.
 - **Show my public IP** works: the question it sent was malformed and always refused.
 - **Pine Script version 6 scripts of nearly any kind can be saved and drawn:** `switch`, arrays, maps, matrices, types, methods and enums,
   functions with default values, `for ... in`, lines, labels, boxes, tables, fills, `request.security`, and many more `str.*`, time and

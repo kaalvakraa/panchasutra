@@ -78,7 +78,7 @@ Invoke-RestMethod http://127.0.0.1:8810/api/ps/settings -Method Post -ContentTyp
 Start-Sleep 12                                             # the app reads its settings, and its window is up
 $t = Get-Date
 if (-not $p.CloseMainWindow()) { throw 'the app has no window to close' }
-if (-not $p.WaitForExit(15000)) { throw 'the app was still there 15 seconds after its window was closed' }
+if (-not $p.WaitForExit(15000)) { $p.Refresh(); throw "the app was still there 15 seconds after its window was closed (window handle $($p.MainWindowHandle), title '$($p.MainWindowTitle)', responding $($p.Responding))" }
 $took = [int]((Get-Date) - $t).TotalMilliseconds
 if ($p.ExitCode -ne 0) { throw "the app crashed while closing: exit code 0x$('{0:X8}' -f $p.ExitCode)" }
 for ($i = 0; $i -lt 15 -and (EngineUp); $i++) { Start-Sleep 1 }

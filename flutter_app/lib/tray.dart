@@ -125,10 +125,11 @@ class AppTray with WindowListener, TrayListener {
 
   @override
   Future<void> onWindowClose() async {
-    if (!_stay) return _quit();
     if (_asking) return;                       // the notice is on screen already
     _asking = true;
     try {
+      await app.latest();                      // the setting may have been changed a moment ago
+      if (!_stay) return await _quit();
       await _toTray();
     } finally {
       _asking = false;
@@ -191,6 +192,7 @@ class AppTray with WindowListener, TrayListener {
     if (_quitting) return;
     _quitting = true;
     _watch?.cancel();
+    Timer(const Duration(seconds: 4), () => exit(0));       // whatever is not put away by then is left: the app must be gone
     try {
       await windowManager.hide();          // gone at once; what is left to put away is done out of sight
     } catch (_) {}

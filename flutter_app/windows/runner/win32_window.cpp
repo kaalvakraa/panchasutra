@@ -3,6 +3,8 @@
 #include <dwmapi.h>
 #include <flutter_windows.h>
 
+#include <thread>
+
 #include "resource.h"
 
 namespace {
@@ -183,6 +185,12 @@ Win32Window::MessageHandler(HWND hwnd,
       window_handle_ = nullptr;
       Destroy();
       if (quit_on_close_) {
+        // Closing the web pages and the engine can wait on another process:
+        // whatever happens there, the app is gone after five seconds.
+        std::thread([] {
+          ::Sleep(5000);
+          ::TerminateProcess(::GetCurrentProcess(), 0);
+        }).detach();
         PostQuitMessage(0);
       }
       return 0;
