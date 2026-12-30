@@ -320,7 +320,7 @@ On made-up data (`docs/reports/performance_520.md`, `docs/reports/feed_soak.md`)
 **Known limits:**
 
 - Chartink match below the 95% target for many filters (section 5).
-- Pine Script: no request.security, no drawings; unsupported lines are listed together.
+- Pine Script: no imported libraries, no request.* besides request.security; unsupported lines are listed together.
 - Chartink paste reader: no Parabolic SAR, no fundamentals, no sums between indicators.
 - The 5-day model's edge is small: 0.37% per five days over the average stock on 755 unseen days (t 2.1).
 - The intraday model had no edge on unseen days (AUC 0.49) and is labelled Practice only. Most of the few intraday setups

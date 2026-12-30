@@ -585,7 +585,8 @@ def _gzip(body):
 
 
 # the few questions that carry more than 100 KB: the PDF's page pictures and the candles a Pine script runs on
-BIG_BODIES = {"/api/ps/pdf": 30_000_000, "/api/ps/calls/pdf/page": 12_000_000, "/api/ps/calls/save_all": 8_500_000, "/api/ps/chart/drawings": 3_000_000, "/api/ps/pine/run": 3_000_000}
+BIG_BODIES = {"/api/ps/pdf": 30_000_000, "/api/ps/calls/pdf/page": 12_000_000, "/api/ps/calls/save_all": 8_500_000, "/api/ps/chart/drawings": 3_000_000, "/api/ps/pine/run": 3_000_000,
+              "/api/ps/pine/save": 1_000_000, "/api/ps/pine/check": 1_000_000}
 
 
 class Handler(SimpleHTTPRequestHandler):

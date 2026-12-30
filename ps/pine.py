@@ -12,8 +12,10 @@ candle, from the oldest to the newest, and `x[1]` is the value `x` had one candl
 What it understands
     indicator() / study(), input.int/float/bool/string/source/color and input()
     var / varip, typed declarations (float x = ...), :=, +=, -=, *=, /=, tuples ([a, b] = f())
-    if / else if / else, for i = a to b [by s], while, break, continue, ternary ?:, and / or / not
-    your own functions, one line (f(x) => x * 2) or a block
+    if / else if / else, switch, for i = a to b [by s], for x in array, while, break, continue, ternary ?:, and / or / not
+    your own functions, one line (f(x) => x * 2) or a block, with default values; methods, types (type ... .new()) and enums
+    arrays, maps and matrices; line, label, box, table, linefill, polyline and chart.point drawings; str.* and time functions;
+    request.security for higher timeframes and other stocks whose prices are stored (all of these in ps/pinemore.py)
     the price series open, high, low, close, volume, hl2, hlc3, ohlc4, hlcc4, time, bar_index, and history [n]
     ta.: sma ema rma wma vwma hma rsi atr tr stdev highest lowest change mom roc crossover crossunder cross
          rising falling barssince valuewhen cum macd bb stoch cci mfi vwap supertrend dmi pivothigh pivotlow
@@ -21,13 +23,12 @@ What it understands
     nifty.: close change sma ema roc;  daily.: open high low close sma ema narrowest  (this app's own: ps/pinedata.py)
     math.: abs max min round sqrt pow log log10 exp sign floor ceil avg sum pi e;  nz, na, fixnan
     color.new, color.rgb and the named colors;  str.tostring
-    plot, plotshape, plotchar, hline, bgcolor, barcolor  (fill, alert and the like are skipped)
+    plot, plotshape, plotchar, hline, bgcolor, barcolor  fill  (alert and the like are skipped)
     alertcondition: nothing is drawn; STOCKS IN RADAR reads it (ps/radar.py)
 
 strategy() scripts run too, as your own trade setups (ps/pinestrat.py).
-What it does not: request.security (other symbols or timeframes), drawings (line.new, label.new,
-box.new, table.*), arrays, matrices, maps, methods, types and imports. A script that uses one gets a plain
-message naming the line, never a silent wrong answer.
+What it does not: imported libraries, request.* other than request.security, and candles smaller than the chart's. A script
+that uses one gets a plain message naming the line, never a silent wrong answer.
 
 The interpreter never hands your code to Python: it reads it into a tree and walks the tree, with a cap on the
 work one run may do, so a runaway loop stops with a message instead of freezing the app."""
@@ -40,10 +41,10 @@ from . import pinedata as PD
 from . import pinestrat as PS
 
 MAX_BARS = 5000
-MAX_STEPS = 4_000_000          # expression evaluations per run
+MAX_STEPS = 16_000_000         # expression evaluations per run
 MAX_SECONDS = 20.0            # of its own work. A laptop on battery needs four times as long as plugged in; the app waits 30 for an answer
 MAX_LOOP = 10_000              # iterations of one loop on one bar
-MAX_SOURCE = 40_000            # characters
+MAX_SOURCE = 200_000           # characters
 MAX_TEXT = 4096                # characters in one text value, as in Pine
 
 
@@ -63,11 +64,13 @@ TOKEN = re.compile(r"""
   | (?P<str>"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')
   | (?P<color>\#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?\b)
   | (?P<id>[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*)
-  | (?P<op>:=|=>|==|!=|<=|>=|\+=|-=|\*=|/=|%=|[-+*/%<>=?:,()\[\]])
+  | (?P<op>:=|=>|==|!=|<=|>=|\+=|-=|\*=|/=|%=|[-+*/%<>=?:,()\[\].])
 """, re.X)
 KEYWORDS = {"if", "else", "for", "to", "by", "while", "var", "varip", "and", "or", "not", "true", "false", "break", "continue",
-            "import", "export", "method", "type", "switch"}
-TYPES = {"int", "float", "bool", "string", "color", "series", "simple", "const", "line", "label", "box", "table"}
+            "switch"}
+QUALIFIERS = {"series", "simple", "const", "input", "varip"}
+GENERIC = re.compile(r"(?:array|map|matrix)(?:\.new)?$")       # array<line>, map.new<string, float>
+STARTS = {"?", ":", "+", "*", "/", "%", "==", "!=", "<", ">", "<=", ">=", "and", "or", "."}      # no statement begins with these: the line before goes on
 
 
 class Tok:
@@ -120,6 +123,28 @@ def _tokens(text, line):
     return toks
 
 
+def _plain_types(toks):
+    """The tokens without the <...> of array<line> and array.new<line>(): values carry their own kind here."""
+    out, i = [], 0
+    while i < len(toks):
+        t = toks[i]
+        out.append(t)
+        i += 1
+        if t.kind == "id" and GENERIC.match(t.val) and i < len(toks) and toks[i].val == "<":
+            depth, j = 0, i
+            while j < len(toks):
+                depth += (toks[j].val == "<") - (toks[j].val == ">")
+                if depth == 0:
+                    break
+                if toks[j].kind not in ("id", "op") or toks[j].val not in "<>,[]" and toks[j].kind == "op":
+                    j = len(toks)
+                    break
+                j += 1
+            if j < len(toks):
+                i = j + 1
+    return out
+
+
 def _indent(raw):
     n = 0
     for c in raw:
@@ -143,13 +168,13 @@ def logical_lines(src):
         if not body.strip():
             continue
         ind = _indent(body)
-        toks = _tokens(body.strip(), no)
+        toks = _plain_types(_tokens(body.strip(), no))
         if cur is not None:
             depth = sum(1 for t in cur[1] if t.val in "([") - sum(1 for t in cur[1] if t.val in ")]") if cur[1] else 0
             last = cur[1][-1]
             cont_op = last.kind == "op" and last.val in {"+", "-", "*", "/", "%", ",", "?", ":", "==", "!=", "<", ">", "<=", ">=", "=", ":=", "("} \
                 or (last.kind == "kw" and last.val in ("and", "or", "not"))
-            if depth > 0 or cont_op or (ind > cur[0] and ind % 4 != 0):
+            if depth > 0 or cont_op or (ind > cur[0] and (ind % 4 != 0 or toks[0].kind != "str" and toks[0].val in STARTS)):
                 cur[1].extend(toks)
                 continue
             out.append(cur)
@@ -272,6 +297,12 @@ class Parser:
                 off = self.expr()
                 self.eat("]")
                 x = N("hist", self.line, x=x, off=off)
+            elif self.at("."):                          # what follows a call or [ ]: a field, or a method of the value
+                self.eat(".")
+                for part in self.eat(kind="id").val.split("."):
+                    x = N("field", self.line, x=x, name=part)
+                if self.at("("):
+                    x = N("mcall", self.line, x=x.x, fn=x.name, args=self.args())
             else:
                 return x
 
@@ -312,8 +343,8 @@ class Parser:
         if t.kind == "kw" and t.val in ("true", "false"):
             self.eat()
             return N("lit", self.line, v=t.val == "true")
-        if t.kind == "kw" and t.val in ("switch", "import", "method", "type", "export"):
-            raise PineError(f"'{t.val}' is not supported here", self.line)
+        if t.kind == "kw" and t.val == "switch":
+            raise PineError("'switch' can only stand alone or after = or :=", self.line)
         if t.kind == "id":
             self.eat()
             return N("name", self.line, name=t.val)
@@ -334,85 +365,204 @@ class Parser:
         raise PineError(f"unexpected {t.val!r}", self.line)
 
 
+def _split(toks, sep=","):
+    """The tokens between the commas that are not inside brackets."""
+    out, depth = [[]], 0
+    for t in toks:
+        if t.kind == "op" and t.val in "([":
+            depth += 1
+        elif t.kind == "op" and t.val in ")]":
+            depth -= 1
+        if depth == 0 and t.kind == "op" and t.val == sep:
+            out.append([])
+        else:
+            out[-1].append(t)
+    return out
+
+
+def _arrow(toks):
+    """Where the => outside all brackets is, or None."""
+    depth = 0
+    for j, t in enumerate(toks):
+        if t.kind == "op":
+            depth += (t.val in ("(", "[")) - (t.val in (")", "]"))
+            if t.val == "=>" and depth == 0:
+                return j
+    return None
+
+
+def _declared(toks):
+    """(type, name) from the words before an = : "simple int len", "line[] all", "x"."""
+    words = [t.val for t in toks if t.kind == "id"]
+    kinds = [w for w in words[:-1] if w not in QUALIFIERS]
+    if any(t.val == "[" for t in toks):
+        kinds = ["array"]
+    return (kinds[-1] if kinds else None), words[-1]
+
+
 def parse(src):
     """The script's statements as a tree. Raises PineError naming the line on a mistake."""
     lines = logical_lines(src)
     pos = [0]
 
-    def block(indent):
-        out = []
+    def rows(indent):
+        """The lines of one block, one after the other."""
         while pos[0] < len(lines):
             ind, toks, no = lines[pos[0]]
             if ind < indent:
-                break
+                return
             if ind > indent:
                 raise PineError("this line is indented more than the line before it", no)
             pos[0] += 1
-            out.append(statement(toks, no, indent))
+            yield toks, no
+
+    def block(indent):
+        out = []
+        for toks, no in rows(indent):
+            out.extend(statements(toks, no, indent))
         return out
 
-    def child_block(indent, no):
+    def deeper(indent, no):
         if pos[0] >= len(lines) or lines[pos[0]][0] <= indent:
             raise PineError("this needs an indented block under it", no)
-        return block(lines[pos[0]][0])
+        return lines[pos[0]][0]
+
+    def child_block(indent, no):
+        return block(deeper(indent, no))
+
+    def statements(toks, no, indent):
+        """One line: one statement, or several with commas between them."""
+        t = toks[0]
+        if (t.kind == "kw" and t.val not in ("var", "varip", "true", "false", "not")) or (t.val != "[" and _arrow(toks) is not None):
+            return [statement(toks, no, indent)]
+        parts = _split(toks)
+        if not all(parts):
+            raise PineError("unexpected ','", no)
+        return [statement(q, no, indent) for q in parts]
+
+    def body_after(toks, no, indent):
+        """What follows a =>: on the same line, or the block under it."""
+        return statements(toks, no, indent) if toks else child_block(indent, no)
+
+    def params(toks, no):
+        out = []
+        for q in _split(toks):
+            if not q:
+                if len(toks):
+                    raise PineError("a function's parameters must be names with commas between them", no)
+                break
+            left = _split(q, "=")
+            if len(left) > 2 or any(t.kind != "id" and t.val not in "[]" for t in left[0]):
+                raise PineError("a function's parameters must be plain names", no)
+            kind, name = _declared(left[0])
+            default = None
+            if len(left) == 2:
+                d = Parser(left[1], no)
+                default = d.expr()
+            out.append((name, kind, default))
+        return out
+
+    def function(toks, no, indent, method=False):
+        name, j = toks[0].val, _arrow(toks)
+        if toks[1].val != "(" or toks[j - 1].val != ")":
+            raise PineError("expected name(parameters) => ...", no)
+        ps = params(toks[2:j - 1], no)
+        return N("def", no, name=name, params=[q[0] for q in ps], kinds=[q[1] for q in ps], defaults=[q[2] for q in ps],
+                 body=body_after(toks[j + 1:], no, indent), method=method)
+
+    def type_(name, no, indent):
+        fields = []
+        for toks, at in rows(deeper(indent, no)):
+            left = _split(toks, "=")
+            q = [t for t in left[0] if t.val not in ("var", "varip")]
+            if len(left) > 2 or not q or any(t.kind != "id" and t.val not in "[]" for t in q):
+                raise PineError("a field must read: float price = 0.0", at)
+            kind, field = _declared(q)
+            d = Parser(left[1], at) if len(left) == 2 else None
+            fields.append((field, kind, d.expr() if d else None))
+        return N("type", no, name=name, fields=fields)
+
+    def enum(name, no, indent):
+        items = []
+        for toks, at in rows(deeper(indent, no)):
+            if toks[0].kind != "id":
+                raise PineError("an enum lists names", at)
+            items.append((toks[0].val, Parser(toks[2:], at).expr().v if len(toks) > 2 else toks[0].val))
+        return N("enum", no, name=name, items=items)
+
+    def switch(p, no, indent):
+        p.eat("switch")
+        on = None if p.done() else p.expr()
+        if not p.done():
+            raise PineError(f"unexpected {p.peek().val!r} after the switch", no)
+        arms, inner = [], deeper(indent, no)
+        for toks, at in rows(inner):
+            j = _arrow(toks)
+            if j is None:
+                raise PineError("each line of a switch must read: value => result", at)
+            q = Parser(toks[:j], at)
+            when = q.expr() if j else None
+            if j and not q.done():
+                raise PineError(f"unexpected {q.peek().val!r} before =>", at)
+            arms.append((when, body_after(toks[j + 1:], at, inner)))
+        return N("switch", no, on=on, arms=arms)
+
+    def for_(p, no, indent):
+        p.eat("for")
+        if p.at("["):
+            p.eat("[")
+            names = [p.eat(kind="id").val]
+            p.eat(",")
+            names.append(p.eat(kind="id").val)
+            p.eat("]")
+        else:
+            names = [p.eat(kind="id").val]
+        if p.peek() is not None and p.peek().kind == "id" and p.peek().val == "in":
+            p.eat()
+            over = p.expr()
+            if not p.done():
+                raise PineError(f"unexpected {p.peek().val!r}", no)
+            return N("forin", no, names=names, over=over, body=child_block(indent, no))
+        p.eat("=")
+        a = p.expr()
+        p.eat("to")
+        b = p.expr()
+        step = None
+        if p.at("by"):
+            p.eat("by")
+            step = p.expr()
+        if not p.done():
+            raise PineError(f"unexpected {p.peek().val!r}", no)
+        return N("for", no, var=names[0], lo=a, hi=b, step=step, body=child_block(indent, no))
+
+    def while_(p, no, indent):
+        p.eat("while")
+        c = p.expr()
+        return N("while", no, c=c, body=child_block(indent, no))
+
+    BLOCKS = {"if": lambda p, no, indent: if_stmt(p, no, indent), "for": for_, "while": while_, "switch": switch}
 
     def statement(toks, no, indent):
         p = Parser(toks, no)
         t = toks[0]
-        if t.kind == "kw" and t.val == "if":
-            return if_stmt(p, no, indent)
-        if t.kind == "kw" and t.val == "for":
-            p.eat("for")
-            var = p.eat(kind="id").val
-            p.eat("=")
-            a = p.expr()
-            p.eat("to")
-            b = p.expr()
-            step = None
-            if p.at("by"):
-                p.eat("by")
-                step = p.expr()
-            if not p.done():
-                raise PineError("'for ... in' loops are not supported; use 'for i = a to b'", no)
-            return N("for", no, var=var, lo=a, hi=b, step=step, body=child_block(indent, no))
-        if t.kind == "kw" and t.val == "while":
-            p.eat("while")
-            c = p.expr()
-            return N("while", no, c=c, body=child_block(indent, no))
+        if t.kind == "kw" and t.val in BLOCKS:
+            return BLOCKS[t.val](p, no, indent)
         if t.kind == "kw" and t.val in ("break", "continue"):
             return N(t.val, no)
-        if t.kind == "kw" and t.val in ("import", "export", "method", "type"):
-            raise PineError(f"'{t.val}' is not supported", no)
+        if t.kind == "id" and len(toks) > 1 and toks[1].kind == "id":
+            if t.val == "import":
+                raise PineError("'import' is not supported: paste the library's functions into the script", no)
+            if t.val == "export":
+                return statement(toks[1:], no, indent)
+            if t.val == "type" and len(toks) == 2:
+                return type_(toks[1].val, no, indent)
+            if t.val == "enum" and len(toks) == 2:
+                return enum(toks[1].val, no, indent)
+            if t.val == "method" and _arrow(toks) is not None:
+                return function(toks[1:], no, indent, method=True)
         # function definition: name(params) => ...
-        if t.kind == "id" and len(toks) > 2 and toks[1].val == "(":
-            depth, j = 0, 1
-            while j < len(toks):
-                if toks[j].val == "(":
-                    depth += 1
-                elif toks[j].val == ")":
-                    depth -= 1
-                    if depth == 0:
-                        break
-                j += 1
-            if j + 1 < len(toks) and toks[j + 1].val == "=>":
-                params = []
-                for k in range(2, j):
-                    tk = toks[k]
-                    if tk.kind == "id" and tk.val not in TYPES:
-                        if k + 1 < j and toks[k + 1].val == "=":
-                            raise PineError("default values for function parameters are not supported", no)
-                        if not (k + 1 < j and toks[k + 1].kind == "id"):
-                            params.append(tk.val)
-                    elif tk.val not in (",",) and tk.val not in TYPES:
-                        raise PineError("a function's parameters must be plain names", no)
-                p.i = j + 2
-                if p.done():
-                    body = child_block(indent, no)
-                else:
-                    body = [N("expr", no, x=p.expr())]
-                    if not p.done():
-                        raise PineError(f"unexpected {p.peek().val!r}", no)
-                return N("def", no, name=t.val, params=params, body=body)
+        if t.kind == "id" and len(toks) > 2 and toks[1].val == "(" and _arrow(toks) is not None:
+            return function(toks, no, indent)
         # tuple: [a, b] = expr
         if t.val == "[" and any(x.val == "=" for x in toks):
             p.eat("[")
@@ -432,32 +582,42 @@ def parse(src):
         if t.kind == "kw" and t.val in ("var", "varip"):
             mode = "var"
             p.eat()
-        while p.peek() and p.peek().kind == "id" and p.peek().val in TYPES and p.peek(1) is not None and p.peek(1).kind == "id":
-            p.eat()
+        typed = None
+        while p.peek() and p.peek().kind == "id" and p.peek(1) is not None:
+            if p.peek(1).kind == "id":                                     # float x, simple int n, my_type t
+                typed = p.eat().val
+            elif p.peek(1).val == "[" and p.peek(2) is not None and p.peek(2).val == "]" and p.peek(3) is not None and p.peek(3).kind == "id":
+                p.i += 3                                                   # line[] all
+                typed = "array"
+            else:
+                break
         t0, t1 = p.peek(), p.peek(1)
         if t0 is not None and t0.kind == "id" and t1 is not None and t1.kind == "op" and t1.val in ("=", ":=", "+=", "-=", "*=", "/=", "%="):
             p.eat()
             op = p.eat().val
             x = rhs(p, no, indent)
             if op == "=":
-                return N("decl", no, name=t0.val, x=x, var=mode == "var")
+                return N("decl", no, name=t0.val, x=x, var=mode == "var", type=typed)
             return N("assign", no, name=t0.val, op=op, x=x)
-        if mode:
-            raise PineError("expected a name after 'var'", no)
+        if mode or typed:
+            raise PineError("expected a name, then = and a value", no)
         x = p.expr()
+        if x.k == "field" and p.peek() is not None and p.peek().val in (":=", "+=", "-=", "*=", "/=", "%="):
+            op = p.eat().val
+            return N("setf", no, x=x.x, name=x.name, op=op, v=rhs(p, no, indent))
         if not p.done():
             raise PineError(f"unexpected {p.peek().val!r}", no)
         return N("expr", no, x=x)
 
     def rhs(p, no, indent):
-        if p.at("if"):
-            return if_stmt(p, no, indent, as_value=True)
+        if p.peek() is not None and p.peek().kind == "kw" and p.peek().val in BLOCKS:
+            return BLOCKS[p.peek().val](p, no, indent)
         x = p.expr()
         if not p.done():
             raise PineError(f"unexpected {p.peek().val!r}", no)
         return x
 
-    def if_stmt(p, no, indent, as_value=False):
+    def if_stmt(p, no, indent):
         p.eat("if")
         c = p.expr()
         if not p.done():
@@ -476,7 +636,7 @@ def parse(src):
             else:
                 other = child_block(indent, no2)
                 break
-        return N("if", no, branches=branches, other=other, value=as_value)
+        return N("if", no, branches=branches, other=other)
 
     return block(0)
 
@@ -519,10 +679,9 @@ CONST.update({"plot.style_line": "line", "plot.style_linebr": "line", "plot.styl
               "location.bottom": "belowBar", "size.auto": "small", "size.tiny": "tiny", "size.small": "small", "size.normal": "normal",
               "size.large": "large", "size.huge": "huge", "hline.style_solid": "solid", "hline.style_dashed": "dashed",
               "hline.style_dotted": "dotted", "display.all": "all", "display.none": "none", "math.pi": math.pi, "math.e": math.e,
-              "na": None, "barstate.isconfirmed": True, "format.price": "price", "format.volume": "volume", "format.percent": "percent",
-              "position.top_right": "top_right", "extend.none": "none", "xloc.bar_index": "bar_index", "yloc.price": "price"})
-UNSUPPORTED = ("request.", "strategy.", "line.", "label.", "box.", "table.", "array.", "matrix.", "map.", "polyline.", "chart.point", "ticker.",
-               "runtime.", "log.", "timeframe.change", "linefill.")
+              "na": None, "barstate.isconfirmed": True, "barstate.ishistory": True, "format.price": "price", "format.volume": "volume", "format.percent": "percent",
+              })
+UNSUPPORTED = ("request.", "strategy.", "ticker.")
 
 
 BIG = 1 << 62                  # past this a whole number is kept as a fraction, as Pine's 64-bit numbers cannot hold it
@@ -651,7 +810,12 @@ class Run:
         self.warnings = []
         self.local = None         # function scope: dict of names
         self.lhist = {}           # (function call context, name) -> list over bars
-        self.hist_needed = set()
+        self.types, self.enums = {}, {}      # the script's own: name -> node; name.item -> value
+        self.fills = {}           # each fill() -> the two lines it is between and its colour on every candle
+        self.draw = {}            # "line", "label", "box", ... -> the drawings that are there now, oldest first
+        self.most = {}            # how many of each may be there (max_lines_count and the like)
+        self.rec = None           # a run on another timeframe for request.security: what each such call came to on every candle
+        self.sec = {}             # (stock, timeframe) -> that run (ps/pinemore.py)
         self._pre = {}            # precomputed series (OBV, session VWAP)
         self.lazy = False         # version 6 skips the right side of and / or when the left side decides
         self.book = None          # the simulated position of a strategy() script (ps/pinestrat.py)
@@ -687,8 +851,13 @@ class Run:
     def execute(self):
         for node in self.tree:
             if node.k == "def":
-                self.funcs[node.name] = node
-        body = [x for x in self.tree if x.k != "def"]
+                self.funcs.setdefault(node.name, []).append(node)
+            elif node.k == "type":
+                self.types[node.name] = node
+            elif node.k == "enum":
+                for item, title in node.items:
+                    self.enums[f"{node.name}.{item}"] = MORE.EnumItem(node.name, item, title)
+        body = [x for x in self.tree if x.k not in ("def", "type", "enum")]
         for i in range(self.n):
             self.i = i
             if self.book is not None:
@@ -728,6 +897,9 @@ class Run:
             return v
         if k == "assign":
             scope = self.local if (self.local is not None and s.name in self.local) else self.vars
+            if s.name not in scope and "." in s.name:                  # a field of one of your own types
+                *path, last = s.name.split(".")
+                return self.set_field(self.name(".".join(path), s.line), last, s.op, s.x, s.line)
             if s.name not in scope:
                 raise PineError(f"'{s.name}' has not been declared yet (use = the first time)", s.line)
             v = self.value_of(s.x)
@@ -747,6 +919,28 @@ class Run:
             return v
         if k == "if":
             return self.if_(s)
+        if k == "switch":
+            on = self.ev(s.on) if s.on is not None else None
+            for when, body in s.arms:
+                if when is None or (truthy(self.ev(when)) if s.on is None else self.arith("==", on, self.ev(when), s.line)):
+                    return self.block(body)
+            return None
+        if k == "setf":
+            return self.set_field(self.ev(s.x), s.name, s.op, s.v, s.line)
+        if k == "forin":
+            over, last = self.ev(s.over), None
+            scope = self.local if self.local is not None else self.vars
+            for count, (key, v) in enumerate(MORE.pairs(over, s.line)):
+                if count >= MAX_LOOP:
+                    raise PineError(f"a loop ran more than {MAX_LOOP} times on one candle", s.line)
+                scope.update(zip(s.names, (key, v)) if len(s.names) == 2 else [(s.names[0], v)])
+                try:
+                    last = self.block(s.body)
+                except Break:
+                    break
+                except Continue:
+                    pass
+            return last
         if k == "for":
             a, b = num(self.ev(s.lo)), num(self.ev(s.hi))
             step = num(self.ev(s.step)) if s.step is not None else 1
@@ -767,6 +961,10 @@ class Run:
                 except Continue:
                     pass
                 x += step
+                if self.lazy:                                    # version 6 looks at the end again each time round
+                    b = num(self.ev(s.hi))
+                    if b is None:
+                        break
             return last
         if k == "while":
             count, last = 0, None
@@ -785,12 +983,20 @@ class Run:
             raise Break()
         if k == "continue":
             raise Continue()
-        if k == "def":
-            raise PineError("define functions at the top level of the script", s.line)
+        if k in ("def", "type", "enum"):
+            raise PineError("define functions, types and enums at the top level of the script", s.line)
         raise PineError(f"cannot run this line ({k})", s.line)
 
     def value_of(self, x):
-        return self.if_(x) if x.k == "if" else self.ev(x)
+        return self.stmt(x) if x.k in ("if", "switch", "for", "forin", "while") else self.ev(x)
+
+    def set_field(self, obj, name, op, x, line):
+        v = self.value_of(x)
+        if op != ":=":
+            v = self.arith(op[0], MORE.field(obj, name, line), v, line)
+        MORE.field(obj, name, line)                  # it must be there
+        obj.f[name] = v
+        return v
 
     def if_(self, s):
         for c, body in s.branches:
@@ -805,7 +1011,7 @@ class Run:
         self.steps += 1
         if self.steps % 20000 == 0:
             if self.steps > MAX_STEPS:
-                raise PineError("the script needs too much work for this many candles (more than 4 million steps)", x.line)
+                raise PineError(f"the script needs too much work for this many candles (more than {MAX_STEPS // 1_000_000} million steps)", x.line)
             if _time.thread_time() - self.t0 > MAX_SECONDS:       # its own work, not the time a busy computer, a scan or a clock change took
                 raise PineError(f"the script took longer than {MAX_SECONDS:g} seconds", x.line)
         k = x.k
@@ -834,11 +1040,11 @@ class Run:
         if k == "hist":
             return self.history(x)
         if k == "call":
-            v = self.call(x)
-            if x.id in self.hist_needed:
-                rec = self.st(x, lambda: {}).setdefault("_hist", {})
-                rec[self.i] = v
-            return v
+            return self.call(x)
+        if k == "field":
+            return MORE.field(self.ev(x.x), x.name, x.line)
+        if k == "mcall":
+            return self.method(x, self.ev(x.x), x.fn)
         if k == "tuple":
             return [self.ev(y) for y in x.items]
         raise PineError(f"cannot work out this expression ({k})", x.line)
@@ -946,6 +1152,14 @@ class Run:
             return self.builtin_series(nm, self.i)
         if nm in CONST:
             return CONST[nm]
+        if nm in self.enums:
+            return self.enums[nm]
+        if "." in nm:
+            v = self.path(nm, line)
+            if v is not MORE.NONE:
+                return v
+        if nm in MORE.NAMES:
+            return MORE.NAMES[nm](self)
         if nm == "syminfo.mintick":
             return 0.05
         if nm in PS.NAMES:
@@ -979,6 +1193,17 @@ class Run:
             raise PineError(f"'{nm}' is not supported in this app", line)
         raise PineError(f"unknown name '{nm}'", line)
 
+    def path(self, nm, line):
+        """A field: "p.price" where p is a value of one of the script's own types."""
+        root, *rest = nm.split(".")
+        scope = self.local if self.local is not None and root in self.local else self.vars
+        if root not in scope or (scope[root] is not None and not isinstance(scope[root], MORE.Obj)):
+            return MORE.NONE
+        v = scope[root]
+        for part in rest:
+            v = MORE.field(v, part, line)
+        return v
+
     def outside(self, nm, n=None):
         """A price that is not on this chart: Nifty's, or the stock's daily one."""
         v = self.data.value(nm, self.i, n) if self.data is not None else None
@@ -996,6 +1221,11 @@ class Run:
         if off == 0:
             return self.ev(tgt)
         j = self.i - off
+        if tgt.k != "name" or ("." in tgt.name and tgt.name not in self.SERIES and tgt.name not in PD.NAMES and tgt.name != "strategy.position_size"):
+            rec = self.state.setdefault((self.ctx, x.id, "h"), {})       # worked out on every candle, so its own series goes on
+            rec[self.i] = self.ev(tgt)
+            v = rec.get(j)
+            return v[0] if isinstance(v, list) and v else v
         if j < 0:
             return None
         if tgt.k == "name":
@@ -1013,13 +1243,11 @@ class Run:
             if nm in PD.NAMES:
                 self.outside(nm)
                 return self.data.value(nm, j) if self.data is not None else None
+            if nm in MORE.HISTORY:
+                return MORE.HISTORY[nm](self, j)
+            if nm in CONST:
+                return CONST[nm]
             raise PineError(f"unknown name '{nm}'", x.line)
-        if tgt.k == "call":
-            self.ev(tgt)                     # keep the call's own series going on this candle
-            rec = self.st(tgt, lambda: {}).get("_hist", {})
-            v = rec.get(j)
-            return v[0] if isinstance(v, list) and v else v
-        raise PineError("[ ] can follow a name or a function call; put the expression in a variable first", x.line)
 
     # -- calls
     def argv(self, x, names, need=0):
@@ -1047,6 +1275,10 @@ class Run:
         fn = x.fn
         if fn in self.funcs:
             return self.user_call(x, self.funcs[fn])
+        if "." in fn:
+            v = self.dotted(x, fn)
+            if v is not MORE.NONE:
+                return v
         h = HANDLERS.get(fn)
         if h is not None:
             try:
@@ -1062,17 +1294,81 @@ class Run:
             raise PineError(f"{fn}() is not supported in this app", x.line)
         raise PineError(f"unknown function {fn}()", x.line)
 
-    def user_call(self, x, d):
+    def dotted(self, x, fn):
+        """a.push(1) and p.moved(2), where a or p is a variable; my_type.new(...)."""
+        root, last = fn.rsplit(".", 1)
+        if root in self.types:
+            return MORE.make(self, x, self.types[root], last)
+        head = root.split(".")[0]
+        scope = self.local if self.local is not None and head in self.local else self.vars
+        if head not in scope:
+            if root in self.SERIES and last in self.funcs:                # close.my_method()
+                return self.method(x, self.name(root, x.line), last)
+            return MORE.NONE
+        if fn in HANDLERS or fn in CONST:                                  # a variable called `line` beside line.new(...)
+            first = x.args[0][0] if x.args[0] else None
+            if last.startswith(("new", "from")) or last == "all" or (first is not None and first.k == "name" and isinstance(self.quiet(first), MORE.Obj)):
+                return MORE.NONE
+        return self.method(x, self.name(root, x.line), last)
+
+    def quiet(self, node):
+        try:
+            return self.ev(node)
+        except PineError:
+            return None
+
+    def method(self, x, obj, name):
+        """obj.name(...): a method of the script's own, or the function of that kind of value: array.push(obj, ...)."""
+        node = x.a.get("as")
+        if node is None:
+            held = N("lit", x.line, v=None)
+            node = x.a["as"] = N("call", x.line, fn="", args=([held] + x.args[0], x.args[1]), held=held)
+        node.held.a["v"] = obj
+        if name in self.funcs:
+            return self.user_call(node, self.funcs[name], name)
+        kind = MORE.kind(obj)
+        if kind is None:
+            if isna(obj):
+                if any(f"{k}.{name}" in HANDLERS for k in ("line", "label", "box", "linefill", "polyline", "table")):
+                    return None                       # a line that is not there yet: passed over, as in Pine
+                raise PineError(f"{name}() is used on a value that is na (empty)", x.line)
+            raise PineError(f"there is no {name}() for this kind of value", x.line)
+        if isinstance(obj, MORE.Own):
+            return MORE.make(self, node, self.types[kind], name)
+        node.a["fn"] = f"{kind}.{name}"
+        h = HANDLERS.get(node.fn)
+        if h is None:
+            raise PineError(f"unknown function {node.fn}()", x.line)
+        try:
+            return h(self, node)
+        except PineError as e:
+            if e.line is None:
+                e.line = x.line
+            raise
+
+    def user_call(self, x, defs, name=None):
+        name = name or x.fn
         pos, kw = x.args
-        if kw:
-            raise PineError(f"call {d.name}() with plain values, without names", x.line)
-        if len(pos) != len(d.params):
-            raise PineError(f"{d.name}() takes {len(d.params)} value{'s' if len(d.params) != 1 else ''}", x.line)
-        vals = [self.ev(a) for a in pos]
+        vals, named = [self.ev(a) for a in pos], {k: self.ev(v) for k, v in kw.items()}
+        fits = [d for d in defs if len(vals) <= len(d.params) and all(k in d.params[len(vals):] for k in named)
+                and all(q in named or d.defaults[i] is not None for i, q in enumerate(d.params) if i >= len(vals))]
+        if not fits:
+            d = defs[0]
+            unknown = [k for k in named if k not in d.params]
+            if unknown:
+                raise PineError(f"{name}() has no parameter called '{unknown[0]}'", x.line)
+            raise PineError(f"{name}() takes {len(d.params)} value{'s' if len(d.params) != 1 else ''}", x.line)
+        if len(fits) > 1:                             # the same name for different kinds of values
+            fits = [d for d in fits if all(MORE.fits(v, k) for v, k in zip(vals, d.kinds))] or fits
+        d = fits[0]
+        given = dict(zip(d.params, vals), **named)
+        for q, default in zip(d.params, d.defaults):
+            if q not in given:
+                given[q] = self.ev(default)
         if len(self.ctx) > 30:
             raise PineError("functions call each other too deeply", x.line)
         saved_local, saved_ctx = self.local, self.ctx
-        self.local = dict(zip(d.params, vals))
+        self.local = given
         self.ctx = saved_ctx + (x.id,)
         try:
             return self.block(d.body)
@@ -1092,7 +1388,9 @@ class Run:
             return out
         b, n = self.b, self.n
         out = [None] * n
-        if nm == "ta.obv":
+        if nm in ("ta.accdist", "ta.pvt"):
+            out = MORE.running(b, nm)
+        elif nm == "ta.obv":
             acc = 0.0
             for i in range(n):
                 if i:
@@ -1142,20 +1440,6 @@ def _fmt(v):
     return str(v)
 
 
-def _mark_history(nodes, out):
-    """Note the call sites whose results are read back with [n], so their values are kept."""
-    def walk(n):
-        if isinstance(n, N):
-            if n.k == "hist" and n.x.k == "call":
-                out.add(n.x.id)
-            for v in n.a.values():
-                walk(v)
-        elif isinstance(n, (list, tuple)):
-            for v in n:
-                walk(v)
-    walk(nodes)
-
-
 # ---------------------------------------------------------------------------------------------------- built-in functions
 HANDLERS = {}
 
@@ -1178,13 +1462,16 @@ def _indicator(r, x):
         if a[7]:
             r.warn(f"The script's own timeframe ({a[7]}) is not used: it runs on the candles of the chart you are looking at")
         r.meta.update(title=str(title or "My indicator"), short=str(shorttitle or title or ""), overlay=bool(overlay))
+        r.most.update(MORE.most(a[10], a[11], a[12], a[13]))
     return None
 
 
 @handler("strategy")
 def _strategy(r, x):
-    title, shorttitle, overlay = r.argv(x, STRATEGY_ARGS)[:3]
+    a = dict(zip(STRATEGY_ARGS, r.argv(x, STRATEGY_ARGS)))
+    title, shorttitle, overlay = a["title"], a["shorttitle"], a["overlay"]
     if r.i == 0:
+        r.most.update(MORE.most(a["max_lines_count"], a["max_labels_count"], a["max_boxes_count"], a["max_polylines_count"]))
         r.meta.update(title=str(title or "My setup"), short=str(shorttitle or title or ""), overlay=bool(overlay), strategy=True)
         if any(k in x.args[1] for k in ("pyramiding", "margin_long", "margin_short")):
             r.warn("One position at a time: pyramiding and margin settings are not used")
@@ -1263,7 +1550,7 @@ def _s_risk(r, x):
 
 
 @handler("input", "input.int", "input.float", "input.bool", "input.string", "input.source", "input.color", "input.price", "input.timeframe",
-         "input.session", "input.symbol", "input.text_area")
+         "input.session", "input.symbol", "input.text_area", "input.time", "input.enum")
 def _input(r, x):
     pos, kw = x.args
     if pos:
@@ -1274,7 +1561,7 @@ def _input(r, x):
         raise PineError(f"{x.fn}() needs a default value", x.line)
     if r.i == 0 and x.id not in r.inputs:
         title = r.ev(kw["title"]) if "title" in kw else (r.ev(pos[1]) if len(pos) > 1 else x.fn)
-        shown = v.css() if isinstance(v, Color) else (round(v, 6) if isinstance(v, float) else v)
+        shown = v.css() if isinstance(v, Color) else v.title if isinstance(v, MORE.EnumItem) else (round(v, 6) if isinstance(v, float) else v)
         if x.fn == "input.source" or (pos and pos[0].k == "name" and pos[0].name in Run.SERIES):
             shown = pos[0].name if pos and pos[0].k == "name" else shown
         kind = x.fn[6:] or ("source" if pos and pos[0].k == "name" and pos[0].name in Run.SERIES else "bool" if isinstance(v, bool) else
@@ -1286,6 +1573,11 @@ def _input(r, x):
         for k in ("minval", "maxval", "step", "options", "tooltip", "group"):
             if k in kw:
                 row[k] = r.ev(kw[k])
+                if k == "options" and isinstance(row[k], list):
+                    row[k] = [q.title if isinstance(q, MORE.EnumItem) else q for q in row[k]]
+        if x.fn == "input.enum":
+            row["type"] = "string"
+            row.setdefault("options", [q.title for q in r.enums.values() if q.of == v.of])
         r.inputs[x.id] = row
         if row["key"] in r.over:
             row["now"] = _given(row, r.over[row["key"]])
@@ -1296,6 +1588,8 @@ def _input(r, x):
             v = r.builtin_series(v, r.i)
         elif row["type"] == "color":
             v = Color.parse(v)
+        elif x.fn == "input.enum":
+            v = next((q for q in r.enums.values() if q.of == r.quiet(pos[0] if pos else kw["defval"]).of and q.title == v), None)
     if x.fn == "input.int" and isinstance(v, float):
         v = int(v)
     return v
@@ -1363,7 +1657,7 @@ def _plot(r, x):
     v = num(series)
     p["data"][r.i] = None if v is None or not math.isfinite(v) else round(float(v), 6)
     p["colors"][r.i] = color.css() if isinstance(color, Color) else None
-    return None
+    return MORE.Ref(x.id)
 
 
 @handler("plotshape", "plotchar", "plotarrow")
@@ -1405,7 +1699,7 @@ def _hline(r, x):
     if v is not None and math.isfinite(v):
         r.hlines[x.id] = {"price": float(v), "title": str(title or ""), "color": color.css() if isinstance(color, Color) else "#787B86",
                           "style": linestyle or "dashed"}
-    return None
+    return MORE.Ref(x.id)
 
 
 @handler("bgcolor")
@@ -1431,10 +1725,8 @@ def _alertcondition(r, x):
     return None
 
 
-@handler("fill", "alert", "max_bars_back", "library")
+@handler("alert", "max_bars_back", "library", "log.info", "log.warning", "log.error")
 def _skip(r, x):
-    if x.fn == "fill":
-        r.warn("fill() is not drawn yet; the lines it fills between are")
     return None
 
 
@@ -1472,8 +1764,8 @@ def _fixnan(r, x):
 
 @handler("str.tostring")
 def _tostring(r, x):
-    v = r.argv(x, ["value", "format"], 1)[0]
-    return "NaN" if v is None else _fmt(v)
+    v, f = r.argv(x, ["value", "format"], 1)[:2]
+    return MORE.text(v, f)
 
 
 def _m1(f):
@@ -1950,11 +2242,9 @@ def _ta_corr(r, x):
 
 # ---------------------------------------------------------------------------------------------------- entry points
 UNSUPPORTED_LINES = [
-    (re.compile(r"\brequest\.\w+"), "request.* (other symbols or timeframes)"),
-    (re.compile(r"\b(?:line|label|box|table|polyline|linefill|chart\.point)\.\w+"), "drawings (lines, labels, boxes, tables)"),
-    (re.compile(r"\b(?:array|matrix|map)\.\w+|\barray<|\bmatrix<|\bmap<"), "arrays, matrices and maps"),
-    (re.compile(r"^\s*(?:method|type|enum|import|export)\b"), "methods, types, enums and imports"),
-    (re.compile(r"\bswitch\b"), "switch"),
+    (re.compile(r"\brequest\.(?!security\b)\w+"), "request.* other than request.security"),
+    (re.compile(r"\bticker\.(?!new\b|standard\b)\w+"), "ticker.* (Heikin Ashi, Renko and the like)"),
+    (re.compile(r"^\s*import\s+\w+/"), "an imported library: paste its functions into the script"),
 ]
 
 
@@ -2009,8 +2299,8 @@ def check(src):
         if not _calls(tree, "strategy.entry", "strategy.order"):
             return ["the setup never enters a trade: add strategy.entry(\"Long\", strategy.long)"]
         return []
-    if not any(_calls(tree, "plot", "plotshape", "plotchar", "plotarrow", "hline", "bgcolor", "barcolor", "alertcondition")):
-        return ["the script draws nothing: add plot(), plotshape(), hline() or bgcolor()"]
+    if not _calls(tree, "plot", "plotshape", "plotchar", "plotarrow", "hline", "bgcolor", "barcolor", "alertcondition", *MORE.DRAWS):
+        return ["the script draws nothing: add plot(), plotshape(), hline(), bgcolor(), line.new() or label.new()"]
     return []
 
 
@@ -2103,7 +2393,6 @@ def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None, data=Non
             r.book = PS.Book(bars, tf, smart, cost)
             ends = r.close_time(r.n - 1)
             r.book.forming = now is not None and ends is not None and now < ends
-        _mark_history(tree, r.hist_needed)
         r.execute()
     except PineError as e:
         return {"ok": False, "error": e.text()}
@@ -2123,15 +2412,18 @@ def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None, data=Non
         p["colors"] = cols if len(set(named)) > 1 else None
         p.pop("line", None)
         plots.append(p)
-    if r.book is None and not plots and not r.shapes and not r.hlines and not r.bg and not r.barc and not any(latest or s["kind"] == "alert" for s in r.signals.values()):
-        return {"ok": False, "error": "the script ran but drew nothing: add plot(), plotshape(), hline() or bgcolor()"}
+    drawings = MORE.drawings(r)
+    if r.book is None and not plots and not r.shapes and not r.hlines and not r.bg and not r.barc and not drawings and not any(latest or s["kind"] == "alert" for s in r.signals.values()):
+        if not _calls(tree, "plotshape", "plotchar", "plotarrow", "hline", *MORE.DRAWS):
+            return {"ok": False, "error": "the script ran but drew nothing: add plot(), plotshape(), hline() or bgcolor()"}
+        r.warn("The script has nothing to draw on these candles")
     if r.book is not None:
         extra["strategy"] = r.book.result()
         if r.book.skipped_shorts:
             r.warn("Short trades are left out on a daily chart: shares cannot be sold short overnight on NSE")
     return {**extra, "ok": True, "title": r.meta["title"], "short": r.meta.get("short") or r.meta["title"], "overlay": r.meta["overlay"],
             "inputs": list(r.inputs.values()), "plots": plots, "shapes": r.shapes, "hlines": list(r.hlines.values()),
-            "bgcolors": _coloured(r, r.bg, "bgcolor()"), "barcolors": _coloured(r, r.barc, "barcolor()"), "times": bars["time"], "warnings": r.warnings, "bars": r.n, "version": version(src)}
+            "drawings": drawings, "fills": MORE.fills(r), "bgcolors": _coloured(r, r.bg, "bgcolor()"), "barcolors": _coloured(r, r.barc, "barcolor()"), "times": bars["time"], "warnings": r.warnings, "bars": r.n, "version": version(src)}
 
 
 EXAMPLE = """//@version=5
@@ -2148,3 +2440,6 @@ sell = ta.crossunder(f, s) and r < 50
 plotshape(buy, "Buy", shape.triangleup, location.belowbar, color.green, text="B")
 plotshape(sell, "Sell", shape.triangledown, location.abovebar, color.red, text="S")
 """
+
+
+from . import pinemore as MORE  # noqa: E402  (it adds its functions to HANDLERS above)

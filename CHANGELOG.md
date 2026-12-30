@@ -17,6 +17,9 @@
   never started on a new installation; fixed.)
   Every run uses the newest prices there are: NSE's newest file is fetched first, and on a trading day today's prices come from
   your broker (FYERS: 40 requests, a bit over a minute), marked "today, not final" until the close.
+- **Pine Script version 6 scripts of nearly any kind can be saved and drawn:** `switch`, arrays, maps, matrices, types, methods and enums,
+  functions with default values, `for ... in`, lines, labels, boxes, tables, fills, `request.security`, and many more `str.*`, time and
+  `ta.*` functions. A script asked for on another timeframe never shows a price that was not known yet.
 - **Sector Map over any period:** a list of Today, 1 week and 1 to 60 months. The view inside a sector and of one stock now follow
   it too (they always showed today). Prices from before a split are put on today's scale; a stock split into separate companies is
   left out of a period that crosses that day; a sector without old index prices is measured by its stocks, and says so.
