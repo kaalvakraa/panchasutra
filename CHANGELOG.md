@@ -17,6 +17,8 @@
   never started on a new installation; fixed.)
   Every run uses the newest prices there are: NSE's newest file is fetched first, and on a trading day today's prices come from
   your broker (FYERS: 40 requests, a bit over a minute), marked "today, not final" until the close.
+- **IIFL login:** after logging in, IIFL sent the browser to a page of its own ("You don't have permission to access") instead of back to
+  the app. The return address is now sent the way IIFL reads it.
 - **Pine Script version 6 scripts of nearly any kind can be saved and drawn:** `switch`, arrays, maps, matrices, types, methods and enums,
   functions with default values, `for ... in`, lines, labels, boxes, tables, fills, `request.security`, and many more `str.*`, time and
   `ta.*` functions. A script asked for on another timeframe never shows a price that was not known yet.

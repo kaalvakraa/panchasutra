@@ -22,8 +22,9 @@ def test_checksum_is_sha256_of_client_id_auth_code_and_secret():
 
 def test_login_url_carries_app_key_redirect_and_state():
     u = IF.login_url("KEY1", "http://127.0.0.1:8810/broker/iifl/callback", "st4te")
-    assert u.startswith("https://markets.iiflcapital.com/?v=1&appkey=KEY1&redirecturl=http%3A%2F%2F127.0.0.1%3A8810")
-    assert "state=st4te" in u
+    assert u.startswith("https://markets.iiflcapital.com/?v=1&appkey=KEY1&redirecturl=http://127.0.0.1:8810/broker/iifl/callback&state=")      # plain: IIFL does not decode it
+    assert u.endswith("&state=st4te")
+    assert "redirecturl=https://a.in/x?b=1%26c=2%23d&state" in IF.login_url("K", "https://a.in/x?b=1&c=2#d", "s")
 
 
 def jwt(claims):

@@ -33,7 +33,10 @@ STATIC_IP_MESSAGE = (
 
 def login_url(app_key, redirect, state):
     """The page to open in the system browser. IIFL sends the browser back to `redirect` with authCode and clientId."""
-    return LOGIN + "?" + urllib.parse.urlencode({"v": 1, "appkey": app_key, "redirecturl": redirect, "state": state})
+    # The address goes as it is: IIFL does not undo %3A%2F%2F, and sent the browser to markets.iiflcapital.com/http%3A%2F%2F127...
+    # ("You don't have permission to access"). Only what would end the value early is written with a %.
+    back = urllib.parse.quote(redirect, safe=":/?=@!$'()*+,;%~")
+    return f"{LOGIN}?v=1&appkey={urllib.parse.quote(app_key, safe='')}&redirecturl={back}&state={urllib.parse.quote(state, safe='')}"
 
 
 def checksum(client_id, auth_code, app_secret):
