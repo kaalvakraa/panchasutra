@@ -421,9 +421,9 @@ void main() {
 
   testWidgets('the 28 filters section lists every filter and switches one off', (t) async {
     final (_, fake) = await pumpApp(t);
-    await t.tap(find.text('28 filters'));
+    await t.tap(find.text('The Check Post'));
     await t.pumpAndSettle();
-    expect(find.text('The 28 filters'), findsOneWidget);
+    expect(find.text('The Check Post'), findsNWidgets(2));
     expect(find.textContaining('28 of 28 switched on'), findsOneWidget);
     expect(find.text('Record: 42 signals, 31 played out, 55% won, average +0.21R after charges'), findsOneWidget);
     expect(find.text('Record: 3 signals logged, none played out yet'), findsOneWidget);
@@ -714,7 +714,7 @@ void main() {
 
   testWidgets('add a screener: build it with rows or paste it from Chartink, try it, save it', (t) async {
     final (_, fake) = await pumpApp(t);
-    await t.tap(find.text('28 filters'));
+    await t.tap(find.text('The Check Post'));
     await t.pumpAndSettle();
     await t.tap(find.text('Add screener'));
     await t.pumpAndSettle();
@@ -755,7 +755,7 @@ void main() {
 
   testWidgets('page down and the arrow keys scroll the list on screen', (t) async {
     await pumpApp(t);
-    await t.tap(find.text('28 filters'));
+    await t.tap(find.text('The Check Post'));
     await t.pumpAndSettle();
     final list = find.descendant(of: find.byType(ScrollArea), matching: find.byType(Scrollable)).evaluate().map((e) => (e as StatefulElement).state as ScrollableState).reduce((a, b) => a.position.viewportDimension >= b.position.viewportDimension ? a : b);
     expect(list.position.pixels, 0);
@@ -797,7 +797,7 @@ void main() {
   testWidgets('a small window keeps every screen inside its edges', (t) async {
     await pumpApp(t);
     t.view.physicalSize = const Size(900, 640);
-    for (final s in ['Top 10', 'Intraday', 'End of day', 'AI models', 'Paper trading', '28 filters', 'Connectors', 'Health', 'Settings']) {
+    for (final s in ['Top 10', 'Intraday', 'End of day', 'AI models', 'Paper trading', 'The Check Post', 'Connectors', 'Health', 'Settings']) {
       await t.ensureVisible(find.text(s).first);       // the sections scroll on a short window
       await t.pumpAndSettle();
       await t.tap(find.text(s).first);

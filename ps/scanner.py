@@ -241,6 +241,20 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
     hits, stats, fresh, missing, short = [], [], 0, [], []
     min_bars = int(cfg.get("min_daily_bars", MIN_DAILY_BARS)) if real else 0
     session = today if (kind != "eod" or need_today) else None
+    if real:
+        wanting = sorted(s for s, v in by_sym.items() if any(E.company_figures(f) for f in v))
+        if wanting:
+            from . import fundamentals as FU
+            if kind == "eod":
+                FU.prefetch(wanting, log=lambda m: print(m, flush=True))    # the first time takes some minutes
+            else:
+                FU.in_background(wanting, log=lambda m: print(m, flush=True))     # never holds up the live scans
+    if real:
+        todo = D.extras_wanted(u, by_sym, set().union(*(E.timeframes(f) for f in fl)) if fl else set())
+        if todo and kind == "eod":
+            D.fetch_extras(todo, log=lambda m: print(m, flush=True))        # the evening work may take its time
+        elif todo:
+            D.extras_in_background(todo, log=lambda m: print(m, flush=True))    # never holds up the live scans
     prog = PROGRESS.get(kind, {})
     prog.update(done=0, total=len(by_sym))
     from . import cpu

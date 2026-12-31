@@ -44,10 +44,11 @@ def universe(refresh=False):
 def _universe(refresh=False):
     try:
         d = json.loads(UNIV.read_text())
-        if not refresh and time.time() - d["fetched"] < 7 * 86400 and d.get("fno"):
-            return d
+        if not refresh and time.time() - d["fetched"] < 7 * 86400 and d.get("fno") and d.get("all"):
+            return d                          # (a list kept by an older version has no "all": fetched again)
     except Exception:
         d = None
+    old = d
     try:
         b = M.get("https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv").decode()
         n500 = {r["Symbol"] for r in csv.DictReader(io.StringIO(b))}
@@ -57,17 +58,74 @@ def _universe(refresh=False):
         if not fno:
             raise ValueError("empty F&O list")
         d = {"fno": sorted(fno), "cash": sorted(n500 | fno), "fetched": time.time()}
+        try:                                  # every share of the cash market (series EQ), for screeners that ask for all of NSE
+            eq = M.get("https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv").decode()
+            d["all"] = sorted({r["SYMBOL"].strip() for r in csv.DictReader(io.StringIO(eq)) if (r.get(" SERIES") or "").strip() == "EQ"} | n500 | fno)
+        except Exception:
+            d["all"] = (old or {}).get("all") or d["cash"]
         UNIV.write_text(json.dumps(d))
         return d
     except Exception:
-        if d:
-            return d
+        if old:
+            return {**old, "all": old.get("all") or old["cash"]}
         have = sorted(p.stem for p in (B.ROOT / "1d").glob("*.pkl") if p.stem not in B.INDICES)
-        return {"fno": have, "cash": have, "fetched": 0}
+        return {"fno": have, "cash": have, "all": have, "fetched": 0}
 
 
 def members(u, name):
-    return u["fno"] if name == "fno_stocks" else u["cash"]
+    return u["fno"] if name == "fno_stocks" else (u.get("all") or u["cash"]) if name == "nse_all" else u["cash"]
+
+
+EXTRA_MAX_AGE = {"1d": 12 * 3600, "60m": 25 * 60, "5m": 8 * 60}
+_EXTRA = {"running": False, "left": 0}
+_EXTRA_LOCK = threading.Lock()
+NEEDS = {"d": ("1d",), "w": ("1d",), "mo": ("1d",), "h1": ("60m",), "m5": ("5m",), "m15": ("5m",), "m30": ("5m",), "m1": ("5m",)}
+
+
+def extras_wanted(u, syms, tfs):
+    """[(stock, [(timeframe, range)])] still to download for stocks outside the app's own list: nothing stored, or
+    stored too long ago to read today's candle from."""
+    own, now, out = set(u["cash"]), time.time(), []
+    kinds = sorted({k for t in tfs for k in NEEDS.get(t, ())})
+    for s in sorted(set(syms) - own):
+        jobs = []
+        for k in kinds:
+            try:
+                age = now - B.path(s, k).stat().st_mtime
+            except OSError:
+                age = None
+            if age is None:
+                jobs.append((k, {"1d": "5y", "60m": "6mo", "5m": "1mo"}[k]))
+            elif age > EXTRA_MAX_AGE[k] and (k != "1d" or M.is_trading_day(M.now_ist().date())):
+                jobs.append((k, {"1d": "1mo", "60m": "5d", "5m": "5d"}[k]))
+        if jobs:
+            out.append((s, jobs))
+    return out
+
+
+def fetch_extras(todo, log=print):
+    """Download for these stocks (one at a time per thread, politely). One run at a time."""
+    with _EXTRA_LOCK:
+        if _EXTRA["running"] or not todo:
+            return 0
+        _EXTRA.update(running=True, left=len(todo))
+    got = 0
+    try:
+        by_job = {}
+        for s, jobs in todo:
+            by_job.setdefault(tuple(jobs), []).append(s)
+        for jobs, syms in by_job.items():
+            fetch_many(syms, list(jobs), label="Downloading prices of the other NSE stocks", log=log)
+            got += len(syms)
+            _EXTRA["left"] = max(0, _EXTRA["left"] - len(syms))
+    finally:
+        _EXTRA["running"] = False
+    return got
+
+
+def extras_in_background(todo, log=print):
+    if todo and not _EXTRA["running"]:
+        threading.Thread(target=fetch_extras, args=(todo, log), daemon=True, name="ps:extras").start()
 
 
 # ----------------------------------------------------------------------------- downloads
@@ -272,7 +330,7 @@ def refresh_today_free(syms, log=print):
 
 # ----------------------------------------------------------------------------- frames
 _BARS = OrderedDict()        # (symbol, timeframe) -> (file time, file size, table): stored bars kept in memory
-_BARS_MAX = 2400             # tables (about 500 stocks with three timeframes, plus room)
+_BARS_MAX = 4800             # tables (about 500 stocks with three timeframes, plus room)
 
 
 def _load(sym, tf):
@@ -510,4 +568,6 @@ def frames(sym, tfs, live_1m=None, today=None, build=None, closed_by=None, last_
                 out["w"] = build(_period(d, "W-FRI"), False)
             if "mo" in tfs:
                 out["mo"] = build(_period(d, "M"), False)
+    for t in out.values():
+        t.attrs["sym"] = sym                        # a screener on company figures asks which stock this is
     return out

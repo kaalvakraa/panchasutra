@@ -26,6 +26,19 @@
 - **Pine Script version 6 scripts of nearly any kind can be saved and drawn:** `switch`, arrays, maps, matrices, types, methods and enums,
   functions with default values, `for ... in`, lines, labels, boxes, tables, fills, `request.security`, and many more `str.*`, time and
   `ta.*` functions. A script asked for on another timeframe never shows a price that was not known yet.
+- **"{cash}" in a pasted Chartink scan now means every NSE share (about 2,500), as on Chartink. The prices of the stocks outside
+  the Nifty 500 and F&O are downloaded when a screener asks for them (some minutes the first time, a short top-up after).
+- **Paste any Chartink scan:** Ichimoku, Parabolic SAR, Heikin Ashi, pivots and over 200 other indicator names, maths between them,
+  nested "or" groups, count and count streak, any time frame (45 minute, 2 hour, quarterly, yearly). Simple conditions become rows; the
+  rest are kept as written. The "28 filters" menu is now The Check Post.
+- **Matched to Chartink:** stock lists were compared on 506 stocks. "avg true range" and plain "stochrsi" now use Chartink's formulas;
+  daily, weekly and monthly conditions mostly agree at 96 to 100%. Parabolic SAR (85%) and hourly conditions (85 to 100%, a
+  different price source) differ more.
+- **Company figures in screeners:** market cap, PE, EPS, sales, profit, profit before tax, their growth, net profit margin and
+  delivery %, from NSE's quote page and quarterly filings. Fetched the first time a screener asks (a few minutes for 500 stocks),
+  kept a week. NSE gives nothing dependable for ROE, book value, debt, dividend or promoter holding.
+- **Scripts written for other countries' time zones work unchanged:** a session that never falls in NSE hours is read as Indian
+  time (and says so). The script's settings can force either reading.
 - **Any time frame on any chart:** type it in the box beside the time-frame buttons (7m, 45m, 3h, 2D, 3W, 6M), or just type a number
   on the chart. Minute candles start again at 09:15 each day. The last few typed ones stay as buttons.
 - **Pick a Nifty index on Intraday and End of day:** 75 of NSE's indices. The screeners then look at that index's stocks, outside the

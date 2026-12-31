@@ -41,18 +41,15 @@ def test_chartink_clauses_are_read_into_rows(text, rows):
 
 def test_scan_and_universe_follow_the_clause():
     d = UF.from_chartink("( {cash} ( latest close > 100 ) )", "T")
-    assert (d["scan"], d["timeframe"], d["universe"]) == ("eod", "1d", "nse_cash")
+    assert (d["scan"], d["timeframe"], d["universe"]) == ("eod", "1d", "nse_all")
     d = UF.from_chartink("( {33489} ( [0] 5 minute close > [0] 5 minute vwap and latest close > 50 ) )", "T")
     assert (d["scan"], d["timeframe"], d["universe"]) == ("intraday", "5m", "fno_stocks")
 
 
 @pytest.mark.parametrize("text,want", [
-    ("latest close > latest parabolic sar( 0.02 , 0.02 , 0.2 )", "parabolic sar"),
-    ("latest close - latest open > 5", "adding or subtracting"),
-    ("latest close > 2 minute close", "2 minute candles are not offered"),
+    ("latest debt to equity < 1", "does not give"),
     ("latest close", "expected a comparison"),
-    ("( latest close > 5 or latest close < 2 ) and ( latest rsi( 14 ) > 50 or latest rsi( 14 ) < 20 )", "only one group of 'or'"),
-    ("latest sma( latest rsi( 14 ) , 5 ) > 50", "not supported"),
+    ("latest banana( 3 ) > 1", "did not understand"),
     ("latest close > [1] 15 minute close", "latest candle or earlier"),
 ])
 def test_what_the_reader_cannot_take_is_named(text, want):

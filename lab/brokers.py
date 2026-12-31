@@ -436,7 +436,7 @@ class Angel(Broker):
     site, docs = "https://smartapi.angelone.in/", "https://smartapi.angelone.in/docs"
     cost, free, speed = "Free", True, "Every tick, live"
     tested = True
-    proof = "The live stream ran on a real account in Market Lab, which this app is built on; not yet in Panchasutra."
+    proof = "The live stream ran on a real account in an earlier version of this code; not yet in Panchasutra."
     ready = ("Your Angel One client code", "Your 4-digit MPIN", "Your phone, for one OTP")
     fields = (field("api_key", "API key", "From My Apps on smartapi.angelone.in"), field("client_code", "Client code", "Your Angel One login ID", False),
               field("mpin", "MPIN", "The 4-digit PIN you log in with"), field("totp_secret", "TOTP secret", "The text key under the QR code, not the 6-digit code"))

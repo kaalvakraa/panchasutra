@@ -814,6 +814,7 @@ class Run:
         self.fills = {}           # each fill() -> the two lines it is between and its colour on every candle
         self.draw = {}            # "line", "label", "box", ... -> the drawings that are there now, oldest first
         self.candles = {}         # each plotcandle() and plotbar()
+        self.tz_auto, self.tz_seen = True, {}      # a foreign session that never meets NSE hours is read as Indian time
         self.most = {}            # how many of each may be there (max_lines_count and the like)
         self.rec = None           # a run on another timeframe for request.security: what each such call came to on every candle
         self.sec = {}             # (stock, timeframe) -> that run (ps/pinemore.py)
@@ -2420,12 +2421,18 @@ def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None, data=Non
         r = Run(tree, bars, tf)
         r.lazy = version(src) >= 6
         r.over = inputs if isinstance(inputs, dict) else {}
+        choice = r.over.get("__tz") if r.over.get("__tz") in MORE.TZ_CHOICES else "Automatic"
+        r.tz_auto = choice == "Automatic"
         r.data = (data or PD.Data(sym, tf, PS.TF_MINUTES.get(tf))).over(bars["time"])
         if is_strategy(src):
             r.book = PS.Book(bars, tf, smart, cost)
             ends = r.close_time(r.n - 1)
             r.book.forming = now is not None and ends is not None and now < ends
-        r.execute()
+        held = MORE.INDIAN.set(choice == "Indian market time")
+        try:
+            r.execute()
+        finally:
+            MORE.INDIAN.reset(held)
     except PineError as e:
         return {"ok": False, "error": e.text()}
     except RecursionError:
@@ -2445,6 +2452,9 @@ def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None, data=Non
         p.pop("line", None)
         plots.append(p)
     drawings = MORE.drawings(r)
+    if MORE.FOREIGN.search(src):                   # a zone outside India is named: how to read it can be chosen in the settings
+        r.inputs["__tz"] = {"title": "Time zones in the script", "key": "__tz", "type": "string", "value": "Automatic", "options": MORE.TZ_CHOICES,
+                            **({"now": choice} if "__tz" in r.over else {})}
     if r.book is None and not plots and not r.shapes and not r.hlines and not r.bg and not r.barc and not drawings and not r.candles and not any(latest or s["kind"] == "alert" for s in r.signals.values()):
         if not _calls(tree, "plotshape", "plotchar", "plotarrow", "plotcandle", "plotbar", "hline", *MORE.DRAWS):
             return {"ok": False, "error": "the script ran but drew nothing: add plot(), plotshape(), hline() or bgcolor()"}

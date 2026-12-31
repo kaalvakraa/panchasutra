@@ -1159,7 +1159,7 @@ def serve(port=PORT, scanner_only=False):
 
 if __name__ == "__main__":
     srv = serve()
-    print(f"Panchasutra (built on Market Lab): http://localhost:{PORT}  (scanner: http://localhost:{PORT}/panchasutra.html)", flush=True)
+    print(f"Panchasutra: http://localhost:{PORT}  (scanner: http://localhost:{PORT}/panchasutra.html)", flush=True)
     print("It opens in your browser by itself. In that browser both addresses work until you stop this program.", flush=True)
     import webbrowser
     webbrowser.open(sign_in_url(PORT, host="localhost"))

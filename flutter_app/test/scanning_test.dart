@@ -43,7 +43,7 @@ void main() {
   testWidgets('a built-in screener is removed after a question, and Undo brings it back', (t) async {
     final gone = <int>{};
     final asked = await screeners(t, gone);
-    await go(t, '28 filters');
+    await go(t, 'The Check Post');
     final title = (fixture('ps_filters')['filters'] as List).first['title'];
     await t.tap(find.textContaining('#1 $title'));
     await t.pumpAndSettle();
@@ -71,7 +71,7 @@ void main() {
   testWidgets('removed screeners come back one by one or all at once', (t) async {
     final gone = {1, 2, 3};
     await screeners(t, gone);
-    await go(t, '28 filters');
+    await go(t, 'The Check Post');
     await t.tap(find.text('Removed screeners (3)'));
     await t.pumpAndSettle();
     await t.tap(find.byKey(const Key('back-2')));
@@ -88,7 +88,7 @@ void main() {
   testWidgets('with every screener removed the lists say so and offer them back', (t) async {
     final gone = {for (final f in fixture('ps_filters')['filters'] as List) f['id'] as int};
     await screeners(t, gone);
-    await go(t, '28 filters');
+    await go(t, 'The Check Post');
     expect(find.textContaining('No screeners are left'), findsOneWidget);
     await t.tap(find.text('Bring screeners back'));
     await t.pumpAndSettle();
@@ -102,7 +102,7 @@ void main() {
   testWidgets('a removal the engine refuses is said and nothing changes', (t) async {
     final gone = <int>{};
     await screeners(t, gone, refuse: true);
-    await go(t, '28 filters');
+    await go(t, 'The Check Post');
     await t.tap(find.textContaining('#1 ').first);
     await t.pumpAndSettle();
     await t.tap(find.text('Remove this screener').first);

@@ -84,6 +84,9 @@ def _num(x):
 
 def check(frames, cond):
     """One condition -> {"ok": bool|None, "text": "...", "values": {...}}. ok is None when data is missing."""
+    if "expr" in cond:                          # written in Chartink's own words: worked out by ps/chartexpr.py
+        from . import chartexpr as X
+        return X.check(frames, cond["expr"])
     try:
         if "sequence" in cond:
             ref, start, steps, up = cond["sequence"], int(cond.get("from", 0)), int(cond["steps"]), cond["direction"] == "rising"
@@ -170,6 +173,10 @@ def refs(flt):
     """Every reference a filter reads (used to know which timeframes to build)."""
     out = set()
     for c in list(flt["all"]) + list(flt.get("any") or []):
+        if "expr" in c:
+            from . import chartexpr as X
+            out.update(f"{tf}.close" for tf in X.needed(c["expr"]))
+            continue
         if "sequence" in c:
             out.add(c["sequence"])
             continue
@@ -177,6 +184,15 @@ def refs(flt):
         if isinstance(c.get("ref"), str):
             out.add(c["ref"])
     return out
+
+
+def company_figures(flt):
+    """Does the screener ask for market cap, PE, sales and the like?"""
+    exprs = [c["expr"] for c in list(flt["all"]) + list(flt.get("any") or []) if "expr" in c]
+    if not exprs:
+        return False
+    from . import chartexpr as X
+    return any(X.uses_company_figures(t) for t in exprs)
 
 
 def timeframes(flt):
@@ -195,6 +211,10 @@ def validate(flt, fields):
             errs.append(f"missing '{k}'")
     for c in list(flt.get("all", [])) + list(flt.get("any") or []):
         try:
+            if "expr" in c:
+                from . import chartexpr as X
+                X.compiled(c["expr"])
+                continue
             if "sequence" in c:
                 parse(c["sequence"])
                 if c.get("direction") not in ("rising", "falling"):

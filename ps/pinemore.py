@@ -11,6 +11,7 @@ import calendar
 import datetime
 import math
 import re
+import contextvars
 import time as _time
 import zoneinfo
 
@@ -1051,11 +1052,22 @@ def _s_format(r, x):
     return _short(re.sub(r"'[^']*'|\{(\d+)(?:,\s*(number|date|time)(?:,\s*([^}]*))?)?\}", one, _s(f)))
 
 
+TZ_CHOICES = ["Automatic", "As written", "Indian market time"]
+INDIAN = contextvars.ContextVar("pine_indian_time", default=False)        # every named zone is read as India's
+FOREIGN = re.compile(r"""["'](?:(?:America|Europe|Australia|Pacific|Africa|US|Atlantic)/[A-Za-z_/]+|Asia/(?!Kolkata|Calcutta)[A-Za-z_]+|UTC[+-]?[0-9:]*|GMT(?![+]0?5:?30)[+-]?[0-9:]*)["']""")
+
+
+def _never_in_market_hours(t, session, zone):
+    """Is there no minute of NSE's day (09:15 to 15:30) inside the session, read in that zone, on the date of `t`?"""
+    day = (int(t) + IST) // 86400 * 86400 - IST
+    return not any(_in_session(day + m * 60, session, zone) for m in range(555, 930, 5))
+
+
 def _zone(z):
     """A time zone by TradingView's names: "Asia/Kolkata", "America/New_York", "GMT+5:30", "UTC". India's when none is named."""
     if isinstance(z, datetime.tzinfo):
         return z
-    if not z or z in ("exchange", "IST", "syminfo.timezone"):
+    if not z or z in ("exchange", "IST", "syminfo.timezone") or INDIAN.get():
         return ZONE
     z = str(z).strip()
     m = re.fullmatch(r"(?:GMT|UTC)(?:([+-])(\d{1,2})(?::?(\d\d))?)?", z)
@@ -1330,7 +1342,16 @@ def _t_time(r, x):
     if not 0 <= i < r.n:
         return None
     t = r.b["time"][i]
-    if a.get("session") and a["session"] not in ("regular", "extended") and not _in_session(t, a["session"], a.get("timezone")):
+    zone = a.get("timezone")
+    if a.get("session") and a["session"] not in ("regular", "extended") and zone and r.tz_auto and not INDIAN.get():
+        key = (str(a["session"]), str(zone), int(t) // (86400 * 28))
+        swap = r.tz_seen.get(key)
+        if swap is None:
+            swap = r.tz_seen[key] = _zone(zone) != ZONE and _never_in_market_hours(t, a["session"], zone)
+        if swap:
+            r.warn(f'The session {a["session"]} in {zone} never falls in NSE hours, so it is read as Indian time. To read it as written, choose "As written" under Time zones in the settings')
+            zone = None
+    if a.get("session") and a["session"] not in ("regular", "extended") and not _in_session(t, a["session"], zone):
         return None
     tf = timeframe(a.get("timeframe"), r.tf)
     if tf == timeframe("", r.tf):

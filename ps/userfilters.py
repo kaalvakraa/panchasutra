@@ -17,6 +17,7 @@ import threading
 
 import pandas as pd
 
+from . import chartexpr as X
 from . import data as D
 from . import engine as E
 from . import files
@@ -28,11 +29,12 @@ MAX_SCREENERS = 50
 MAX_CONDITIONS = 25
 MAX_DELETED = 200          # deleted screeners that can be brought back
 _LOCK = threading.Lock()
+ChartinkError = X.ChartinkError
 
 TF_SCAN = {"m1": "1m", "m3": "3m", "m5": "5m", "m10": "10m", "m15": "15m", "m30": "30m", "h1": "1h", "d": "1d", "w": "1wk", "mo": "1mo"}
 INTRADAY = ("m1", "m3", "m5", "m10", "m15", "m30", "h1")
 TF_ORDER = ["m1", "m3", "m5", "m10", "m15", "m30", "h1", "d", "w", "mo"]
-UNIVERSES = {"fno_stocks": "F&O stocks", "nse_cash": "NSE cash (Nifty 500 + F&O)"}
+UNIVERSES = {"fno_stocks": "F&O stocks", "nse_cash": "NSE cash (Nifty 500 + F&O)", "nse_all": "All NSE stocks (about 2,500)"}
 
 
 # ------------------------------------------------------------------------------------------------ what the builder offers
@@ -164,6 +166,9 @@ def normalize(body):
         if not isinstance(c, dict):
             errs.append("a condition is not an object")
             continue
+        if "expr" in c:
+            clean.append({"expr": str(c["expr"])[:2000]})
+            continue
         if "sequence" in c:
             clean.append({"sequence": str(c["sequence"]), "from": int(c.get("from", 0)), "steps": int(c.get("steps", 1)),
                           "direction": c.get("direction")})
@@ -248,6 +253,8 @@ def delete(sid):
 def view(defn):
     """What the app shows for one of your screeners: its rows, in words and in parts for editing."""
     def row(c, any_=False):
+        if "expr" in c:
+            return {"text": ("one of: " if any_ else "") + c["expr"], "any": any_, "raw": c}
         if "sequence" in c:
             return {"text": f"{E.describe(c['sequence'])} {c['direction']} {c['steps']} bars in a row", "any": any_, "raw": c}
         r = {"raw": c, "any": any_, "left": explain(c["field"]), "op": c["op"], "mult": c.get("mult")}
@@ -325,55 +332,9 @@ def restore(ids=None):
 
 
 # ------------------------------------------------------------------------------------------------ Chartink's scan clause
-class ChartinkError(ValueError):
-    pass
-
-
-WORD_TF = {"latest": "d", "daily": "d", "weekly": "w", "monthly": "mo", "hourly": "h1"}
-MINUTE_TF = {1: "m1", 3: "m3", 5: "m5", 10: "m10", 15: "m15", 30: "m30", 60: "h1"}
-FUNCS = [  # Chartink's words -> (our kind, how many numbers)
-    ("upper bollinger band", "bbu"), ("lower bollinger band", "bbl"), ("middle bollinger band", "bbm"), ("bollinger band middle", "bbm"),
-    ("adx di positive", "pdi"), ("adx di negative", "mdi"), ("macd line", "macd"), ("macd signal", "macds"), ("macd histogram", "macdh"),
-    ("slow stochastic %k", "stochk"), ("slow stochastic %d", "stochd"), ("fast stochastic %k", "fstochk"), ("williams %r", "willr"),
-    ("supertrend", "supertrend"), ("sma", "sma"), ("ema", "ema"), ("wma", "wma"), ("rsi", "rsi"), ("atr", "atr"), ("adx", "adx"),
-    ("cci", "cci"), ("mfi", "mfi"), ("max", "max"), ("min", "min"), ("obv", "obv"), ("roc", "roc"), ("rate of change", "roc"),
-    ("vwap", "vwap"), ("open", "open"), ("high", "high"), ("low", "low"), ("close", "close"), ("volume", "volume")]
-UNSUPPORTED = ("parabolic sar", "ichimoku", "heikin", "renko", "number of", "market cap", "pe ratio", "eps", "net profit", "sales",
-               "countstreak", "abs(", "signal line")
-CMP = [("crossed above", "crosses_above"), ("crossed below", "crosses_below"), ("greater than equal to", ">="), ("less than equal to", "<="),
-       ("greater than", ">"), ("less than", "<"), (">=", ">="), ("<=", "<="), (">", ">"), ("<", "<"), ("=", "==")]
-
-
-def _toks(text):
-    t = text.lower().replace("\n", " ")
-    t = re.sub(r"\{[^}]*\}", lambda m: f" {m.group(0).replace(' ', '_')} ", t)
-    out = re.findall(r"\{[^}]*\}|\[\s*-?\d+\s*\]|\d+\.\d+|\d+|>=|<=|[()<>=,*/+\-]|%[a-z]|[a-z%]+", t)
-    return [re.sub(r"\s+", "", x) if x.startswith("[") else x for x in out]
-
-
-class _P:
-    def __init__(self, toks):
-        self.t, self.i = toks, 0
-
-    def peek(self, k=0):
-        return self.t[self.i + k] if self.i + k < len(self.t) else None
-
-    def eat(self, v=None):
-        x = self.peek()
-        if x is None or (v is not None and x != v):
-            raise ChartinkError(f"expected '{v}' near '{' '.join(self.t[max(0, self.i - 3):self.i + 3])}'" if v else "the scan ends too early")
-        self.i += 1
-        return x
-
-    def phrase(self, words):
-        ws = words.split()
-        if [self.peek(k) for k in range(len(ws))] == ws:
-            self.i += len(ws)
-            return True
-        return False
-
-    def near(self):
-        return " ".join(self.t[max(0, self.i - 2):self.i + 4])
+# The whole language is read by ps/chartexpr.py. Here a clause becomes the screener's conditions: a simple one (an indicator
+# compared with a number or another) is an editable row; anything else is kept as written, {"expr": text}.
+FLIP = {">": "<", "<": ">", ">=": "<=", "<=": ">=", "==": "==", "crosses_above": "crosses_below", "crosses_below": "crosses_above"}
 
 
 def _brackets(text):
@@ -382,103 +343,89 @@ def _brackets(text):
         raise ChartinkError(f"a bracket is missing: the clause opens {a} and closes {b}. Copy the whole clause from Chartink")
 
 
-def parse_chartink(text):
-    """{"all": [...], "any": [...], "universe": ...} from a Chartink scan clause. Raises ChartinkError naming the part
-    it does not understand."""
-    if not isinstance(text, str) or not text.strip():
-        raise ChartinkError("paste a Chartink scan clause")
-    _brackets(text)
-    low = text.lower()
-    for w in UNSUPPORTED:
-        if w in low:
-            raise ChartinkError(f"'{w.strip('(')}' is not supported yet; remove that condition or build it with rows")
-    toks = _toks(text)
-    universe = None
-    seg = [x for x in toks if x.startswith("{")]
-    if seg:
-        universe = "nse_cash" if seg[0] == "{cash}" else "fno_stocks"
-    toks = [x for x in toks if not x.startswith("{")]
-    p = _P(toks)
+def _field(n):
+    """The builder's name ("d.sma_close_50[-1]") for a term it offers, else None."""
+    if n[0] != "term":
+        return None
+    _, tf, ago, kind, nums, source = n
+    if tf.startswith("x:") or ago > 500 or kind.startswith("math_") or kind in ("greatest", "least", "count", "countstreak", "change"):
+        return None
+
+    def name():
+        ints = [int(v) for v in nums]
+        if kind in ("open", "high", "low", "close", "volume", "vwap"):
+            return kind
+        if kind == "obv":
+            return "obv"
+        if source is not None:
+            if source[0] != "term" or source[1] != tf or source[2] != 0 or source[5] is not None:
+                return None
+            src = source[3]
+            if kind in ("sma", "ema", "wma") and src in I.SOURCES:
+                return I.param_name("volsma", ints[0]) if src == "volume" and kind == "sma" else I.param_name(kind, ints[0], src=src)
+            if kind == "rsi" and src == "close":
+                return I.param_name("rsi", ints[0])
+            if kind == "roc" and src == "close":
+                return I.param_name("roc", ints[0])
+            if kind in ("max", "min"):
+                key = {("max", "high"): "maxhigh", ("max", "close"): "maxclose", ("min", "low"): "minlow", ("min", "close"): "minclose"}.get((kind, src))
+                return I.param_name(key, ints[0]) if key else None
+            return None
+        if kind in ("atr", "adx", "pdi", "mdi", "cci", "mfi", "willr"):
+            return I.param_name(kind, ints[0])
+        if kind in ("macd", "macds", "macdh"):
+            fast, slow = sorted(ints[:2])
+            return I.param_name("macd", fast, slow) if kind == "macd" else I.param_name(kind, fast, slow, ints[2])
+        if kind in ("bbu", "bbl"):
+            return I.param_name(kind, ints[0], float(nums[1]))
+        if kind == "bbm":
+            return I.param_name("bbm", ints[0])
+        if kind == "supertrend":
+            return I.param_name("supertrend", ints[0], float(nums[1]))
+        if kind == "stochk":
+            return I.param_name("stochk", ints[0], ints[1])
+        if kind == "fstochk":
+            return I.param_name("stochk", ints[0], 1)
+        if kind == "stochd":
+            return I.param_name("stochd", ints[0], ints[1], ints[1])
+        return None
     try:
-        tree = _or(p)
-    except RecursionError:
-        raise ChartinkError("the scan has too many brackets inside each other") from None
-    if p.peek() is not None:
-        raise ChartinkError(f"could not read the scan from here: '{p.near()}'")
-    all_, any_ = [], []
-
-    def flat(node, out_and):
-        kind = node[0]
-        if kind == "cmp":
-            out_and.append(node[1])
-        elif kind == "and":
-            for x in node[1]:
-                flat(x, out_and)
-        elif kind == "or":
-            if any_:
-                raise ChartinkError("only one group of 'or' conditions is supported; build a second screener for the other group")
-            for x in node[1]:
-                if x[0] != "cmp":
-                    raise ChartinkError("inside an 'or' group each part must be a single comparison")
-                any_.append(x[1])
-    flat(tree, all_)
-    if len(any_) == 1:
-        all_.append(any_.pop())
-    if not all_ and not any_:
-        raise ChartinkError("no conditions found")
-    return {"all": all_, "any": any_, "universe": universe}
+        got = name()
+    except ValueError:
+        return None
+    return None if got is None else f"{tf}.{got}" + (f"[{-ago}]" if ago else "")
 
 
-def _or(p):
-    parts = [_and(p)]
-    while p.peek() == "or":
-        p.eat()
-        parts.append(_and(p))
-    return parts[0] if len(parts) == 1 else ("or", parts)
+def _side(n):
+    """(field name or number, multiplier) for one side of a row, else None."""
+    if n[0] == "num":
+        return float(n[1]), None
+    f = _field(n)
+    if f:
+        return f, None
+    if n[0] == "*" and n[1][0] == "num" or n[0] in ("*", "/") and n[2][0] == "num":
+        num, other = (n[1][1], n[2]) if n[1][0] == "num" else (n[2][1], n[1])
+        if num > 0:
+            got = _side(other)
+            if got and isinstance(got[0], str):
+                return got[0], (got[1] or 1.0) * (num if n[0] == "*" else 1 / num)
+    return None
 
 
-def _and(p):
-    parts = [_atom(p)]
-    while p.peek() == "and":
-        p.eat()
-        parts.append(_atom(p))
-    return parts[0] if len(parts) == 1 else ("and", parts)
-
-
-def _atom(p):
-    if p.peek() == "(":
-        # a bracket around conditions (not around a number or a function's settings)
-        save = p.i
-        p.eat("(")
-        try:
-            node = _or(p)
-            p.eat(")")
-            return node
-        except ChartinkError:
-            p.i = save
-    return ("cmp", _comparison(p))
-
-
-def _comparison(p):
-    lhs, lmult = _operand(p)
-    op = None
-    for words, key in CMP:
-        if p.phrase(words):
-            op = key
-            break
-    if op is None:
-        raise ChartinkError(f"expected a comparison (>, <, crossed above, ...) near '{p.near()}'")
-    rhs, rmult = _operand(p)
+def _row(n):
+    """The condition as a row of the builder, else None."""
+    if n[0] != "cmp" or n[1] == "!=":
+        return None
+    op, left, right = n[1], _side(n[2]), _side(n[3])
+    if left is None or right is None:
+        return None
+    (lhs, lm), (rhs, rm) = left, right
     if isinstance(lhs, float):
-        if isinstance(rhs, float):
-            raise ChartinkError("a condition compares two numbers")
-        flip = {">": "<", "<": ">", ">=": "<=", "<=": ">=", "==": "==", "crosses_above": "crosses_below", "crosses_below": "crosses_above"}
-        lhs, rhs, lmult, rmult, op = rhs, lhs, rmult, lmult, flip[op]
-    flip = {">": "<", "<": ">", ">=": "<=", "<=": ">=", "==": "==", "crosses_above": "crosses_below", "crosses_below": "crosses_above"}
-    if lmult and not rmult and isinstance(rhs, str):          # "1.5 x average < volume" reads better as "volume > 1.5 x average"
-        lhs, rhs, lmult, rmult, op = rhs, lhs, None, lmult, flip[op]
+        lhs, rhs, lm, rm, op = rhs, lhs, rm, lm, FLIP[op]
+    if lm and not rm and isinstance(rhs, str):                # "1.5 x average < volume" reads better as "volume > 1.5 x average"
+        lhs, rhs, lm, rm, op = rhs, lhs, None, lm, FLIP[op]
     cond = {"field": lhs, "op": op, "ref": rhs}
-    mult = (rmult or 1.0) / (lmult or 1.0)
+    mult = (rm or 1.0) / (lm or 1.0)
     if isinstance(rhs, float):
         cond["ref"] = round(rhs * mult, 10)
     elif abs(mult - 1) > 1e-12:
@@ -486,168 +433,67 @@ def _comparison(p):
     return cond
 
 
-def _number(p):
-    x = p.peek()
-    neg = False
-    if x == "-":
-        p.eat()
-        neg, x = True, p.peek()
-    if x is not None and re.fullmatch(r"\d+(?:\.\d+)?", x):
-        p.eat()
-        return -float(x) if neg else float(x)
-    if neg:
-        raise ChartinkError(f"expected a number after '-' near '{p.near()}'")
-    return None
+def parse_chartink(text):
+    """{"all": [...], "any": [...], "universe": ...} from a Chartink scan clause. Raises ChartinkError naming the part
+    it does not understand."""
+    if not isinstance(text, str) or not text.strip():
+        raise ChartinkError("paste a Chartink scan clause")
+    _brackets(text)
+    toks = X.tokens(text)
+    seg = [t for t, _, _ in toks if t.startswith("{")]
+    universe = ("nse_all" if re.sub(r"\s", "", seg[0]) == "{cash}" else "fno_stocks") if seg else None
+    p = X.Parser(text)
+    top, spans = [], []
 
+    def part():
+        """One condition of the top-level "and" chain, with the text it was written as."""
+        start = p.i
+        if p.peek() == "(":                                   # brackets round a whole group: its parts are top-level too
+            mark = len(top)
+            try:
+                p.eat()
+                chain()
+                p.eat(")")
+                if not p.after_value() and p.peek() != "or":
+                    return
+            except ChartinkError:
+                pass                                          # it was a bracket of a calculation
+            del top[mark:], spans[mark:]
+            p.i = start
+        node = p.one()
+        if p.peek() == "or":
+            alts = [node]
+            while p.peek() == "or":
+                p.eat()
+                alts.append(p.both())
+            node = ["or", *alts]
+        top.append(node)
+        spans.append(p.span(start))
 
-def _operand(p):
-    """(reference or number, multiplier or None)."""
-    n = _number(p)
-    if n is not None:
-        if p.peek() == "*":
+    def chain():
+        part()
+        while p.peek() == "and":
             p.eat()
-            ref, m = _term(p), None
-            return ref, n
-        if p.peek() in ("minute", "minutes") or p.peek() in ("day", "days", "week", "weeks", "month", "months", "candle", "candles"):
-            p.i -= 1          # "15 minute close" / "1 day ago close": the number belongs to the term
-            return _operand_term(p)
-        return n, None
-    return _operand_term(p)
-
-
-def _operand_term(p):
-    ref = _term(p)
-    mult = None
-    while p.peek() in ("*", "/"):
-        op = p.eat()
-        n = _number(p)
-        if n is None or n <= 0:
-            raise ChartinkError(f"after '{op}' put a positive number (arithmetic between indicators is not supported) near '{p.near()}'")
-        mult = (mult or 1.0) * (n if op == "*" else 1 / n)
-    if p.peek() in ("+", "-"):
-        raise ChartinkError(f"adding or subtracting inside a condition is not supported yet near '{p.near()}'")
-    return ref, mult
-
-
-def _term(p):
-    """[offset] [timeframe] base  ->  'tf.field[off]'."""
-    off, tf = 0, None
-    x = p.peek()
-    if x and x.startswith("["):
-        off = int(x.strip("[]"))
-        p.eat()
-        if off > 0:
-            raise ChartinkError("a screener can only look at the latest candle or earlier ones")
-    x = p.peek()
-    if x is not None and re.fullmatch(r"\d+", x) and p.peek(1) in ("day", "days", "week", "weeks", "month", "months", "candle", "candles"):
-        n = int(p.eat())
-        unit = p.eat()
-        if p.peek() != "ago":
-            raise ChartinkError(f"expected 'ago' near '{p.near()}'")
-        p.eat("ago")
-        off = -n
-        tf = {"day": "d", "days": "d", "week": "w", "weeks": "w", "month": "mo", "months": "mo"}.get(unit)
-    x = p.peek()
-    if x in WORD_TF:
-        p.eat()
-        tf = tf or WORD_TF[x]
-        if x == "latest" and tf is None:
-            tf = "d"
-    elif x is not None and re.fullmatch(r"\d+", x) and p.peek(1) in ("minute", "minutes", "hour", "hours"):
-        n = int(p.eat())
-        unit = p.eat()
-        mins = n * 60 if unit.startswith("hour") else n
-        if mins not in MINUTE_TF:
-            raise ChartinkError(f"{n} {unit} candles are not offered; use 5, 15 or 30 minute, 1 hour, daily, weekly or monthly")
-        tf = MINUTE_TF[mins]
-    tf = tf or "d"
-    field = _base(p, tf, off)
-    return f"{tf}.{field}" + (f"[{off}]" if off else "")
-
-
-def _args(p):
-    p.eat("(")
-    out = []
-    while p.peek() != ")":
-        n = _number(p)
-        if n is not None:
-            out.append(n)
-        else:
-            out.append(_term(p))
-        if p.peek() == ",":
-            p.eat()
-        elif p.peek() != ")":
-            raise ChartinkError(f"expected ',' or ')' near '{p.near()}'")
-    p.eat(")")
-    return out
-
-
-def _src_of(arg, tf, off, what):
-    if isinstance(arg, (int, float)):
-        raise ChartinkError(f"{what}: the first setting should be a price such as 'latest close'")
-    atf, field, aoff = E.parse(arg)
-    if field not in I.SOURCES:
-        raise ChartinkError(f"{what} of '{field}' is not supported; use open, high, low, close or volume")
-    if atf != tf or aoff != 0:
-        raise ChartinkError(f"{what}: the price inside must be on the same timeframe and candle as the average")
-    return field
-
-
-def _ints(args, n, what):
-    nums = [a for a in args if isinstance(a, float)]
-    if len(nums) != n:
-        raise ChartinkError(f"{what} needs {n} number{'s' if n > 1 else ''}")
-    return nums
-
-
-def _base(p, tf, off):
-    for words, kind in FUNCS:
-        if not p.phrase(words):
-            continue
-        what = words
-        if kind in ("open", "high", "low", "close", "volume", "vwap"):
-            return kind
-        if kind == "obv":
-            if p.peek() == "(":
-                _args(p)
-            return "obv"
-        args = _args(p)
-        if kind in ("sma", "ema", "wma"):
-            if len(args) != 2:
-                raise ChartinkError(f"{what}( price , length ) needs two settings")
-            src = _src_of(args[0], tf, off, what)
-            n = int(_ints(args[1:], 1, what)[0])
-            return I.param_name("volsma", n) if (src == "volume" and kind == "sma") else I.param_name(kind, n, src=src)
-        if kind in ("rsi", "atr", "adx", "pdi", "mdi", "cci", "mfi", "willr", "roc"):
-            return I.param_name(kind, int(_ints(args, 1, what)[0]))
-        if kind in ("macd", "macds", "macdh"):
-            nums = [int(v) for v in _ints(args, 3, what)]
-            fast, slow = min(nums[0], nums[1]), max(nums[0], nums[1])
-            return I.param_name("macd", fast, slow) if kind == "macd" else I.param_name(kind, fast, slow, nums[2])
-        if kind in ("bbu", "bbl"):
-            n, k = _ints(args, 2, what)
-            return I.param_name(kind, int(n), float(k))
-        if kind == "bbm":
-            nums = _ints(args, len([a for a in args if isinstance(a, float)]), what)
-            return I.param_name("bbm", int(nums[0]))
-        if kind == "supertrend":
-            n, k = _ints(args, 2, what)
-            return I.param_name("supertrend", int(n), float(k))
-        if kind in ("stochk", "fstochk"):
-            n, k = _ints(args, 2, what)
-            return I.param_name("stochk", int(n), 1 if kind == "fstochk" else int(k))
-        if kind == "stochd":
-            n, k = _ints(args, 2, what)
-            return I.param_name("stochd", int(n), int(k), int(k))
-        if kind in ("max", "min"):
-            if len(args) != 2 or not isinstance(args[0], float):
-                raise ChartinkError(f"{what}( bars , price ) needs a number of bars and a price")
-            src = _src_of(args[1], tf, off, what)
-            key = {("max", "high"): "maxhigh", ("max", "close"): "maxclose", ("min", "low"): "minlow", ("min", "close"): "minclose"}.get((kind, src))
-            if not key:
-                raise ChartinkError(f"{what} of '{src}' is not supported; use the highest high, highest close, lowest low or lowest close")
-            return I.param_name(key, int(args[0]))
-    raise ChartinkError(f"did not understand '{p.near()}'")
+            part()
+    try:
+        chain()
+    except RecursionError:
+        raise ChartinkError("the scan has too many brackets inside each other") from None
+    if p.peek() is not None:
+        raise ChartinkError(f"could not read the scan from here: '{p.near()}'")
+    all_, any_ = [], []
+    for node, text_ in zip(top, spans):
+        if node[0] == "or" and not any_:
+            rows = [_row(x) for x in node[1:]]
+            if all(rows):
+                any_.extend(rows)
+                continue
+        all_.append(_row(node) or {"expr": text_})
+    if len(any_) == 1:
+        all_.append(any_.pop())
+    if not all_ and not any_:
+        raise ChartinkError("no conditions found")
+    return {"all": all_, "any": any_, "universe": universe}
 
 
 def from_chartink(text, title=None, bias=None):
@@ -668,6 +514,20 @@ def preview(defn, limit=60, symbols=None, frames_fn=None):
     u = D.universe()
     syms = symbols if symbols is not None else D.members(u, defn["universe"])
     tfs = E.timeframes(defn)
+    note = None
+    if E.company_figures(defn) and frames_fn is None:
+        from . import fundamentals as FU
+        left = len(FU.stale(syms))
+        if left:
+            FU.in_background(syms)
+            note = (f"Company figures are still being fetched from NSE for {left} of {len(list(syms))} stocks (a few minutes the first time). "
+                    "Stocks without them are not listed yet: try again shortly.")
+    if frames_fn is None and symbols is None:
+        todo = D.extras_wanted(u, syms, tfs)
+        if todo:
+            D.extras_in_background(todo)
+            note = ((note + " ") if note else "") + (f"Prices of {len(todo)} stocks outside the Nifty 500 and F&O are still downloading (some minutes the first time, "
+                                                     "then a short top-up each time). Those not downloaded yet are not listed: try again shortly.")
     today = M.now_ist().date()
     from . import scanner as SC                          # the same candles as the scan: finished ones, unless early mode is on
     closed_by = None if SC.settings().get("early_forming") else SC._ist(M.now_ist()) - pd.Timedelta(seconds=SC.seal_grace())
@@ -689,5 +549,5 @@ def preview(defn, limit=60, symbols=None, frames_fn=None):
             hits.append({"symbol": sym, "close": None if close is None else round(close, 2),
                          "bar_time": str(base.index[-1]) if base is not None and len(base) else None,
                          "conditions": [{"text": c["text"], "ok": c["ok"]} for c in r["conditions"]]})
-    return {"matches": hits[:limit], "count": len(hits), "checked": checked, "missing": missing,
+    return {"note": note, "matches": hits[:limit], "count": len(hits), "checked": checked, "missing": missing,
             "scan": defn["scan"], "timeframe": defn["timeframe"], "rows": view(defn)["rows"]}
