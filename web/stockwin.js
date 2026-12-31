@@ -273,7 +273,7 @@ function pineDraw() {
     if (!r) continue;
     if (!r.ok) { errs.push(`${s ? s.name : "Indicator"}: ${r.error}`); continue; }
     const plots = r.plots.filter(p => !p.hidden).map(look);
-    KC.study("pine_" + id, pineLook(id, {title: s ? s.name : r.title, overlay: r.overlay, times: r.times, plots, hlines: r.hlines.map((h, n) => ({...h, k: "h" + n})), fills: (r.fills || []).map(f => ({...f, op: 100})), draw: r.drawings}));       // under the price: a panel of its own
+    KC.study("pine_" + id, pineLook(id, {title: s ? s.name : r.title, overlay: r.overlay, times: r.times, plots, hlines: r.hlines.map((h, n) => ({...h, k: "h" + n})), fills: (r.fills || []).map(f => ({...f, op: 100})), draw: r.drawings, candles: r.candles}));       // under the price: a panel of its own
     keep.add("pine_" + id); PINE.drawn += plots.length;
   }
   KC.studies("pine_").forEach(i => { if (!keep.has(i)) KC.unstudy(i); });
@@ -475,7 +475,7 @@ async function builtinEdit(rules) {
 }
 async function builtinShow(id) {
   TSTRAT = "custom:" + id; TEXIT = "";
-  if (baseKind(mineOf(TSTRAT)) === "intraday" && /^1(d|wk|mo)$/.test(MTF)) { MTF = "5m"; loadChart(); }      // it trades within the day
+  if (baseKind(mineOf(TSTRAT)) === "intraday" && tfDaily(MTF)) { MTF = "5m"; loadChart(); }      // it trades within the day
   await tload();
 }
 async function builtinSave(b, inputs) {
@@ -520,7 +520,7 @@ $("tstrat").onchange = e => {
   if (e.target.value === "new") { e.target.value = TSTRAT; return pineOpen(null, true); }
   if ((isMine(TSTRAT) || TSTRAT === AI_KEY) !== (isMine(e.target.value) || e.target.value === AI_KEY) || e.target.value !== TSTRAT) TEXIT = "";
   TSTRAT = e.target.value;
-  if ((TSTRAT === AI_KEY && MTF !== "5m") || (baseKind(mineOf(TSTRAT)) === "intraday" && /^1(d|wk|mo)$/.test(MTF))) { MTF = "5m"; loadChart(); } else tload();
+  if ((TSTRAT === AI_KEY && MTF !== "5m") || (baseKind(mineOf(TSTRAT)) === "intraday" && tfDaily(MTF))) { MTF = "5m"; loadChart(); } else tload();
 };
 const _tload = tload;
 tload = async function () {
@@ -652,7 +652,7 @@ const savedAt = c => c && c.updated ? new Date(c.updated).toLocaleString("en-IN"
 async function planLoad() {
   if (PLAN.sym === MSYM) return;
   if (PLAN.save) PLAN.save();                  // typed a moment ago for the last stock: kept under that one's name
-  PLAN.sym = MSYM; PLAN.calls = {}; PLAN.kind = /^1(d|wk|mo)$/.test(MTF) ? "eod" : "intraday";
+  PLAN.sym = MSYM; PLAN.calls = {}; PLAN.kind = tfDaily(MTF) ? "eod" : "intraday";
   planFill(null); $("psaved").textContent = "";
   const sym = MSYM, lock = on => { PLAN.shut = on; PBOXES.forEach(k => $(k).disabled = on); planTargets(); };
   lock(true);                                  // what is typed before the saved plan is here would replace it

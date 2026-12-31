@@ -1674,12 +1674,18 @@ class IIFL(Broker):
         from ps.feed import iifl as IF
         h = {"Authorization": f"Bearer {s['token']}"} if s else {}
         try:
-            return call(self.name, IF.BASE + path, h, body=body)
+            r = call(self.name, IF.BASE + path, h, body=body)
         except ValueError as e:
             why = IF.explain(403 if isinstance(e, Refused) else 0, str(e))
             if why:
                 raise Refused(why)
+            if s and "HTTP 400" in str(e):                 # a question it does not understand is no reason to ask for the login again
+                raise ValueError(f"IIFL did not understand the app's question ({path.rsplit('/', 1)[-1]}, HTTP 400).")
             raise
+        bad = isinstance(r, dict) and str(r.get("status") or r.get("stat") or "ok").lower() not in ("ok", "success", "true")
+        if s and bad and not r.get("result"):              # refused inside an answer that says HTTP 200
+            raise ValueError(IF.explain(403, r) or f"{self.name}: {_message(json.dumps(r)) or 'no prices in its answer'}")
+        return r
 
     def exchange(self, k, q):
         from ps.feed import iifl as IF
@@ -1711,21 +1717,17 @@ class IIFL(Broker):
         f = DIR / "iifl_contracts.json"
         try:
             d = json.loads(f.read_text(encoding="utf-8"))
-            if d.get("day") == today:
+            if d.get("day") == today and d.get("v") == 2:
                 self._contracts.update(day=today, map=d["map"])
                 return d["map"]
         except Exception:
             pass
         m = IF.parse_contracts(self._text(IF.BASE + "/contractfiles/NSEEQ.csv", s))
         idx = IF.parse_contracts(self._text(IF.BASE + "/contractfiles/INDICES.csv", s), segment="indices")
-        m.update({k: v for k, v in idx.items() if k in ("NIFTY 50", "NIFTY BANK")})
-        if "NIFTY 50" in m:
-            m["NIFTY"] = m["NIFTY 50"]
-        if "NIFTY BANK" in m:
-            m["BANKNIFTY"] = m["NIFTY BANK"]
+        m.update({ours: idx[theirs] for ours, theirs in IF.INDEX_NAMES.items() if theirs in idx})
         if m:
             DIR.mkdir(parents=True, exist_ok=True)
-            f.write_text(json.dumps({"day": today, "map": m}), encoding="utf-8")
+            f.write_text(json.dumps({"day": today, "map": m, "v": 2}), encoding="utf-8")
             self._contracts.update(day=today, map=m)
         return m
 
@@ -1734,11 +1736,14 @@ class IIFL(Broker):
         return {s: m[s] for s in list(INDICES) + list(symbols) if s in m}
 
     def sweep(self, k, s, w, memo):
+        from ps.feed import iifl as IF
         back = {v: x for x, v in w.items()}
         for part in chunks(w.values(), 50):
-            r = self._post("/marketdata/marketquotes", {"instruments": [{"exchange": "NSEEQ", "instrumentId": str(i)} for i in part]}, s)
+            r = self._post("/marketdata/marketquotes", IF.quotes_body(part), s)
             out = []
-            for x in (r.get("result") or r.get("data") or []) if isinstance(r, dict) else []:
+            for x in IF.rows(r):
+                if not isinstance(x, dict):
+                    continue
                 iid = str(x.get("instrumentId") or x.get("instrument_id") or "")
                 if iid in back and num(x.get("ltp")):
                     out.append((back[iid], {"ltp": num(x.get("ltp")), "open": num(x.get("open")), "high": num(x.get("high")),
@@ -1752,18 +1757,7 @@ class IIFL(Broker):
         d0 = _dt.datetime.utcfromtimestamp(start + 19800).date()
         d1 = _dt.datetime.utcfromtimestamp(end + 19800).date()
         r = self._post("/marketdata/historicaldata", IF.history_body(name, tf, d0, d1), s)
-        rows = (r.get("result") or r.get("data") or []) if isinstance(r, dict) else []
-        if isinstance(rows, dict):
-            rows = rows.get("candles") or []
-        out = []
-        for x in rows:
-            if isinstance(x, (list, tuple)) and len(x) >= 6:
-                out.append([iso_epoch(x[0]) if isinstance(x[0], str) else int(x[0]), num(x[1]), num(x[2]), num(x[3]), num(x[4]), num(x[5]) or 0])
-            elif isinstance(x, dict):
-                t = x.get("time") or x.get("timestamp") or x.get("date")
-                out.append([iso_epoch(t) if isinstance(t, str) else int(t), num(x.get("open")), num(x.get("high")), num(x.get("low")),
-                            num(x.get("close")), num(x.get("volume")) or 0])
-        return [r for r in out if r[0] and start <= r[0] <= end]
+        return [c for c in (IF.candle(x, iso_epoch) for x in IF.rows(r)) if c and start <= c[0] <= end]
 
     def history_budget(self):
         return (240, 50000)

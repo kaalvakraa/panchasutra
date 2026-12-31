@@ -76,7 +76,7 @@ const KC = (() => {
   let shown = "";
   function load(sym, tf, candles) {
     bars = candles.map(bar); at.clear(); candles.forEach(c => at.set(c.time, c)); PAINT.clear();
-    const [t, span] = PERIOD[tf] || PERIOD["1d"], key = sym + "|" + tf;
+    const typed = /^(\d+)(m|d|wk|mo)$/.exec(tf), [t, span] = PERIOD[tf] || (typed ? [{m: "minute", d: "day", wk: "week", mo: "month"}[typed[2]], +typed[1]] : PERIOD["1d"]), key = sym + "|" + tf;
     if (key === shown) { chart.resetData(); return; }
     shown = key;
     chart.setSymbol({ticker: sym, pricePrecision: 2, volumePrecision: 0});
@@ -189,7 +189,19 @@ const KC = (() => {
       }
       if (now) ctx.stroke();
     });
-    if (d.draw) { ctx.globalAlpha = 1; sketch(ctx, d, X, Y, b); }
+    ctx.globalAlpha = 1; ctx.setLineDash([]);
+    (d.candles || []).forEach(c => {                                  // plotcandle() and plotbar()
+      for (let i = a; i < Math.min(z, size); i++) {
+        const j = bars[i] && d.where.get(bars[i].timestamp), q = j != null && c.data[j]; if (!q) continue;
+        const [o, h, l, cl, body, wick, edge] = q, xx = X(i), w = Math.max(1, half * .8);
+        ctx.strokeStyle = c.kind === "bar" ? body : wick; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(xx, Y(h)); ctx.lineTo(xx, Y(l));
+        if (c.kind === "bar") { ctx.moveTo(xx - w, Y(o)); ctx.lineTo(xx, Y(o)); ctx.moveTo(xx, Y(cl)); ctx.lineTo(xx + w, Y(cl)); ctx.stroke(); continue; }
+        ctx.stroke();
+        const top = Math.min(Y(o), Y(cl)), tall = Math.max(1, Math.abs(Y(o) - Y(cl)));
+        ctx.fillStyle = body; ctx.fillRect(xx - w, top, w * 2, tall); ctx.strokeStyle = edge; ctx.strokeRect(xx - w, top, w * 2, tall);
+      }
+    });
+    if (d.draw) sketch(ctx, d, X, Y, b);
     ctx.restore();
     return true;
   }
@@ -311,7 +323,11 @@ const KC = (() => {
       if (d.compute) { const r = d.compute(list); d.vals = d.plots.map(p => r[p.k] || []); d.pick = d.plots.map(p => r[p.k + "#"] || null); }
       else { d.vals = d.plots.map(p => list.map(k => { const i = d.where.get(k.timestamp); return i == null ? null : p.data[i]; })); }
       const fixed = {}; d.hlines.forEach((h, n) => { if (h.on !== false) fixed["h" + n] = h.price; });
-      return list.map((_, i) => { const o = {...fixed}; if (!d.hidden) d.plots.forEach((p, n) => { const v = d.vals[n][i]; if (p.on !== false && v != null) o["p" + n] = v; }); return o; });
+      return list.map((bar, i) => {
+        const o = {...fixed}; if (!d.hidden) d.plots.forEach((p, n) => { const v = d.vals[n][i]; if (p.on !== false && v != null) o["p" + n] = v; });
+        if (!d.hidden && d.candles) { const j = d.where.get(bar.timestamp); d.candles.forEach(c => { const q = j != null && c.data[j]; if (q) { o.ch = o.ch == null ? q[1] : Math.max(o.ch, q[1]); o.cl = o.cl == null ? q[2] : Math.min(o.cl, q[2]); } }); }
+        return o;
+      });
     },
     draw: drawStudy,
     createTooltipDataSource: ({indicator: ind, crosshair: c}) => {
@@ -331,7 +347,7 @@ const KC = (() => {
     if (d.plots.some(p => p.colors) && d.times) { const w = d.where, all = bars.map(k => w.get(k.timestamp)); d.plots.forEach(p => { if (p.colors) { const own = p.colors; p.colors = all.map(i => i == null ? null : own[i]); } }); }
     (d.fills || []).filter(f => f.colors).forEach(f => { const own = f.colors; f.colors = bars.map(k => { const i = d.where.get(k.timestamp); return i == null ? null : own[i]; }); });
     const shown = d.plots.map((p, n) => [p, n]).filter(([p]) => p.on !== false && !d.hidden), lines = d.hlines.map((h, n) => [h, n]).filter(([h]) => h.on !== false);
-    const figures = [...shown.map(([p, n]) => ({key: "p" + n, type: "line", styles: ({data} = {}) => ({color: plotColour(d, p, n, Math.max(0, d.vals[n].length - 1))})})), ...lines.map(([, n]) => ({key: "h" + n}))];       // these keys set the scale
+    const figures = [...shown.map(([p, n]) => ({key: "p" + n, type: "line", styles: ({data} = {}) => ({color: plotColour(d, p, n, Math.max(0, d.vals[n].length - 1))})})), ...lines.map(([, n]) => ({key: "h" + n})), ...(d.candles && d.candles.length ? [{key: "ch"}, {key: "cl"}] : [])];       // these keys set the scale
     const own = "pane_" + id, pane = paneOf(id), want = d.overlay ? MAIN : own;
     STUDY.set(id, d);
     const ind = {name: "PS_STUDY", id, shortName: d.title, figures, extendData: ++turn, precision: d.precision ?? 2, shouldFormatBigNumber: !!d.big,

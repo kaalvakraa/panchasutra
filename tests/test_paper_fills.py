@@ -39,6 +39,7 @@ def book(monkeypatch, tmp_path):
     monkeypatch.setattr(M, "is_open", lambda: True)
     monkeypatch.setattr(M, "holidays", lambda: set())
     monkeypatch.setattr(M, "now_ist", lambda: DAY)
+    monkeypatch.setattr(P, "_now", DAY.timestamp)          # run before 09:15, the real clock would call every check an early one
     P.set_settings({"costs": False, "slippage": "off"})
     return quotes
 

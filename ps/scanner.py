@@ -33,7 +33,7 @@ DEFAULTS = {"apply_fixes": False, "disabled": [], "removed": [], "free_intraday_
             "stream_all_brokers": True, "feed_apart_pct": 0.5, "market_sizing": True, "shap_expand_auc": 0.55,
             "tray_until_eod": True, "tray_notice_seen": False, "min_daily_bars": 200,
             "performance": "balanced", "perf_auto": True, "perf_battery_light": True,
-            "intraday_on": True, "intraday_auto_on": False, "intraday_off_day": None, "intraday_every": 5, "tf_override": {},
+            "scan_index_intraday": "", "scan_index_eod": "", "intraday_on": True, "intraday_auto_on": False, "intraday_off_day": None, "intraday_every": 5, "tf_override": {},
             "notify_on": True, "notify_filters": [], "notify_side": "both", "notify_min_families": 0, "notify_sound": True,
             "notify_skip_suspect": True, "notify_mute_day": None}
 EVERY = (1, 3, 5, 10, 15, 30, 60)            # minutes between intraday scans (Settings > Scans)
@@ -197,7 +197,12 @@ class NoPrices(NotOutYet):
     """Nothing to scan: a first start without internet, say. Never saved as a scan that found nothing."""
 
 
-def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, symbols=None, need_today=False, now=None):
+def tag(kind, index=""):
+    """How a scan is filed: an index's scans are kept apart from the scans of all stocks, which the rest of the app reads."""
+    return f"{kind}@{index}" if index else kind
+
+
+def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, symbols=None, need_today=False, now=None, index="", members=None):
     """Run one scan. frames_fn(sym, tfs) -> {tf: indicator table}; defaults to the stored and live bars.
     need_today (end of day): refuse to save a scan while fewer than eod_fresh_pct percent of the stocks have a
     daily bar for today, so the scheduler tries again later instead of filing yesterday's prices as today's."""
@@ -227,12 +232,12 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
             return D.frames(sym, tfs, live_1m=LIVE.bars_1m(sym, final_only=True), today=today, closed_by=closed_by, last_day=last_day)
     by_sym = {}
     for f in fl:
-        for s in D.members(u, f["universe"]):
+        for s in (members if index else D.members(u, f["universe"])):     # a chosen index: every screener looks at its stocks
             by_sym.setdefault(s, []).append(f)
     if symbols is not None:
         by_sym = {s: v for s, v in by_sym.items() if s in symbols}
     if not fl and save:
-        return _scan_nothing(kind, started, today, source, need_today, frames_fn, u, real)
+        return _scan_nothing(kind, started, today, source, need_today, frames_fn, u, real, index)
     hits, stats, fresh, missing, short = [], [], 0, [], []
     min_bars = int(cfg.get("min_daily_bars", MIN_DAILY_BARS)) if real else 0
     session = today if (kind != "eod" or need_today) else None
@@ -329,7 +334,7 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
     missing.sort()
     if not save:
         return {"hits": hits, "stats": stats, "held": held, "missing": missing, "session": str(session) if session else None}
-    prev = S.first_seen_today(kind, str(day)[:10])
+    prev = S.first_seen_today(tag(kind, index), str(day)[:10])
     seen_now = M.now_ist().isoformat(timespec="seconds")
     for h in hits:
         key = (h["filter_id"], h["symbol"])
@@ -369,9 +374,11 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
                     h["details"]["plan"] = plans[k]
         except Exception:
             plans = {}
-    sid = S.save_scan(kind, started, as_of, source, hits, stats, note=note, missing=missing)
+    sid = S.save_scan(tag(kind, index), started, as_of, source, hits, stats, note=note, missing=missing)
     from . import events as EV
-    EV.publish("scan_done", {"scan": kind, "id": sid, "hits": len(hits), "new": sum(1 for h in hits if h.get("is_new"))})
+    EV.publish("scan_done", {"scan": kind, "id": sid, "hits": len(hits), "new": sum(1 for h in hits if h.get("is_new")), **({"index": index} if index else {})})
+    if index:                          # the signal ledger keeps the record of the scans of all stocks only
+        return {"id": sid, "hits": len(hits), "symbols": len(stats), "held": len(held), "missing": len(missing), "seconds": round(time.time() - started, 1)}
     try:                               # the signal ledger: every signal, traded or not, for the filters' real record
         from . import ledger as LED
         from . import paper as PAPER
@@ -392,13 +399,13 @@ NO_FILTERS = {"eod": "every end-of-day screener is switched off or removed, so t
               "intraday": "every intraday screener is switched off or removed, so there was nothing to look for"}
 
 
-def _scan_nothing(kind, started, today, source, need_today, frames_fn, u, real):
+def _scan_nothing(kind, started, today, source, need_today, frames_fn, u, real, index=""):
     """A scan without one screener to run: kept, empty and saying why. The evening's other work (your setups, the email)
     goes by the day's scan, and an empty list must not look like a computer without prices."""
     if real and not D.have_any(u):
         raise NoPrices("There are no stock prices on this computer yet. Is the internet connected? The download is tried again by itself.")
     day = today if need_today or kind != "eod" else _session_day(frames_fn, D.members(u, "nse_cash"), today)
-    sid = S.save_scan(kind, started, M.now_ist().isoformat(timespec="seconds") if kind == "intraday" else str(day)[:10], source, [], [], note=NO_FILTERS[kind])
+    sid = S.save_scan(tag(kind, index), started, M.now_ist().isoformat(timespec="seconds") if kind == "intraday" else str(day)[:10], source, [], [], note=NO_FILTERS[kind])
     from . import events as EV
     EV.publish("scan_done", {"scan": kind, "id": sid, "hits": 0, "new": 0})
     return {"id": sid, "hits": 0, "symbols": 0, "held": 0, "missing": 0, "seconds": round(time.time() - started, 1)}
@@ -505,13 +512,49 @@ def _f(x):
 EOD_WAIT = {"day": None, "missing": [], "have": 0, "total": 0}   # the last end-of-day attempt that found too few closes
 
 
-def run_quiet(kind, log=print, refresh=True):
+def run_quiet(kind, log=print, refresh=True, index=None):
     """run_now for a background thread: a failure is logged and shown on the status line, not raised."""
     try:
-        return run_now(kind, log=log, refresh=refresh)
+        return run_index(kind, index, log=log, refresh=refresh) if index else run_now(kind, log=log, refresh=refresh)
     except Exception as e:
         log(f"panchasutra: {kind} scan failed: {e}")
         return {"error": str(e)[:200]}
+
+
+def _index_scan(kind, index, log, refresh, fresh=()):
+    """The scan of one index's stocks, outside ones included: prices for those the app does not keep are fetched first."""
+    from . import indices as IX
+    from . import live as LIVE
+    syms = IX.members(index)
+    u = D.universe()
+    live = kind == "intraday" and LIVE.active()
+    if refresh:
+        D.bootstrap({"fno": syms, "cash": syms}, log=log, label=f"Downloading price history for {index}")          # only what is missing
+        have = set(fresh) | (set(u["cash"]) if live else set())          # just refreshed, or fed by the broker
+        need = [s for s in syms if s not in have]
+        if need and kind == "intraday":
+            D.refresh_today_free(need, log=log)
+        elif need:
+            D.refresh_eod({"fno": need, "cash": need}, log=log)
+    return scan(kind, source=LIVE.describe() if kind == "intraday" else "daily bars", index=index, members=syms)
+
+
+def run_index(kind, index, log=print, refresh=True):
+    """"Run now" with an index chosen. One scan of each kind at a time, as ever."""
+    with _RUN_LOCK:
+        if RUNNING[kind]:
+            return {"busy": True}
+        RUNNING[kind] = True
+    try:
+        res = _index_scan(kind, index, log, refresh)
+        log(f"panchasutra: {kind} scan of {index} done: {res}")
+        ERRORS[kind] = None
+        return res
+    except Exception as e:
+        ERRORS[kind] = str(e)[:200]
+        raise
+    finally:
+        RUNNING[kind] = False
 
 
 def run_now(kind, log=print, refresh=True, session=None):
@@ -577,6 +620,13 @@ def run_now(kind, log=print, refresh=True, session=None):
                     AI.train_in_background(log=log)
             except Exception as e:
                 log(f"panchasutra: AI intraday: {e}")
+        chosen = settings().get(f"scan_index_{kind}")
+        if chosen and session is None:                        # the chosen index is kept up to date beside the scan of all stocks
+            try:
+                done = () if not refresh else u["cash"] if kind == "eod" or live else D.members(u, settings()["free_intraday_universe"])
+                _index_scan(kind, chosen, log, refresh=refresh, fresh=done)
+            except Exception as e:
+                log(f"panchasutra: {kind} scan of {chosen} failed: {e}")
         ERRORS[kind] = None
         return res
     except Exception as e:

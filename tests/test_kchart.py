@@ -146,7 +146,7 @@ const jpost = async (path, body, last) => { sent.push([body.symbol, body.kind, b
 const addEventListener = (t, f) => { left[t] = f; }, KC = {ready: false}, CV = x => x;
 let MSYM = "A", DRAWN = null, TR = null;
 const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
-eval(cut("const num = ", "const money") + cut("let PLAN = ", '$("pfill").onclick') + ";(" + async function () {
+eval(cut("const num = ", "const money") + "const tfDaily = tf => /^\\d+(d|wk|mo)$/.test(tf);" + cut("let PLAN = ", '$("pfill").onclick') + ";(" + async function () {
   const wait = ms => new Promise(r => setTimeout(r, ms)), type = (id, v) => { $(id).value = v; $(id).on.input(); };
   await planLoad();
   type("pnote", "an idea about A"); type("pbuy", "1,235.50");
@@ -193,7 +193,7 @@ const addEventListener = () => {}, CV = x => x, toolbar = () => {}, toast = t =>
 const KC = {ready: false, onDraw: f => { drew = f; }, drawLoad: i => loaded.push(...i)}, setTimeout = (f, ms) => globalThis.setTimeout(f, ms / 20);
 let MSYM = "A", TR = null, DSAVE = 0, DRAWN = null, DRAWN_OK = null;
 const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
-eval(cut("const num = ", "const money") + cut("KC.onDraw(", "const candlesForRun") + cut("let PLAN = ", '$("pfill").onclick') + ";(" + async function () {
+eval(cut("const num = ", "const money") + "const tfDaily = tf => /^\\d+(d|wk|mo)$/.test(tf);" + cut("KC.onDraw(", "const candlesForRun") + cut("let PLAN = ", '$("pfill").onclick') + ";(" + async function () {
   const wait = ms => new Promise(r => globalThis.setTimeout(r, ms));
   planLoad(); drawingsLoad("A"); await wait(60);
   const shut = $("pnote").disabled; drew(["new"]); await wait(60);
@@ -214,7 +214,7 @@ def test_saved_notes_and_drawings_are_never_replaced_before_they_were_read():
 
 
 LIVE = r"""
-const fs = require("fs"), src = fs.readFileSync(process.argv[1], "utf8").replace(/\r/g, ""), at = src.indexOf("async function liveCandle"), code = src.slice(at, src.indexOf("\n}\n", at) + 2);
+const fs = require("fs"), src = fs.readFileSync(process.argv[1], "utf8").replace(/\r/g, ""), at = src.indexOf("async function liveCandle"), frames = src.slice(src.indexOf("const TFB = "), src.indexOf("function tfButtons")), code = frames + src.slice(at, src.indexOf("\n}\n", at) + 2);
 let drawn = 0; const window = {}, KC = {update() { drawn++; }}; let MD, MSYM = "A", MTF, shown = [];
 const price = p => shown.push(p), t = s => Date.parse(s + "+05:30") / 1000, ist = s => new Date((s + 19800) * 1000).toISOString().slice(0, 16);
 eval(code + ";(" + async function () {

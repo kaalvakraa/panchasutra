@@ -392,7 +392,7 @@ def chart(sym, tf="5m"):
     from ps.feed import chartdata as CD
     df, src = CD.candles(sym, tf, yahoo=yahoo)      # the broker's history and ticks when connected; Yahoo otherwise
     daily = None
-    if tf in TF.INTRADAY:
+    if TF.kind(tf) == "intraday":
         try:
             daily = daily_bars(y)
         except Exception:

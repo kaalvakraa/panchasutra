@@ -22,8 +22,9 @@ def test_checksum_is_sha256_of_client_id_auth_code_and_secret():
 
 def test_login_url_carries_app_key_redirect_and_state():
     u = IF.login_url("KEY1", "http://127.0.0.1:8810/broker/iifl/callback", "st4te")
-    assert u.startswith("https://markets.iiflcapital.com/?v=1&appkey=KEY1&redirecturl=http%3A%2F%2F127.0.0.1%3A8810")
-    assert "state=st4te" in u
+    assert u.startswith("https://markets.iiflcapital.com/?v=1&appkey=KEY1&redirecturl=http://127.0.0.1:8810/broker/iifl/callback&state=")      # plain: IIFL does not decode it
+    assert u.endswith("&state=st4te")
+    assert "redirecturl=https://a.in/x?b=1%26c=2%23d&state" in IF.login_url("K", "https://a.in/x?b=1&c=2#d", "s")
 
 
 def jwt(claims):
@@ -98,7 +99,7 @@ def test_topics_and_history_body():
 
 def test_static_ip_rejection_is_explained_plainly():
     msg = IF.explain(403, '{"message": "Request not allowed from this IP"}')
-    assert msg == IF.STATIC_IP_MESSAGE and "static" in msg and "changes" in msg
+    assert msg == IF.STATIC_IP_MESSAGE and "static" in msg and len(msg) <= 200
     assert IF.explain(400, "Your account is on XTS") == IF.XTS_MESSAGE
     assert IF.explain(400, "bad symbol") is None
 
@@ -226,3 +227,30 @@ def test_iifl_card_shows_stream_history_and_untested():
     assert c["redirect"].endswith("/broker/iifl/callback")
     assert [f["key"] for f in c["fields"]] == ["app_key", "app_secret"]
     assert c["fields"][1]["secret"] is True                  # the App Secret is kept with Windows DPAPI like other keys
+
+
+def test_the_public_ip_question_is_a_whole_request(monkeypatch):
+    """An address without a path was asked for as "GET ?format=json", which every server refuses."""
+    import sm.market as MK
+    asked = []
+
+    class Conn:
+        timeout = sock = None
+
+        def __init__(self, host, **k):
+            asked.append(host)
+
+        def request(self, method, path, headers=None):
+            asked.append(path)
+            raise OSError("no network in tests")
+
+        def close(self):
+            pass
+    monkeypatch.setattr(MK.http.client, "HTTPSConnection", Conn)
+    monkeypatch.setattr(MK.urllib.request, "getproxies", lambda: {})
+    monkeypatch.setattr(MK, "_POOL", type("P", (), {})())
+    for url in (IF.PUBLIC_IP_SERVICE, "https://api.ipify.org?format=json"):
+        asked.clear()
+        with pytest.raises(Exception):
+            MK.get(url, 1)
+        assert asked[:2] == ["api.ipify.org", "/?format=json"]

@@ -9,7 +9,14 @@ $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F0C3B2E-6A4D
 $silent = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-'
 Remove-Item Env:PANCHASUTRA_DATA -ErrorAction SilentlyContinue
 
-function Step($t) { Write-Host "== $t" }
+$script:step = 'start'
+function Step($t) { $script:step = $t; Write-Host "== $t" }
+# what went wrong, where the run's page shows it without the log
+trap {
+  $log = (Get-Content "$data\engine.log" -ErrorAction SilentlyContinue | Select-Object -Last 6) -join ' | '
+  Write-Host "::error title=Install test: $($script:step)::$($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber)). Engine log: $log"
+  exit 1
+}
 function Install($exe) {
   $p = Start-Process -FilePath (Resolve-Path $exe) -ArgumentList $silent -Wait -PassThru
   if ($p.ExitCode -ne 0) { throw "setup $exe exited with $($p.ExitCode)" }
@@ -63,20 +70,22 @@ if ($s.eod_time -ne '16:20') { throw 'the update lost your settings' }
 $p = StartApp
 "updated to $v; settings kept; the updated app starts"
 
-Step 'Close the window, as a user does'
+foreach ($n in 1..3) {                                      # three times: a fault while closing does not come every time
+Step "Close the window, as a user does ($n of 3)"
 $null = $p.Handle                                          # keeps the exit code readable
 $apiKey = (Get-Content "$data\engine.json" | ConvertFrom-Json).token
 Invoke-RestMethod http://127.0.0.1:8810/api/ps/settings -Method Post -ContentType 'application/json' -Headers @{ 'X-Requested-With' = 'marketlab'; 'X-Panchasutra-Token' = $apiKey } -Body '{"tray_until_eod": false}' | Out-Null
 Start-Sleep 12                                             # the app reads its settings, and its window is up
 $t = Get-Date
 if (-not $p.CloseMainWindow()) { throw 'the app has no window to close' }
-if (-not $p.WaitForExit(15000)) { throw 'the app was still there 15 seconds after its window was closed' }
+if (-not $p.WaitForExit(15000)) { $p.Refresh(); throw "the app was still there 15 seconds after its window was closed (window handle $($p.MainWindowHandle), title '$($p.MainWindowTitle)', responding $($p.Responding))" }
 $took = [int]((Get-Date) - $t).TotalMilliseconds
 if ($p.ExitCode -ne 0) { throw "the app crashed while closing: exit code 0x$('{0:X8}' -f $p.ExitCode)" }
 for ($i = 0; $i -lt 15 -and (EngineUp); $i++) { Start-Sleep 1 }
 if (EngineUp) { throw 'the engine kept running after the window was closed' }
 "closed in $took ms with exit code 0"
 $p = StartApp
+}
 
 Step 'Uninstall while the app is running'
 $p = Start-Process -FilePath "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
