@@ -34,7 +34,7 @@ Panchasutra checks NSE stocks against the 28 "panchasutra" screeners from Charti
 - **Signal ledger**: every signal is logged whether or not you trade it, and its outcome is worked out from the
   stored prices, so each filter shows its real record (see "Signal ledger" below).
 - **Stock window:** click any stock the screeners found (or one of the Top 10) to open its chart, as in Market Lab:
-  every timeframe from 1 minute to 1 month, the smart-money layers, the trade systems, an **AI intraday**
+  every timeframe from 1 minute to 1 month (or one you type, such as 7m, 3h or 2D), the smart-money layers, the trade systems, an **AI intraday**
   suggestion, your own **Pine Script** indicators and trade setups, your trade plan and notes with **Export PDF**, and the research
   note (see "The stock window" below).
 - **Your own screeners:** build one with rows, or paste a Chartink scan clause, try it on today's prices, and save
@@ -259,6 +259,10 @@ the app: Market Lab's own window (`web/stock.html`, the same page in a browser).
   risk and reward, and your commentary, nothing else, saved to Documents/Panchasutra and opened. The pages are
   drawn by the window itself, so any language your computer shows (Hindi, the rupee sign) comes out as you typed
   it; the text in the PDF is part of the page picture.
+
+### Nifty index on Intraday and End of day
+Both screens have a list of 75 of NSE's indices beside Run now. Choosing one runs the screeners on its stocks (its own scan and
+history); **All stocks** is the usual scan, which the Top 10, alerts and the evening email keep reading.
 
 ### Pine Script indicators
 The app runs many **Pine Script version 5** scripts (Pine Script and TradingView are trademarks of TradingView, Inc.; this app is independent of them). They are run by the engine's own

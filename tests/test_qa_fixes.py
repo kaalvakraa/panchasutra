@@ -518,7 +518,7 @@ def test_numbers_and_texts_cannot_grow_until_the_app_freezes(body):
 def test_words_in_a_title_are_not_code():
     assert P.check('//@version=5\nindicator("Supertrend strategy (ATR)")\nplot(close)') == []
     assert P.check('//@version=5\nindicator("x")\na = input.bool(true, "switch to line.new")\nplot(close)') == []
-    assert P.check('//@version=5\nindicator("x")\nrequest.financial(1, 2, 3)\nplot(close)')
+    assert P.check('//@version=5\nindicator("x")\nimport a/b/1 as z\nplot(close)')
     assert P.check('//@version=5\nindicator("x")\nplot(' + "(" * 3000 + "1" + ")" * 3000 + ")") == ["the script is nested too deeply"]
 
 

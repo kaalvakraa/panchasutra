@@ -26,6 +26,13 @@
 - **Pine Script version 6 scripts of nearly any kind can be saved and drawn:** `switch`, arrays, maps, matrices, types, methods and enums,
   functions with default values, `for ... in`, lines, labels, boxes, tables, fills, `request.security`, and many more `str.*`, time and
   `ta.*` functions. A script asked for on another timeframe never shows a price that was not known yet.
+- **Any time frame on any chart:** type it in the box beside the time-frame buttons (7m, 45m, 3h, 2D, 3W, 6M), or just type a number
+  on the chart. Minute candles start again at 09:15 each day. The last few typed ones stay as buttons.
+- **Pick a Nifty index on Intraday and End of day:** 75 of NSE's indices. The screeners then look at that index's stocks, outside the
+  usual list too, with their own scan history. All stocks works as before.
+- **Pine Script, closer to TradingView:** every built-in of versions 5 and 6 is known (strategy trade lists, matrix algebra, candle plots,
+  Heikin Ashi, smaller candles, time zones by name, every kind of input). What has no data here (company results, dividends) gives na and
+  says so.
 - **Sector Map over any period:** a list of Today, 1 week and 1 to 60 months. The view inside a sector and of one stock now follow
   it too (they always showed today). Prices from before a split are put on today's scale; a stock split into separate companies is
   left out of a period that crosses that day; a sector without old index prices is measured by its stocks, and says so.

@@ -4,7 +4,7 @@
 "use strict";
 const SOURCE_NAMES = {open: "Open", high: "High", low: "Low", close: "Close", hl2: "HL2 (high + low) / 2", hlc3: "HLC3", ohlc4: "OHLC4", hlcc4: "HLCC4", volume: "Volume"};
 const SPANS = [["minutes", "Minutes"], ["hours", "Hours"], ["days", "Days"], ["weeks", "Weeks"], ["months", "Months"]];
-const spanOf = tf => tf === "1wk" ? "weeks" : tf === "1mo" ? "months" : tf === "1d" ? "days" : /^(60m|\dh)$/.test(tf) ? "hours" : "minutes";
+const spanOf = tf => tf === "1wk" || /^\d+wk$/.test(tf) ? "weeks" : /^\d+mo$/.test(tf) ? "months" : /^\d+d$/.test(tf) ? "days" : /^(60m|\d+h)$/.test(tf) ? "hours" : "minutes";
 const PLOT_TYPES = [["line", "Line"], ["stepline", "Step line"], ["area", "Area"], ["columns", "Columns"], ["histogram", "Histogram"], ["circles", "Circles"], ["cross", "Cross"]];
 const STUDIES = () => PREFS.studies || (PREFS.studies = []);
 const saveStudies = () => { indButton(); indApply(); prefSave({studies: STUDIES()}); };
@@ -111,7 +111,12 @@ function setSpec(id) {                                               // what the
     inputs: (r.inputs || []).map(inputRow),
     parts: (r.plots || []).filter(p => !p.hidden).map((p, n) => ({k: p.title || "p" + n, title: p.title || "Plot " + (n + 1), c: [p.color], w: p.linewidth || 1, line: "solid", type: p.type, on: true, op: 100}))};
 }
-const inputRow = q => ({key: q.key, label: q.title, def: q.value, tip: q.tooltip, min: q.minval, max: q.maxval, step: q.step, options: q.options, type: q.options ? "select" : q.type === "price" ? "float" : /int|float|bool|source|color/.test(q.type) ? q.type : "text"});
+const inputRow = q => ({key: q.key, label: q.title, group: q.group, def: q.value, tip: q.tooltip, min: q.minval, max: q.maxval, step: q.step,
+  options: q.options || (q.type === "timeframe" ? TF_CHOICES : null),
+  type: q.options || q.type === "timeframe" ? "select" : q.type === "price" ? "float" : /^(int|float|bool|source|color|time|text_area)$/.test(q.type) ? q.type : "text"});
+const TF_CHOICES = [["", "Chart"], ["1", "1 minute"], ["3", "3 minutes"], ["5", "5 minutes"], ["15", "15 minutes"], ["30", "30 minutes"], ["60", "1 hour"], ["120", "2 hours"], ["240", "4 hours"], ["D", "1 day"], ["W", "1 week"], ["M", "1 month"], ["3M", "3 months"], ["12M", "12 months"]];
+const IST_MS = 19800000;                                             // a time input is shown and typed in Indian time
+const timeText = ms => isFinite(+ms) ? new Date(+ms + IST_MS).toISOString().slice(0, 16) : "";
 function setDraft(b) {                                               // one of the app's own strategies: OK keeps your version, Cancel nothing
   SET = {id: "draft", tab: "in", was: "{}", spec: {name: b.name, now: {inputs: {}, style: {}}, only: true, draft: b, inputs: b.inputs.map(inputRow), parts: []}};
   setDraw(); $("setbox").style.display = "flex";
@@ -152,7 +157,9 @@ function setDraw() {
     const v = s.inputs[q.key] ?? q.def, a = `data-in="${esc(q.key)}" aria-label="${esc(q.label)}" ${q.tip ? `title="${esc(q.tip)}"` : ""}`;
     if (q.type === "bool") return `<input type="checkbox" ${a} ${v ? "checked" : ""}>`;
     if (q.type === "source") return `<select ${a}>${opt(Object.entries(SOURCE_NAMES), v)}</select>`;
-    if (q.type === "select") return `<select ${a}>${opt(q.options, v)}</select>`;
+    if (q.type === "select") return `<select ${a}>${opt(q.options.some(o => String(Array.isArray(o) ? o[0] : o) === String(v)) ? q.options : [...q.options, v], v)}</select>`;
+    if (q.type === "time") return `<input type="datetime-local" ${a} value="${timeText(v)}">`;
+    if (q.type === "text_area") return `<textarea rows="3" ${a}>${esc(v)}</textarea>`;
     if (q.type === "color") return `<input type="color" ${a} value="${hexOf(v)}">`;
     if (q.type === "text") return `<input type="text" ${a} value="${esc(v)}">`;
     return `<input type="number" ${a} value="${v}" ${q.min != null ? `min="${q.min}"` : ""} ${q.max != null ? `max="${q.max}"` : ""} step="${q.type === "int" ? 1 : q.step || "any"}">`;
@@ -166,7 +173,9 @@ function setDraw() {
       + (p.type ? `<select ${n} data-f="type" title="Drawn as" aria-label="${name}: drawn as">${opt(PLOT_TYPES, q.type || p.type)}</select>` : "")
       + (p.v != null ? `<input type="number" step="any" ${n} data-f="v" value="${q.v ?? p.v}" title="Level" aria-label="${name}: level">` : "") + "</span></div>";
   };
-  const body = tab === "in" ? spec.inputs.map(q => `<div class="sr"><span>${esc(q.label)}</span>${input(q)}</div>`).join("") || '<div class="muted">This script has no inputs. Add input.int(...) or input.source(...) to it and they show here.</div>'
+  let group = null;                                                   // inputs of a group stand under its name
+  const heading = q => { const g = q.group || ""; if (g === group) return ""; group = g; return g ? `<div class="gh">${esc(g)}</div>` : ""; };
+  const body = tab === "in" ? spec.inputs.map(q => heading(q) + `<div class="sr"><span>${esc(q.label)}</span>${input(q)}</div>`).join("") || '<div class="muted">This script has no inputs. Add input.int(...) or input.source(...) to it and they show here.</div>'
     : tab === "st" ? (spec.parts.map(part).join("") || '<div class="muted">Nothing to style: this script draws no lines.</div>') + `<div class="gh">Values</div>
       <div class="sr"><span>Precision</span><select data-out="precision">${opt([["", "Default"], [0, "1"], [1, "1.0"], [2, "1.00"], [3, "1.000"], [4, "1.0000"]], s.precision ?? "")}</select></div>
       <div class="sr"><label class="ck"><input type="checkbox" data-out="label" ${s.label ? "checked" : ""}><span>Labels on price scale</span></label></div>
@@ -203,7 +212,8 @@ $("setbox").addEventListener("change", e => setFix(e.target));
 let SETT = 0;
 $("setbox").addEventListener("input", e => {
   if (!SET) return;
-  const t = e.target, d = t.dataset, s = SET.spec.now, value = t.type === "checkbox" ? t.checked : t.type === "number" || t.type === "range" ? (t.value === "" ? null : +t.value) : t.value;
+  const t = e.target, d = t.dataset, s = SET.spec.now, value = t.type === "checkbox" ? t.checked : t.type === "number" || t.type === "range" ? (t.value === "" ? null : +t.value)
+    : t.type === "datetime-local" ? (t.value ? Date.parse(t.value + "+05:30") : null) : t.value;
   if (value === null) return;
   if (d.in != null) s.inputs[d.in] = value;
   else if (d.part != null) {

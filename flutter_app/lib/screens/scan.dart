@@ -28,6 +28,10 @@ class _ScanScreenState extends State<ScanScreen> {
   late final AppState app = AppScope.read(context);
   late final LiveQuotes live = LiveQuotes(app.engine);
 
+  /// NSE's indices and the one this section looks at ('' for all stocks).
+  List<Map<String, dynamic>> indices = const [];
+  String index = '';
+
   /// End of day only: the NSE cash 2000 list is on show instead of this one.
   late bool big = widget.kind == 'eod' && UniverseSwitch.saved;
 
@@ -40,6 +44,7 @@ class _ScanScreenState extends State<ScanScreen> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       app.scansDone.addListener(_latest);
+      loadIndices();
       load();
     });
   }
@@ -95,6 +100,37 @@ class _ScanScreenState extends State<ScanScreen> {
       if (mounted && run == _run) setState(() => error = e.toString());
     } finally {
       if (mounted && run == _run) setState(() => loading = false);
+    }
+  }
+
+  Future<void> loadIndices() async {
+    try {
+      final d = await app.engine.get('/api/ps/indices');
+      if (mounted) {
+        setState(() {
+          indices = [for (final i in (d['indices'] as List?) ?? const []) Map<String, dynamic>.from(i as Map)];
+          index = '${(d['chosen'] as Map?)?[widget.kind] ?? ''}';
+        });
+      }
+    } catch (_) {}                                   // the list stays hidden
+  }
+
+  /// Look at another index: its own last scan shows at once, and a fresh one starts.
+  Future<void> choose(String v) async {
+    final was = index;
+    setState(() {
+      index = v;
+      scanId = null;
+      opened.clear();
+    });
+    try {
+      await app.engine.post('/api/ps/settings', {'scan_index_${widget.kind}': v});
+      await load();
+      if (v.isNotEmpty) await runNow();
+    } on ApiError catch (e) {
+      if (!mounted) return;
+      setState(() => index = was);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     }
   }
 
@@ -173,6 +209,7 @@ class _ScanScreenState extends State<ScanScreen> {
           info: info,
           icon: widget.kind == 'eod' ? Icons.nights_stay : Icons.bolt,
           actions: [
+            if (indices.isNotEmpty) _IndexPicker(indices: indices, value: index, onChanged: choose),
             if (widget.kind == 'eod') UniverseSwitch(big: false, onChanged: (v) => setState(() => big = v)),
             if (history.length > 1)
               DropdownButtonHideUnderline(
@@ -316,7 +353,7 @@ class _ScanScreenState extends State<ScanScreen> {
               : data == null
               ? const SizedBox.shrink()
               : s == null
-              ? Message(data?['none_left'] == true ? _noneLeft : 'No ${widget.kind == 'eod' ? 'end-of-day' : 'intraday'} scan yet. Press Run now to start one.')
+              ? Message(data?['none_left'] == true ? _noneLeft : 'No ${widget.kind == 'eod' ? 'end-of-day' : 'intraday'} scan${index.isEmpty ? '' : ' of $index'} yet. Press Run now to start one.')
               : Padding(
                   padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.sm, Gap.xl, 0),
                   child: DecoratedBox(
@@ -402,6 +439,51 @@ class _ScanScreenState extends State<ScanScreen> {
       infoOnly: widget.kind == 'intraday' ? (data?['info_only'] as String?) : null,
       sub: '${widget.kind == 'eod' ? 'End of day' : 'Intraday'} · #${g['id']} ${g['title']}',
       tf: (g['tf'] as String?) ?? (widget.kind == 'eod' ? '1d' : '5m'),
+    );
+  }
+}
+
+/// The list of NSE indices, grouped, with "All stocks" first.
+class _IndexPicker extends StatelessWidget {
+  const _IndexPicker({required this.indices, required this.value, required this.onChanged});
+  final List<Map<String, dynamic>> indices;
+  final String value;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final items = <DropdownMenuItem<String>>[const DropdownMenuItem(value: '', child: Text('All stocks'))];
+    String? group;
+    for (final i in indices) {
+      if (i['group'] != group) {
+        group = '${i['group']}';
+        items.add(DropdownMenuItem(
+            enabled: false,
+            value: '#$group',
+            child: Text(group.toUpperCase(), style: t.textTheme.labelSmall?.copyWith(color: Palette.accent, fontWeight: FontWeight.w700))));
+      }
+      items.add(DropdownMenuItem(value: '${i['name']}', child: Text('${i['name']}', maxLines: 1, overflow: TextOverflow.ellipsis)));
+    }
+    return DropdownButtonHideUnderline(
+      child: Container(
+        width: 250,
+        padding: const EdgeInsets.symmetric(horizontal: Gap.md, vertical: Gap.sm),
+        decoration: BoxDecoration(color: Palette.card2, border: Border.all(color: Palette.border), borderRadius: BorderRadius.circular(Radii.sm)),
+        child: DropdownButton<String>(
+          key: const Key('scan-index'),
+          value: items.any((e) => e.value == value) ? value : '',
+          isDense: true,
+          isExpanded: true,
+          menuMaxHeight: 460,
+          style: t.textTheme.bodyMedium,
+          borderRadius: BorderRadius.circular(Radii.sm),
+          items: items,
+          onChanged: (v) {
+            if (v != null && v != value) onChanged(v);
+          },
+        ),
+      ),
     );
   }
 }

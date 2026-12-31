@@ -62,7 +62,7 @@ def test_every_timeframe_from_one_minute_to_one_month():
     assert [v for _, v in TF.labels()] == ["1m", "3m", "5m", "15m", "30m", "1H", "2H", "4H", "D", "W", "M"]
     assert TF.norm("W") == "1wk" and TF.norm("4H") == "4h" and TF.norm("1h") == "60m"
     with pytest.raises(ValueError):
-        TF.norm("7m")
+        TF.norm("7y")
     three = TF.resample(walk(375 * 2, intraday=True).tz_convert("UTC"), "3min")
     ist = three.index.tz_convert("Asia/Kolkata")
     assert (ist.minute % 3 == 0).all() and ist[0].strftime("%H:%M") == "09:15"

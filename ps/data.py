@@ -217,14 +217,14 @@ def need_bootstrap(u):
     return len(set(u["cash"]) - have) > 0.3 * max(1, len(u["cash"]))
 
 
-def bootstrap(u, log=print):
+def bootstrap(u, log=print, label="Downloading price history (first run)"):
     """First run: daily (5 years), hourly (6 months) and 5-minute (1 month) history for every stock the filters use."""
     STATE["bootstrap"] = "running"
     try:
         # what is still missing: a second try does not start over. A stock counts once all three of its histories are in
         have = set.intersection(*({p.stem for p in (B.ROOT / tf).glob("*.pkl")} for tf in ("1d", "60m", "5m")))
         syms = sorted((set(u["cash"]) | {"NIFTY"}) - have)
-        fetch_many(syms, [("1d", "5y"), ("60m", "6mo"), ("5m", "1mo")], label="Downloading price history (first run)", log=log)
+        fetch_many(syms, [("1d", "5y"), ("60m", "6mo"), ("5m", "1mo")], label=label, log=log)
         STATE["bootstrap"] = "done"
     except Exception as e:
         STATE["bootstrap"] = f"failed: {e}"

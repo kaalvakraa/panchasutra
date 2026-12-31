@@ -12,6 +12,7 @@ import datetime
 import math
 import re
 import time as _time
+import zoneinfo
 
 from . import pine as P
 from . import pinedata as PD
@@ -20,6 +21,7 @@ from .pine import CONST, HANDLERS, Color, PineError, handler, isna, num, truthy
 
 MOST_ITEMS = 100_000
 IST = 19800
+ZONE = zoneinfo.ZoneInfo("Asia/Kolkata")
 OPEN = 9 * 60 + 15                          # NSE's day begins, in minutes
 NONE = object()                             # "no such thing", where None means na
 
@@ -1042,7 +1044,7 @@ def _s_format(r, x):
             return m.group(0)
         v = a[k]
         if how in ("date", "time") and num(v) is not None:
-            return stamp(num(v), pat or ("yyyy-MM-dd" if how == "date" else "HH:mm:ss"), 330)
+            return stamp(num(v), pat or ("yyyy-MM-dd" if how == "date" else "HH:mm:ss"), None)
         if how == "number" and num(v) is not None:
             return {"percent": lambda: number(v, "#%"), "integer": lambda: number(v, "#"), "currency": lambda: "₹" + number(v, "#,###.00")}.get(pat, lambda: text(v, pat or "#,###.###"))()
         return number(v, "#,###.###") if isinstance(v, float) else text(v)
@@ -1050,31 +1052,41 @@ def _s_format(r, x):
 
 
 def _zone(z):
-    """How far a time zone is ahead of UTC, in minutes. India's when none is named."""
-    if not z or z in ("Asia/Kolkata", "Asia/Calcutta", "IST", "exchange"):
-        return 330
-    m = re.fullmatch(r"(?:GMT|UTC)(?:([+-])(\d{1,2})(?::?(\d\d))?)?", str(z))
-    if not m:
-        raise PineError(f'the time zone "{z}" is not known here: use "Asia/Kolkata" or one like "GMT+5:30"')
-    return (int(m[2]) * 60 + int(m[3] or 0)) * (-1 if m[1] == "-" else 1) if m[1] else 0
+    """A time zone by TradingView's names: "Asia/Kolkata", "America/New_York", "GMT+5:30", "UTC". India's when none is named."""
+    if isinstance(z, datetime.tzinfo):
+        return z
+    if not z or z in ("exchange", "IST", "syminfo.timezone"):
+        return ZONE
+    z = str(z).strip()
+    m = re.fullmatch(r"(?:GMT|UTC)(?:([+-])(\d{1,2})(?::?(\d\d))?)?", z)
+    if m:
+        mins = (int(m[2]) * 60 + int(m[3] or 0)) * (-1 if m[1] == "-" else 1) if m[1] else 0
+        return datetime.timezone(datetime.timedelta(minutes=mins))
+    try:
+        return zoneinfo.ZoneInfo(z)
+    except (ValueError, KeyError, OSError, zoneinfo.ZoneInfoNotFoundError):
+        raise PineError(f'"{z}" is not a time zone: use a name like "Asia/Kolkata" or "America/New_York", or "GMT+5:30"') from None
 
 
-def _when(ms, z=330):
-    return datetime.datetime(1970, 1, 1) + datetime.timedelta(milliseconds=float(ms), minutes=z)
+def _when(ms, z=None):
+    """The clock's reading in a time zone at a moment (milliseconds)."""
+    utc = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(milliseconds=float(ms))
+    return utc.astimezone(_zone(z))
 
 
 def stamp(ms, f, z):
     d = _when(ms, z)
+    off = int(d.utcoffset().total_seconds() // 60)
     parts = {"yyyy": f"{d.year:04}", "yy": f"{d.year % 100:02}", "y": f"{d.year}", "MMMM": f"{d:%B}", "MMM": f"{d:%b}", "MM": f"{d.month:02}", "M": f"{d.month}", "dd": f"{d.day:02}",
              "d": f"{d.day}", "EEEE": f"{d:%A}", "EEE": f"{d:%a}", "E": f"{d:%a}", "HH": f"{d.hour:02}", "H": f"{d.hour}", "hh": f"{(d.hour + 11) % 12 + 1:02}",
              "h": f"{(d.hour + 11) % 12 + 1}", "mm": f"{d.minute:02}", "m": f"{d.minute}", "ss": f"{d.second:02}", "s": f"{d.second}", "a": f"{d:%p}",
-             "Z": f"{'-' if z < 0 else '+'}{abs(z) // 60:02}{abs(z) % 60:02}"}
+             "Z": f"{'-' if off < 0 else '+'}{abs(off) // 60:02}{abs(off) % 60:02}"}
     return re.sub(r"'([^']*)'|([A-Za-z])\2*", lambda m: m.group(1) if m.group(1) is not None else parts.get(m.group(0), m.group(0)), f)
 
 
 @fn("str.format_time", ["time", "format", "timezone"], 1)
 def _s_time(t, f, z):
-    return "NaN" if num(t) is None else stamp(num(t), f or "yyyy-MM-dd'T'HH:mm:ssZ", _zone(z))
+    return "NaN" if num(t) is None else stamp(num(t), f or "yyyy-MM-dd'T'HH:mm:ssZ", z)
 
 
 # ---------------------------------------------------------------------------------------------------- numbers, colours, casts
@@ -1318,7 +1330,7 @@ def _t_time(r, x):
     if not 0 <= i < r.n:
         return None
     t = r.b["time"][i]
-    if a.get("session") and a["session"] not in ("regular", "extended") and not _in_session(t, a["session"], _zone(a.get("timezone"))):
+    if a.get("session") and a["session"] not in ("regular", "extended") and not _in_session(t, a["session"], a.get("timezone")):
         return None
     tf = timeframe(a.get("timeframe"), r.tf)
     if tf == timeframe("", r.tf):
@@ -1355,23 +1367,23 @@ def _timestamp(*a):
                 d = datetime.datetime.strptime(m[1] if "%" in f else s, f)
             except ValueError:
                 continue
-            z = int(m[2]) * 60 + (int(m[3]) if m[2][0] == "+" else -int(m[3])) if m[2] else 0
-            return (calendar.timegm(d.timetuple()) - z * 60) * 1000
+            off = int(m[2]) * 60 + (int(m[3]) if m[2][0] == "+" else -int(m[3])) if m[2] else 0
+            return (calendar.timegm(d.timetuple()) - off * 60) * 1000
         raise PineError(f'the date "{s}" is not understood: write it like "2026-12-30 09:15"')
-    z = 330
+    z = None
     if isinstance(a[0], str):
-        z, a = _zone(a[0]), a[1:]
+        z, a = a[0], a[1:]
     y, mo, d, h, mi, s = (whole(q) if q is not None else w for q, w in zip((*a, None), (0, 1, 1, 0, 0, 0)))
     try:
-        base = calendar.timegm((y + (mo - 1) // 12, (mo - 1) % 12 + 1, 1, 0, 0, 0))
-    except (ValueError, OverflowError):
+        local = datetime.datetime(y + (mo - 1) // 12, (mo - 1) % 12 + 1, 1) + datetime.timedelta(days=d - 1, hours=h, minutes=mi, seconds=s)
+        return int(local.replace(tzinfo=_zone(z)).timestamp() * 1000)
+    except (ValueError, OverflowError, OSError):
         raise PineError("that date does not exist") from None
-    return (base + ((d - 1) * 24 + h) * 3600 + mi * 60 + s - z * 60) * 1000
 
 
 for _q, _f in {"hour": lambda d: d.hour, "minute": lambda d: d.minute, "second": lambda d: d.second, "dayofweek": lambda d: (d.weekday() + 1) % 7 + 1, "dayofmonth": lambda d: d.day,
                "month": lambda d: d.month, "year": lambda d: d.year, "weekofyear": lambda d: d.isocalendar()[1]}.items():
-    fn(_q, ["time", "timezone"], 1)(lambda t, z, f=_f: None if num(t) is None else f(_when(num(t), _zone(z))))
+    fn(_q, ["time", "timezone"], 1)(lambda t, z, f=_f: None if num(t) is None else f(_when(num(t), z)))
 
 
 def _day_edge(r, step):
@@ -1446,6 +1458,11 @@ def _gather(rows, tf):
 def _candles(r, sym, tf):
     """A stock's candles in another timeframe. This chart's own stock: from the chart, and further back from the stored days."""
     from lab import bars as B
+    from . import pinefull as F
+    if sym.endswith("#NA"):
+        return {}
+    if sym.endswith("#HA"):
+        return F.heikinashi(_candles(r, sym[:-3], tf))
     own = sym == _symbol("", r.b.get("sym", ""))
     chart = [list(q) for q in zip(*(r.b[k] for k in ("time", "open", "high", "low", "close", "volume")))] if own else []
     if tf[0] == "m":
@@ -1467,9 +1484,9 @@ def _candles(r, sym, tf):
     return _gather([days[k] for k in sorted(days)], tf)
 
 
-def _other(r, sym, tf):
+def _other(r, sym, tf, got=None):
     """The whole script run on another timeframe: (that run, each of its candles' period)."""
-    got = _candles(r, sym, tf)
+    got = _candles(r, sym, tf) if got is None else got
     keys = sorted(got)
     if not keys:
         r.warn(f"request.security() is empty: {sym or 'this stock'} has no prices stored for that timeframe")

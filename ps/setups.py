@@ -25,8 +25,17 @@ MAX_KEEP = 5000                            # only so that a fault cannot fill th
 MIN_BARS = 120
 
 
+def _kind(tf):
+    """"1d", "1wk", "1mo" or "intraday", typed time frames included."""
+    from lab import charttf as TF
+    try:
+        return TF.kind(tf)
+    except ValueError:
+        return "intraday"
+
+
 def cost(tf):
-    if tf in ("1d", "1wk", "1mo"):
+    if _kind(tf) != "intraday":
         return SWING.COST
     return COST.charges("intraday", 100_000, 100_000)["total"] / 100_000
 
@@ -61,11 +70,11 @@ def on_chart(sid, sym, tf, candles, exit_mode=""):
         return {"sym": sym, "trades": [], "note": "That setup is no longer saved."}
     # your version of a built-in starts with the built-in's own exits; the smart stop is a choice, as it is on the original
     smart = exit_mode == "smart" if s.get("base") else exit_mode != "script"
-    base = {"sym": sym, "tf": tf, "strat": s["name"], "exit": "smart" if smart else "script", "custom": s["id"], "swing": tf == "1d", "base": s.get("base"),
+    base = {"sym": sym, "tf": tf, "strat": s["name"], "exit": "smart" if smart else "script", "custom": s["id"], "swing": _kind(tf) == "1d", "base": s.get("base"),
             "exit_name": ("its exits and the smart trailing stop" if smart else "its own exits") if s.get("base") else
             "your exits and the smart trailing stop" if smart else "your script's own exits",
             "cost_pct": round(cost(tf) * 100, 3)}
-    if base_kind(s) == "intraday" and tf in ("1d", "1wk", "1mo"):
+    if base_kind(s) == "intraday" and _kind(tf) != "intraday":
         return {**base, "trades": [], "note": "This strategy trades within the day: open the 5m chart."}
     if candles is None or len(candles) < 30:
         return {**base, "trades": [], "note": "Not enough candles for this setup yet."}

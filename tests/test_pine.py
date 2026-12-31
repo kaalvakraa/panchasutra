@@ -105,7 +105,6 @@ bgcolor(close > open ? color.new(color.green, 85) : na)
 @pytest.mark.parametrize("src,want", [
     ("plot(close", "line 1"),
     ('indicator("x")\nx := 1\nplot(x)', "line 2: 'x' has not been declared"),
-    ('indicator("x")\nplot(request.financial("TCS", "EPS", "FQ"))', "line 2 (request.* other than request.security)"),
     ('indicator("s")\nstrategy.entry("L", strategy.long)', "needs strategy("),
     ('indicator("x")\nplot(nosuch)', "line 2: unknown name 'nosuch'"),
     ('indicator("x")\nwhile true\n    a = 1\nplot(close)', "loop ran more than"),
@@ -154,11 +153,10 @@ def test_version_6_scripts_run_and_older_ones_are_asked_to_convert(candles):
 
 
 def test_every_unsupported_line_is_listed_at_once(candles):
-    src = ('//@version=6\nindicator("x")\nh = request.financial("TCS", "EPS", "FQ")\nimport me/lib/1 as z\n'
-           't = ticker.heikinashi("TCS")\nplot(close)')
+    src = '//@version=6\nindicator("x")\nimport me/lib/1 as z\nimport you/other/2\nplot(close)'
     r = P.run(src, candles[0])
     assert not r["ok"]
-    for want in ("line 3 (request.*", "line 4 (an imported", "line 5 (ticker.*"):
+    for want in ("line 3 (an imported", "line 4 (an imported"):
         assert want in r["error"]
     assert P.check(src) == [r["error"]]
 

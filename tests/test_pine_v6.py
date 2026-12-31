@@ -71,10 +71,6 @@ CASES = [
      [1, 2]),
     ('import', 'import a/b/1 as z\nplot(close)',
      'an imported library'),
-    ('lower', 'plot(request.security_lower_tf("", "1", close))',
-     'request.* other'),
-    ('ha', 'plot(request.security(ticker.heikinashi(syminfo.tickerid), "D", close))',
-     'ticker.*'),
     ('negfor', 'n = 0\nfor i = 0 to -1\n    n += 1\nplot(n)',
      [2]),
 ]

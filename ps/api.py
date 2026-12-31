@@ -213,18 +213,20 @@ def _cond_text(c):
 
 
 def scan_view(kind, scan_id=None):
+    index = SC.settings().get(f"scan_index_{kind}") or ""
+    filed = SC.tag(kind, index)
     s = None
     if scan_id:
-        s = next((x for x in S.scans(kind, 500) if x["id"] == int(scan_id)), None)
-    s = s or S.latest_scan(kind)
+        s = next((x for x in S.scans(filed, 500) if x["id"] == int(scan_id)), None)
+    s = s or S.latest_scan(filed)
     if not s:
-        return {"scan": None, "filters": [], "none_left": not any(f["scan"] == kind for f in SC.filters(all_=True))}
+        return {"scan": None, "index": index, "filters": [], "none_left": not any(f["scan"] == kind for f in SC.filters(all_=True))}
     hits = S.hits(s["id"])
     groups = []
     ps = PAPER.settings()
     fno = set(D.universe().get("fno") or [])
     mk = _market()
-    old = s["id"] != (S.latest_scan(kind) or {}).get("id")       # an earlier scan: the levels it had, not today's newest
+    old = s["id"] != (S.latest_scan(filed) or {}).get("id")       # an earlier scan: the levels it had, not today's newest
 
     def plan(h, f):
         if old:
@@ -256,7 +258,7 @@ def scan_view(kind, scan_id=None):
         s["took"] = round(s["finished"] - s["started"], 1)          # how long the scan ran, in seconds
     bars = [h["details"].get("bar_time") for h in hits if isinstance(h.get("details"), dict) and h["details"].get("bar_time")]
     s["candle"] = max(bars) if bars else None                        # the newest candle the hits were found on
-    out = {"scan": s, "filters": groups, "history": S.scans(kind, 30), "paper": ps, "none_left": not any(f["scan"] == kind for f in here)}
+    out = {"scan": s, "index": index, "filters": groups, "history": S.scans(filed, 30), "paper": ps, "none_left": not any(f["scan"] == kind for f in here)}
     if kind == "intraday":
         out["info_only"] = intraday_info_only(ps)
         wait = first_candle_wait()
@@ -375,6 +377,10 @@ def get(path, q):
         if q.get("id") and not str(q["id"]).isdigit():
             raise ValueError("id must be a scan number")
         return scan_view(kind, q.get("id"))
+    if path == "/api/ps/indices":
+        from . import indices as IX
+        st = SC.settings()
+        return {"indices": IX.names(), "chosen": {k: st.get(f"scan_index_{k}") or "" for k in ("intraday", "eod")}}
     if path == "/api/ps/score":
         kind = q.get("kind", "eod")
         if kind not in ("eod", "intraday", "combined"):
@@ -628,7 +634,7 @@ def post(path, body):
                 raise ValueError("There are no candles from today to scan: the market opens at 09:15 on trading days.")
         if SC.RUNNING[kind]:
             return {"ok": True, "busy": True}
-        threading.Thread(target=SC.run_quiet, args=(kind,), kwargs={"refresh": bool(body.get("refresh", True))}, daemon=True).start()
+        threading.Thread(target=SC.run_quiet, args=(kind,), kwargs={"refresh": bool(body.get("refresh", True)), "index": SC.settings().get(f"scan_index_{kind}") or None}, daemon=True).start()
         return {"ok": True, "started": kind}
     if path == "/api/ps/settings":
         ch = {k: body[k] for k in ("apply_fixes", "disabled", "free_intraday_universe", "eod_time", "record_ticks", "heal", "heal_hold",
@@ -637,7 +643,13 @@ def post(path, body):
                                    "market_sizing", "performance", "perf_auto", "perf_battery_light",
                                    "intraday_on", "intraday_auto_on", "intraday_every", "tf_override",
                                    "notify_on", "notify_filters", "notify_side", "notify_min_families", "notify_sound",
-                                   "notify_skip_suspect", "notify_mute_day") if k in body}
+                                   "notify_skip_suspect", "notify_mute_day", "scan_index_intraday", "scan_index_eod") if k in body}
+        for k in ("scan_index_intraday", "scan_index_eod"):
+            if k in ch:
+                from . import indices as IX
+                if ch[k] not in ("", None) and not IX.known(ch[k]):
+                    raise ValueError("That is not one of NSE's indices.")
+                ch[k] = ch[k] or ""
         for k in ("notify_on", "notify_sound", "notify_skip_suspect"):
             if k in ch and not isinstance(ch[k], bool):
                 raise ValueError(f"{k} must be true or false")

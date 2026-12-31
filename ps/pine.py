@@ -681,7 +681,7 @@ CONST.update({"plot.style_line": "line", "plot.style_linebr": "line", "plot.styl
               "hline.style_dotted": "dotted", "display.all": "all", "display.none": "none", "math.pi": math.pi, "math.e": math.e,
               "na": None, "barstate.isconfirmed": True, "barstate.ishistory": True, "format.price": "price", "format.volume": "volume", "format.percent": "percent",
               })
-UNSUPPORTED = ("request.", "strategy.", "ticker.")
+UNSUPPORTED = ("request.", "strategy.", "ticker.")          # a name of these that is not known here
 
 
 BIG = 1 << 62                  # past this a whole number is kept as a fraction, as Pine's 64-bit numbers cannot hold it
@@ -813,6 +813,7 @@ class Run:
         self.types, self.enums = {}, {}      # the script's own: name -> node; name.item -> value
         self.fills = {}           # each fill() -> the two lines it is between and its colour on every candle
         self.draw = {}            # "line", "label", "box", ... -> the drawings that are there now, oldest first
+        self.candles = {}         # each plotcandle() and plotbar()
         self.most = {}            # how many of each may be there (max_lines_count and the like)
         self.rec = None           # a run on another timeframe for request.security: what each such call came to on every candle
         self.sec = {}             # (stock, timeframe) -> that run (ps/pinemore.py)
@@ -1287,6 +1288,8 @@ class Run:
                 if e.line is None:
                     e.line = x.line
                 raise
+            except (ArithmeticError, TypeError, ValueError, IndexError, KeyError, AttributeError):
+                raise PineError(f"{fn}() was given values it cannot work with", x.line) from None
         if fn == "na":
             v = self.argv(x, ["x"], 1)[0]
             return isna(v)
@@ -1302,7 +1305,7 @@ class Run:
         head = root.split(".")[0]
         scope = self.local if self.local is not None and head in self.local else self.vars
         if head not in scope:
-            if root in self.SERIES and last in self.funcs:                # close.my_method()
+            if root in self.SERIES and (last in self.funcs or f"math.{last}" in HANDLERS or f"str.{last}" in HANDLERS):      # close.round()
                 return self.method(x, self.name(root, x.line), last)
             return MORE.NONE
         if fn in HANDLERS or fn in CONST:                                  # a variable called `line` beside line.new(...)
@@ -1327,6 +1330,14 @@ class Run:
         if name in self.funcs:
             return self.user_call(node, self.funcs[name], name)
         kind = MORE.kind(obj)
+        if kind is None:
+            space = "str" if isinstance(obj, str) else "color" if isinstance(obj, Color) else "math" if isinstance(obj, (int, float)) else None
+            if space and f"{space}.{name}" in HANDLERS:
+                kind = space
+            elif name == "tostring":
+                kind = "str"
+            elif name in ("abs", "round", "floor", "ceil", "sign", "sqrt", "log", "log10", "exp", "max", "min", "pow", "round_to_mintick"):
+                kind = "math"
         if kind is None:
             if isna(obj):
                 if any(f"{k}.{name}" in HANDLERS for k in ("line", "label", "box", "linefill", "polyline", "table")):
@@ -1388,7 +1399,9 @@ class Run:
             return out
         b, n = self.b, self.n
         out = [None] * n
-        if nm in ("ta.accdist", "ta.pvt"):
+        if nm in FULL.RUNNING:
+            out = FULL.running(b, nm)
+        elif nm in ("ta.accdist", "ta.pvt"):
             out = MORE.running(b, nm)
         elif nm == "ta.obv":
             acc = 0.0
@@ -1553,26 +1566,28 @@ def _s_risk(r, x):
          "input.session", "input.symbol", "input.text_area", "input.time", "input.enum")
 def _input(r, x):
     pos, kw = x.args
-    if pos:
-        v = r.ev(pos[0])
-    elif "defval" in kw:
-        v = r.ev(kw["defval"])
-    else:
+    order = INPUT_ARGS.get(x.fn[6:], ["defval", "title", "tooltip", "inline", "group", "confirm", "display", "active"])
+    if x.fn in ("input.int", "input.float") and len(pos) > 2 and pos[2].k == "tuple":
+        order = ["defval", "title", "options", "tooltip", "inline", "group", "confirm", "display", "active"]
+    node = {**dict(zip(order, pos)), **kw}
+    if "defval" not in node:
         raise PineError(f"{x.fn}() needs a default value", x.line)
+    v = r.ev(node["defval"])
     if r.i == 0 and x.id not in r.inputs:
-        title = r.ev(kw["title"]) if "title" in kw else (r.ev(pos[1]) if len(pos) > 1 else x.fn)
+        d = node["defval"]
+        title = r.ev(node["title"]) if "title" in node else x.fn
         shown = v.css() if isinstance(v, Color) else v.title if isinstance(v, MORE.EnumItem) else (round(v, 6) if isinstance(v, float) else v)
-        if x.fn == "input.source" or (pos and pos[0].k == "name" and pos[0].name in Run.SERIES):
-            shown = pos[0].name if pos and pos[0].k == "name" else shown
-        kind = x.fn[6:] or ("source" if pos and pos[0].k == "name" and pos[0].name in Run.SERIES else "bool" if isinstance(v, bool) else
-                            "color" if isinstance(v, Color) else "string" if isinstance(v, str) else "float")
+        series = d.k == "name" and d.name in Run.SERIES
+        if series:
+            shown = d.name
+        kind = x.fn[6:] or ("source" if series else "bool" if isinstance(v, bool) else "color" if isinstance(v, Color) else "string" if isinstance(v, str) else "float")
         title = str(title)
         same = sum(1 for q in r.inputs.values() if q["key"].split("#")[0] == title)
         row = {"title": title, "key": title + (f"#{same + 1}" if same else ""), "type": kind,
                "value": shown if isinstance(shown, (int, float, str, bool)) else str(shown)}
-        for k in ("minval", "maxval", "step", "options", "tooltip", "group"):
-            if k in kw:
-                row[k] = r.ev(kw[k])
+        for k in ("minval", "maxval", "step", "options", "tooltip", "group", "inline"):
+            if k in node:
+                row[k] = r.ev(node[k])
                 if k == "options" and isinstance(row[k], list):
                     row[k] = [q.title if isinstance(q, MORE.EnumItem) else q for q in row[k]]
         if x.fn == "input.enum":
@@ -1589,10 +1604,15 @@ def _input(r, x):
         elif row["type"] == "color":
             v = Color.parse(v)
         elif x.fn == "input.enum":
-            v = next((q for q in r.enums.values() if q.of == r.quiet(pos[0] if pos else kw["defval"]).of and q.title == v), None)
+            v = next((q for q in r.enums.values() if q.of == r.quiet(node["defval"]).of and q.title == v), None)
     if x.fn == "input.int" and isinstance(v, float):
         v = int(v)
     return v
+
+
+_NUM = ["defval", "title", "minval", "maxval", "step", "tooltip", "inline", "group", "confirm", "display", "active"]
+_LIST = ["defval", "title", "options", "tooltip", "inline", "group", "confirm", "display", "active"]
+INPUT_ARGS = {"int": _NUM, "float": _NUM, "string": _LIST, "timeframe": _LIST, "session": _LIST, "enum": _LIST}
 
 
 def _given(row, v):
@@ -1607,7 +1627,9 @@ def _given(row, v):
         v = max(v, lo) if lo is not None else v
         v = min(v, hi) if hi is not None else v
         return int(v) if t == "int" else float(v)
-    if not isinstance(v, str) or len(v) > 200:
+    if t == "time":
+        return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0 < v < 1e14 else None
+    if not isinstance(v, str) or len(v) > (4096 if t == "text_area" else 200):
         return None
     if t == "source":
         return v if v in ("open", "high", "low", "close", "hl2", "hlc3", "ohlc4", "hlcc4", "volume") else None
@@ -2242,8 +2264,6 @@ def _ta_corr(r, x):
 
 # ---------------------------------------------------------------------------------------------------- entry points
 UNSUPPORTED_LINES = [
-    (re.compile(r"\brequest\.(?!security\b)\w+"), "request.* other than request.security"),
-    (re.compile(r"\bticker\.(?!new\b|standard\b)\w+"), "ticker.* (Heikin Ashi, Renko and the like)"),
     (re.compile(r"^\s*import\s+\w+/"), "an imported library: paste its functions into the script"),
 ]
 
@@ -2299,7 +2319,7 @@ def check(src):
         if not _calls(tree, "strategy.entry", "strategy.order"):
             return ["the setup never enters a trade: add strategy.entry(\"Long\", strategy.long)"]
         return []
-    if not _calls(tree, "plot", "plotshape", "plotchar", "plotarrow", "hline", "bgcolor", "barcolor", "alertcondition", *MORE.DRAWS):
+    if not _calls(tree, "plot", "plotshape", "plotchar", "plotarrow", "plotcandle", "plotbar", "hline", "bgcolor", "barcolor", "alertcondition", *MORE.DRAWS):
         return ["the script draws nothing: add plot(), plotshape(), hline(), bgcolor(), line.new() or label.new()"]
     return []
 
@@ -2327,6 +2347,17 @@ def _calls(tree, *names):
                 walk(v)
     walk(tree)
     return out
+
+
+def _chart_tf(tf):
+    """A typed time frame as the script sees it: its minutes are known, and days, weeks and months count as such."""
+    from lab import charttf as TF
+    if not tf or tf in TF.TFS or TF.custom(tf) is None:
+        return tf
+    if TF.kind(tf) != "intraday":
+        return TF.kind(tf)
+    PS.TF_MINUTES[tf] = TF.minutes(tf)
+    return tf
 
 
 def bars_from(candles, sym=""):
@@ -2382,6 +2413,7 @@ def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None, data=Non
     vp = _version_problem(src) or unsupported(src)
     if vp:
         return {"ok": False, "error": vp, "version": version(src)}
+    tf = _chart_tf(tf)
     try:
         tree = parse(src)
         bars = bars_from(candles, sym)
@@ -2413,8 +2445,8 @@ def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None, data=Non
         p.pop("line", None)
         plots.append(p)
     drawings = MORE.drawings(r)
-    if r.book is None and not plots and not r.shapes and not r.hlines and not r.bg and not r.barc and not drawings and not any(latest or s["kind"] == "alert" for s in r.signals.values()):
-        if not _calls(tree, "plotshape", "plotchar", "plotarrow", "hline", *MORE.DRAWS):
+    if r.book is None and not plots and not r.shapes and not r.hlines and not r.bg and not r.barc and not drawings and not r.candles and not any(latest or s["kind"] == "alert" for s in r.signals.values()):
+        if not _calls(tree, "plotshape", "plotchar", "plotarrow", "plotcandle", "plotbar", "hline", *MORE.DRAWS):
             return {"ok": False, "error": "the script ran but drew nothing: add plot(), plotshape(), hline() or bgcolor()"}
         r.warn("The script has nothing to draw on these candles")
     if r.book is not None:
@@ -2423,7 +2455,7 @@ def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None, data=Non
             r.warn("Short trades are left out on a daily chart: shares cannot be sold short overnight on NSE")
     return {**extra, "ok": True, "title": r.meta["title"], "short": r.meta.get("short") or r.meta["title"], "overlay": r.meta["overlay"],
             "inputs": list(r.inputs.values()), "plots": plots, "shapes": r.shapes, "hlines": list(r.hlines.values()),
-            "drawings": drawings, "fills": MORE.fills(r), "bgcolors": _coloured(r, r.bg, "bgcolor()"), "barcolors": _coloured(r, r.barc, "barcolor()"), "times": bars["time"], "warnings": r.warnings, "bars": r.n, "version": version(src)}
+            "drawings": drawings, "candles": FULL.candles(r), "fills": MORE.fills(r), "bgcolors": _coloured(r, r.bg, "bgcolor()"), "barcolors": _coloured(r, r.barc, "barcolor()"), "times": bars["time"], "warnings": r.warnings, "bars": r.n, "version": version(src)}
 
 
 EXAMPLE = """//@version=5
@@ -2443,3 +2475,4 @@ plotshape(sell, "Sell", shape.triangledown, location.abovebar, color.red, text="
 
 
 from . import pinemore as MORE  # noqa: E402  (it adds its functions to HANDLERS above)
+from . import pinefull as FULL  # noqa: E402  (the rest of the built-ins)

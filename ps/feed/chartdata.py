@@ -247,7 +247,7 @@ def candles(sym, tf, now=None, fetch=None, yahoo=None):
     from lab import charttf as TF
     from lab import prices as AN
     tf = TF.norm(tf)
-    base = BASE[tf]
+    base = BASE.get(tf) or TF.base(tf)
     b = AN.history_broker() if AN.enabled() else None
     if b is not None and base in b.history_tfs and AN.STATUS.get("state") == "live":
         try:
@@ -255,7 +255,7 @@ def candles(sym, tf, now=None, fetch=None, yahoo=None):
             if not rows:
                 raise LookupError("the broker sent no candles")       # Yahoo's, with their label, beat an empty chart
             df = frame(rows)
-            if tf in TF.INTRADAY:
+            if TF.kind(tf) == "intraday":
                 lv = frame(live_today(sym))
                 if len(lv):
                     if base != "1m":
@@ -263,6 +263,8 @@ def candles(sym, tf, now=None, fetch=None, yahoo=None):
                     df = with_live(df, lv, base, _GOT.get((sym, base), 0))
             if tf in RULE:
                 df = TF.resample(df, RULE[tf])
+            elif TF.is_custom(tf):
+                df = TF.resample(df, tf)
             elif tf == "1wk":
                 df = _by_ist(df, "W-MON", label="left", closed="left")
             elif tf == "1mo":
@@ -310,16 +312,18 @@ def candles(sym, tf, now=None, fetch=None, yahoo=None):
 def _stored(sym, tf):
     """The candles kept for the scans, on the chart's timeframe, or None."""
     from ps import data as D
-    base = {"1m": "5m", "3m": "5m"}.get(tf) or BASE[tf]
+    from lab import charttf as TF
+    base = {"1m": "5m", "3m": "5m"}.get(tf) or BASE.get(tf) or {"1m": "5m"}.get(TF.base(tf), TF.base(tf))
     df = D._load(sym, base)
-    if df is None or not len(df) or tf in ("1m", "3m"):
+    if df is None or not len(df) or TF.base(tf) == "1m":
         return None
     return _on(df, tf)
 
 
 def _daily_files(sym, tf):
     """The candles of a stock outside the app's normal list, from NSE's daily files (ps/nse2000.py), or None."""
-    if BASE.get(tf) != "1d":
+    from lab import charttf as TF
+    if TF.base(tf) != "1d":
         return None
     try:
         from ps import nse2000 as N2
@@ -334,6 +338,8 @@ def _on(df, tf):
     df = df[["open", "high", "low", "close", "volume"]].tz_convert("UTC")
     if tf in RULE:
         return TF.resample(df, RULE[tf])
+    if TF.is_custom(tf):
+        return TF.resample(df, tf)
     return _by_ist(df, "W-MON", label="left", closed="left") if tf == "1wk" else _by_ist(df, "MS") if tf == "1mo" else df
 
 

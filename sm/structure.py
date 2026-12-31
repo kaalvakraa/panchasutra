@@ -117,7 +117,7 @@ def zones(df, sw, max_zones=8):
         out.append({"low": round(float(min(ps)), 2), "high": round(float(max(ps)), 2), "mid": round(mid, 2),
                     "touches": len(c), "score": round(score, 2),
                     "type": "resistance" if mid > price else "support",
-                    "dist_atr": round((mid - price) / a, 2)})
+                    "dist_atr": round((mid - price) / a, 2) if a else 0.0})
     out = [z for z in out if z["touches"] >= 2]
     out.sort(key=lambda z: (abs(z["dist_atr"]) > 6, -z["score"]))
     return sorted(out[:max_zones], key=lambda z: -z["mid"])
