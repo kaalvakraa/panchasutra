@@ -39,7 +39,7 @@ def holds(frames, text):
 
 def test_the_clients_ichimoku_clause_is_read_and_worked_out(frames):
     d = UF.from_chartink(CLIENT, "client")
-    assert (d["timeframe"], d["scan"], d["universe"]) == ("1h", "intraday", "nse_cash") and len(d["all"]) == 10
+    assert (d["timeframe"], d["scan"], d["universe"]) == ("1h", "intraday", "nse_all") and len(d["all"]) == 10
     r = E.evaluate(fresh(frames), d)
     assert not r["missing"] and r["total"] == 10
     t = frames["h1"]

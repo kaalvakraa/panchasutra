@@ -34,7 +34,7 @@ ChartinkError = X.ChartinkError
 TF_SCAN = {"m1": "1m", "m3": "3m", "m5": "5m", "m10": "10m", "m15": "15m", "m30": "30m", "h1": "1h", "d": "1d", "w": "1wk", "mo": "1mo"}
 INTRADAY = ("m1", "m3", "m5", "m10", "m15", "m30", "h1")
 TF_ORDER = ["m1", "m3", "m5", "m10", "m15", "m30", "h1", "d", "w", "mo"]
-UNIVERSES = {"fno_stocks": "F&O stocks", "nse_cash": "NSE cash (Nifty 500 + F&O)"}
+UNIVERSES = {"fno_stocks": "F&O stocks", "nse_cash": "NSE cash (Nifty 500 + F&O)", "nse_all": "All NSE stocks (about 2,500)"}
 
 
 # ------------------------------------------------------------------------------------------------ what the builder offers
@@ -441,7 +441,7 @@ def parse_chartink(text):
     _brackets(text)
     toks = X.tokens(text)
     seg = [t for t, _, _ in toks if t.startswith("{")]
-    universe = ("nse_cash" if re.sub(r"\s", "", seg[0]) == "{cash}" else "fno_stocks") if seg else None
+    universe = ("nse_all" if re.sub(r"\s", "", seg[0]) == "{cash}" else "fno_stocks") if seg else None
     p = X.Parser(text)
     top, spans = [], []
 
@@ -522,6 +522,12 @@ def preview(defn, limit=60, symbols=None, frames_fn=None):
             FU.in_background(syms)
             note = (f"Company figures are still being fetched from NSE for {left} of {len(list(syms))} stocks (a few minutes the first time). "
                     "Stocks without them are not listed yet: try again shortly.")
+    if frames_fn is None and symbols is None:
+        todo = D.extras_wanted(u, syms, tfs)
+        if todo:
+            D.extras_in_background(todo)
+            note = ((note + " ") if note else "") + (f"Prices of {len(todo)} stocks outside the Nifty 500 and F&O are still downloading (some minutes the first time, "
+                                                     "then a short top-up each time). Those not downloaded yet are not listed: try again shortly.")
     today = M.now_ist().date()
     from . import scanner as SC                          # the same candles as the scan: finished ones, unless early mode is on
     closed_by = None if SC.settings().get("early_forming") else SC._ist(M.now_ist()) - pd.Timedelta(seconds=SC.seal_grace())

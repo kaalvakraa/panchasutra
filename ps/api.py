@@ -179,7 +179,7 @@ def filter_list():
         last = {}
     for f in SC.filters(all_=True):
         out.append({"id": f["id"], "title": f["title"], "name": f["name"], "bias": f["bias"], "scan": f["scan"], "timeframe": TFL.get(f["timeframe"], f["timeframe"]),
-                    "universe": "F&O stocks" if f["universe"] == "fno_stocks" else "NSE cash (Nifty 500 + F&O)", "enabled": f["enabled"],
+                    "universe": {"fno_stocks": "F&O stocks", "nse_all": "All NSE stocks"}.get(f["universe"], "NSE cash (Nifty 500 + F&O)"), "enabled": f["enabled"],
                     "in_score": f.get("in_score", True), "note": f.get("note"), "fixed": f.get("fixed", False), "source": f.get("source"),
                     "conditions": [_cond_text(c) for c in f["all"]] + [f"one of: {_cond_text(c)}" for c in f.get("any") or []],
                     "problems": E.validate(f, SC.FIELDS), "custom": bool(f.get("custom")),

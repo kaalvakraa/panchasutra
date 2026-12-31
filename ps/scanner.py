@@ -249,6 +249,12 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
                 FU.prefetch(wanting, log=lambda m: print(m, flush=True))    # the first time takes some minutes
             else:
                 FU.in_background(wanting, log=lambda m: print(m, flush=True))     # never holds up the live scans
+    if real:
+        todo = D.extras_wanted(u, by_sym, set().union(*(E.timeframes(f) for f in fl)) if fl else set())
+        if todo and kind == "eod":
+            D.fetch_extras(todo, log=lambda m: print(m, flush=True))        # the evening work may take its time
+        elif todo:
+            D.extras_in_background(todo, log=lambda m: print(m, flush=True))    # never holds up the live scans
     prog = PROGRESS.get(kind, {})
     prog.update(done=0, total=len(by_sym))
     from . import cpu

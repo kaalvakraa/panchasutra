@@ -41,7 +41,7 @@ def test_chartink_clauses_are_read_into_rows(text, rows):
 
 def test_scan_and_universe_follow_the_clause():
     d = UF.from_chartink("( {cash} ( latest close > 100 ) )", "T")
-    assert (d["scan"], d["timeframe"], d["universe"]) == ("eod", "1d", "nse_cash")
+    assert (d["scan"], d["timeframe"], d["universe"]) == ("eod", "1d", "nse_all")
     d = UF.from_chartink("( {33489} ( [0] 5 minute close > [0] 5 minute vwap and latest close > 50 ) )", "T")
     assert (d["scan"], d["timeframe"], d["universe"]) == ("intraday", "5m", "fno_stocks")
 
