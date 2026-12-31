@@ -186,6 +186,15 @@ def refs(flt):
     return out
 
 
+def company_figures(flt):
+    """Does the screener ask for market cap, PE, sales and the like?"""
+    exprs = [c["expr"] for c in list(flt["all"]) + list(flt.get("any") or []) if "expr" in c]
+    if not exprs:
+        return False
+    from . import chartexpr as X
+    return any(X.uses_company_figures(t) for t in exprs)
+
+
 def timeframes(flt):
     return {parse(r)[0] for r in refs(flt)}
 

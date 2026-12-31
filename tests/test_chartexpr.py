@@ -57,6 +57,19 @@ def test_ichimoku_is_the_one_the_built_in_screeners_use(frames, name, column):
     assert v == round(float(frames["d"][column].iloc[-1]), 2)
 
 
+def test_formulas_that_match_chartink(frames):
+    """Settled by comparing stock lists with Chartink's own on 506 stocks: its ATR is an exponential average of the true
+    range, and its plain Stochastic RSI is not smoothed."""
+    t = frames["d"]
+    pc = t.close.shift()
+    tr = np.fmax(np.fmax(t.high - t.low, (t.high - pc).abs()), (t.low - pc).abs())
+    assert X.check(fresh(frames), "latest avg true range( 14 ) > 0")["values"]["lhs"] == round(float(tr.ewm(span=14, adjust=False).mean().iloc[-1]), 2)
+    r = I.param_column("rsi_14", t)
+    r = r if hasattr(r, "rolling") else __import__("pandas").Series(r)
+    raw = 100 * (r - r.rolling(14).min()) / (r.rolling(14).max() - r.rolling(14).min())
+    assert X.check(fresh(frames), "latest stochrsi( 14 ) > -1")["values"]["lhs"] == round(float(raw.iloc[-1]), 2)
+
+
 def test_maths_counting_and_any_series(frames):
     c = frames["d"].close.to_numpy()
     assert holds(frames, "latest close - latest open > -10000")
@@ -99,7 +112,7 @@ def test_every_name_can_be_worked_out(frames):
             text = f"latest {name}( {' , '.join(map(str, defaults))} ) > -1000000"
         else:
             text = f"latest {name} > -100000000"
-        if X.check(fresh(frames), text)["ok"] is None:
+        if X.check(fresh(frames), text)["ok"] is None and not kind.startswith("f_"):     # company figures need a real stock
             bad.append(name)
         UF.from_chartink(text, "x")
     assert not bad and len(X.NAMES) > 200

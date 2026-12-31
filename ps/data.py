@@ -510,4 +510,6 @@ def frames(sym, tfs, live_1m=None, today=None, build=None, closed_by=None, last_
                 out["w"] = build(_period(d, "W-FRI"), False)
             if "mo" in tfs:
                 out["mo"] = build(_period(d, "M"), False)
+    for t in out.values():
+        t.attrs["sym"] = sym                        # a screener on company figures asks which stock this is
     return out

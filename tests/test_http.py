@@ -294,8 +294,8 @@ def test_stock_window_routes(base, tmp_path, monkeypatch):
     assert code == 200 and any(i["key"] == "supertrend" for i in cat["indicators"])
     code, r = call(base, "/api/ps/screeners/parse", {"text": "( {cash} ( latest rsi( 14 ) crossed above 60 ) )", "title": "RSI"})
     assert code == 200 and r["ok"] and r["view"]["rows"][0]["text"] == "daily RSI(14) crossed above 60"
-    code, r = call(base, "/api/ps/screeners/parse", {"text": "latest market cap > 500"})
-    assert code == 200 and not r["ok"] and "company data" in r["error"]
+    code, r = call(base, "/api/ps/screeners/parse", {"text": "latest return on equity > 15"})
+    assert code == 200 and not r["ok"] and "does not give" in r["error"]
     code, r = call(base, "/api/ps/screeners/save", {"definition": {"title": "RSI", "all": [{"field": "d.rsi_14", "op": "crosses_above", "ref": 60}]}})
     assert r["ok"] and r["screener"]["id"] == 1001
     code, f = call(base, "/api/ps/filters")

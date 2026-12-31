@@ -47,7 +47,7 @@ def test_scan_and_universe_follow_the_clause():
 
 
 @pytest.mark.parametrize("text,want", [
-    ("latest market cap > 500", "company data"),
+    ("latest debt to equity < 1", "does not give"),
     ("latest close", "expected a comparison"),
     ("latest banana( 3 ) > 1", "did not understand"),
     ("latest close > [1] 15 minute close", "latest candle or earlier"),

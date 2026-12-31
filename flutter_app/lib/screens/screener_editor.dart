@@ -718,6 +718,7 @@ class _Result extends StatelessWidget {
                   : '$n stock${n == 1 ? '' : 's'} match${n == 1 ? 'es' : ''} right now (${r['checked']} checked, ${r['timeframe']} candles, ${r['scan'] == 'eod' ? 'end-of-day' : 'intraday'} scan).',
               style: t.textTheme.titleSmall,
             ),
+            if (r['note'] != null) Text('${r['note']}', style: t.textTheme.bodySmall?.copyWith(color: Palette.warn)),
             if ((r['missing'] as num? ?? 0) > 0) Text('${r['missing']} stocks had too few candles for one of the conditions.', style: t.textTheme.bodySmall),
             const SizedBox(height: Gap.sm),
             Wrap(

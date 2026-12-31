@@ -22,11 +22,12 @@ class ChartinkError(ValueError):
 
 
 # ------------------------------------------------------------------------------------------------ words
-TF_WORDS = {"latest": "d", "daily": "d", "weekly": "w", "monthly": "mo", "quarterly": "x:q", "yearly": "x:y", "hourly": "h1"}
+TF_WORDS = {"latest": "d", "daily": "d", "weekly": "w", "monthly": "mo", "quarterly": "x:q", "yearly": "x:y", "ttm": "x:y", "hourly": "h1"}
 MINUTES = {1: "m1", 3: "m3", 5: "m5", 10: "m10", 15: "m15", 30: "m30", 60: "h1"}
-PERIODS = {"day": "d", "week": "w", "month": "mo", "quarter": "x:q", "year": "x:y", "candle": None}
-FUNDAMENTALS = ("market cap", "market capitalization", "pe ratio", "price to earning", "eps", "net profit", "net sales", "sales", "book value", "dividend yield",
-                "debt to equity", "roe", "roce", "promoter holding", "face value", "operating profit", "reserves", "quarterly", "return on")
+PERIODS = {"day": "d", "week": "w", "month": "mo", "quarter": "x:q", "year": "x:y", "yr": "x:y", "qtr": "x:q", "candle": None}
+# company figures NSE gives no dependable numbers for
+NOT_KEPT = ("book value", "price to book", "dividend", "debt", "roe", "roce", "return on", "promoter", "public holding", "fii", "dii", "reserves", "operating profit",
+            "operating margin", "ebitda", "cash flow", "face value", "current ratio", "interest coverage", "total assets", "liabilit", "peg")
 CMP = [("crossed above", "crosses_above"), ("crosses above", "crosses_above"), ("cross above", "crosses_above"), ("crossed below", "crosses_below"),
        ("crosses below", "crosses_below"), ("cross below", "crosses_below"), ("greater than or equal to", ">="), ("less than or equal to", "<="),
        ("greater than equal to", ">="), ("less than equal to", "<="), ("greater than", ">"), ("less than", "<"), ("not equal to", "!="),
@@ -60,7 +61,8 @@ _name("roc", "roc|rate of change", [10], True)
 _name("max", "max|highest", [20], True)
 _name("min", "min|lowest", [20], True)
 _name("sum", "sum", [20], True)
-_name("atr", "atr|average true range|avg true range", [14])
+_name("atr", "atr", [14])
+_name("atre", "average true range|avg true range", [14])          # Chartink's: an exponential average of the true range
 _name("trange", "true range", [])
 _name("adx", "adx", [14])
 _name("pdi", "adx di positive|di positive|plus di|+di", [14])
@@ -76,7 +78,8 @@ _name("stochk", "slow stochastic %k|stochastic %k|slow stochastic k|stochastic k
 _name("stochd", "slow stochastic %d|stochastic %d|slow stochastic d|stochastic d", [14, 3])
 _name("fstochk", "fast stochastic %k|fast stochastic k", [14, 3])
 _name("fstochd", "fast stochastic %d|fast stochastic d", [14, 3])
-_name("stochrsik", "stochrsi %k|stoch rsi %k|stochastic rsi %k|stoch rsi|stochrsi|stochastic rsi", [14, 14, 3, 3])
+_name("stochrsik", "stochrsi %k|stoch rsi %k|stochastic rsi %k", [14, 14, 3, 3])
+_name("stochrsir", "stoch rsi|stochrsi|stochastic rsi", [14, 14, 1, 1])          # Chartink's plain one is not smoothed
 _name("stochrsid", "stochrsi %d|stoch rsi %d|stochastic rsi %d", [14, 14, 3, 3])
 _name("cci", "cci|commodity channel index", [20])
 _name("mfi", "mfi|money flow index", [14])
@@ -118,6 +121,13 @@ _name("least", "least")
 _name("count", "count")
 _name("countstreak", "countstreak|count streak")
 _name("change", "change %|% change|percent change|%change|day change %")
+for _k, _w in (("f_mcap", "market cap|market capitalization|market capitalisation|mcap"), ("f_ffmcap", "free float market cap|ffmc"),
+               ("f_pe", "pe ratio|pe|price to earning|price to earnings|price to earning ratio|price earnings ratio|stock pe"),
+               ("f_sector_pe", "industry pe|sector pe|industry price to earning"), ("f_eps", "eps|earnings per share|earning per share|eps after extraordinary items basic|eps after extraordinary items diluted"),
+               ("f_sales", "net sales|gross sales|sales|total income|revenue|turnover sales"), ("f_profit", "net profit / reported profit after tax|net profit after tax|net profit|profit after tax|pat"),
+               ("f_pbt", "profit before tax|pbt"), ("f_sales_growth", "sales growth|revenue growth"), ("f_profit_growth", "profit growth|net profit growth"),
+               ("f_margin", "net profit margin|npm"), ("f_delivery", "delivery percentage|delivery %|% delivery|delivery")):
+    _name(_k, _w)
 _PHRASES = sorted(NAMES, key=lambda w: -len(w.split()))
 
 TOKEN = re.compile(r"\{[^}]*\}|\[\s*[=]?\s*-?\d+\s*\]|\d+\.\d+|\.\d+|\d+|>=|<=|!=|<>|==|&&|\|\||[+\-]di\b|[()<>=,*/+\-]|%[a-z]+|[a-z_][a-z0-9_]*(?:-(?:open|high|low|close))?%?|%")
@@ -290,8 +300,11 @@ class Parser:
                 if self.peek() != "ago":
                     raise ChartinkError(f"expected 'ago' near '{self.near()}'")
                 self.eat()
-                ago += n
-                tf = PERIODS[unit] or tf
+                if PERIODS[unit] == "x:y" and tf == "x:q":            # "quarterly ... 1 year ago": the same quarter a year before
+                    ago += 4 * n
+                else:
+                    ago += n
+                    tf = PERIODS[unit] or tf
                 continue
             if number(x) and unit in ("minute", "min", "hour"):
                 n = int(float(self.eat()))
@@ -306,6 +319,8 @@ class Parser:
                 continue
             if x in TF_WORDS:
                 self.eat()
+                if tf == "x:y" and TF_WORDS[x] == "x:q":
+                    ago *= 4
                 if tf is None or x != "latest":
                     tf = TF_WORDS[x]
                 continue
@@ -319,16 +334,16 @@ class Parser:
             node = self.sum_()
             self.eat(")")
             return ["ago", ago, node]
-        if number(self.peek()):
+        if number(self.peek()) and (self.peek(1) or "").rstrip("s") not in PERIODS:
             return ["num", float(self.eat())]
         for w in _PHRASES:
             if self.phrase(w):
                 break
         else:
             left = " ".join(t for t, _, _ in self.tk[self.i:self.i + 4])
-            data = next((f for f in FUNDAMENTALS if left.startswith(f)), None)
+            data = next((f for f in NOT_KEPT if left.startswith(f)), None)
             if data:
-                raise ChartinkError(f"'{data}' is company data, which this app does not have (it works from prices and volume): remove that condition")
+                raise ChartinkError(f"'{left.split(' (')[0]}' is company data that NSE does not give dependably: market cap, PE, EPS, sales, profit and their growth are offered; remove that condition")
             raise ChartinkError(f"did not understand '{self.near()}'")
         kind, defaults, series = NAMES[w]
         tf = tf or "d"
@@ -395,6 +410,16 @@ def compiled(text):
             _READ.clear()
         tree = _READ[text] = read(text)
     return tree
+
+
+def uses_company_figures(text):
+    def walk(n):
+        if not isinstance(n, list) or not n:
+            return False
+        if n[0] == "term" and str(n[3]).startswith("f_"):
+            return True
+        return any(walk(x) for x in n[1:])
+    return walk(compiled(text))
 
 
 def needed(text):
@@ -541,6 +566,9 @@ def indicator(kind, nums, f):
             return _ha(f)[kind[3:]]
         if kind == "trange":
             return I._tr(h, l, c)
+        if kind == "atre":
+            pc = shift(c, 1)
+            return _ema(np.fmax(np.fmax(h - l, np.abs(h - pc)), np.abs(l - pc)), nums[0])
         if kind in ("atr", "adx", "pdi", "mdi", "cci", "mfi", "willr", "obv"):
             col = "obv" if kind == "obv" else f"{kind}_{int(nums[0])}"
             return I.param_column(col, f)
@@ -566,12 +594,12 @@ def indicator(kind, nums, f):
                 return roll(raw, k, np.mean)
             slow = roll(raw, k, np.mean)
             return slow if kind == "stochk" else roll(slow, k, np.mean)
-        if kind in ("stochrsik", "stochrsid"):
+        if kind in ("stochrsik", "stochrsid", "stochrsir"):
             rn, sn, k, d = (int(x) for x in nums)
             r = I._rsi(c, rn)
             raw = 100 * (r - roll(r, sn, mn)) / safe(roll(r, sn, mx) - roll(r, sn, mn))
             kk = roll(raw, k, np.mean)
-            return kk if kind == "stochrsik" else roll(kk, d, np.mean)
+            return roll(kk, d, np.mean) if kind == "stochrsid" else kk
         if kind in ("aroonup", "aroondown", "aroonosc"):
             n = int(nums[0])
             up, dn = np.full(len(c), np.nan), np.full(len(c), np.nan)
@@ -690,6 +718,15 @@ class Calc:
             return a + b if k == "+" else a - b if k == "-" else a * b if k == "*" else a / b
         _, tf, ago, kind, nums, source = n
         at = back + ago
+        if kind.startswith("f_"):                       # company figures: a quarter or a year back, not a candle
+            from . import fundamentals as FU
+            sym = next((t.attrs["sym"] for t in self.frames.values() if getattr(t, "attrs", {}).get("sym")), None)
+            d = self.table("d")
+            if sym is None:
+                return None
+            close = float(d["close"].iloc[-1]) if d is not None and len(d) else None
+            per = "q" if tf == "x:q" else "y"
+            return FU.value(sym, kind, per, at if tf in ("x:q", "x:y") else 0, close)
         if kind.startswith("math_") or kind in ("greatest", "least"):
             got = [self.value(a, at) for a in nums]
             if any(g is None for g in got):

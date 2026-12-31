@@ -514,6 +514,14 @@ def preview(defn, limit=60, symbols=None, frames_fn=None):
     u = D.universe()
     syms = symbols if symbols is not None else D.members(u, defn["universe"])
     tfs = E.timeframes(defn)
+    note = None
+    if E.company_figures(defn) and frames_fn is None:
+        from . import fundamentals as FU
+        left = len(FU.stale(syms))
+        if left:
+            FU.in_background(syms)
+            note = (f"Company figures are still being fetched from NSE for {left} of {len(list(syms))} stocks (a few minutes the first time). "
+                    "Stocks without them are not listed yet: try again shortly.")
     today = M.now_ist().date()
     from . import scanner as SC                          # the same candles as the scan: finished ones, unless early mode is on
     closed_by = None if SC.settings().get("early_forming") else SC._ist(M.now_ist()) - pd.Timedelta(seconds=SC.seal_grace())
@@ -535,5 +543,5 @@ def preview(defn, limit=60, symbols=None, frames_fn=None):
             hits.append({"symbol": sym, "close": None if close is None else round(close, 2),
                          "bar_time": str(base.index[-1]) if base is not None and len(base) else None,
                          "conditions": [{"text": c["text"], "ok": c["ok"]} for c in r["conditions"]]})
-    return {"matches": hits[:limit], "count": len(hits), "checked": checked, "missing": missing,
+    return {"note": note, "matches": hits[:limit], "count": len(hits), "checked": checked, "missing": missing,
             "scan": defn["scan"], "timeframe": defn["timeframe"], "rows": view(defn)["rows"]}
