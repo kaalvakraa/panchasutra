@@ -39,7 +39,7 @@ class UniverseSwitch extends StatelessWidget {
 }
 
 const _groups = [
-  ('filter', 'The 28 filters'),
+  ('filter', 'The Check Post'),
   ('screener', 'My screeners'),
   ('setup', 'My trade setups'),
   ('indicator', 'My indicators'),

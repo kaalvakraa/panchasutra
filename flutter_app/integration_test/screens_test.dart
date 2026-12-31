@@ -12,7 +12,7 @@ import 'package:panchasutra/api.dart';
 import 'package:panchasutra/main.dart' as app;
 import 'package:panchasutra/stock_window.dart';
 
-const sections = ['Market Lab', 'Top 10', 'Intraday', 'End of day', 'Paper trading', '28 filters', 'Connectors', 'Health', 'Settings'];
+const sections = ['Market Lab', 'Top 10', 'Intraday', 'End of day', 'Paper trading', 'The Check Post', 'Connectors', 'Health', 'Settings'];
 
 Future<void> pumpFor(WidgetTester tester, Duration d) async {
   final end = DateTime.now().add(d);
@@ -146,7 +146,7 @@ void main() {
     await saveShot(tester, find.byType(NavigationRail), 'iifl-card.png');
 
     // v0.3 part 7: Add screener, paste a Chartink clause, try it, save it: it is in the next scan's results
-    await tester.tap(find.text('28 filters').first);
+    await tester.tap(find.text('The Check Post').first);
     await pumpFor(tester, const Duration(seconds: 3));
     await tester.tap(find.text('Add screener'));
     await pumpFor(tester, const Duration(seconds: 2));

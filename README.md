@@ -1,4 +1,4 @@
-# Panchasutra: the 28 Panchasutra screeners as a desktop scanner, built on Market Lab
+# Panchasutra: the 28 Panchasutra screeners as a desktop scanner
 
 A Windows app for studying NSE stocks and practising with pretend money.
 
@@ -428,11 +428,6 @@ The 28 definitions are in `ps/filters/panchasutra_filters.json`, one rule per Ch
 compare a 15-minute bar's volume with the daily 20-day average as written on Chartink (an optional setting fixes
 that), and #22 is a price list rather than a signal, so it is not counted in the score.
 
-### Credit
-Panchasutra is built on [Market Lab](https://github.com/heysanjeevv/market-lab) by its contributors, used under the
-MIT license (see `LICENSE`). Everything below this section is Market Lab's own guide, which still applies: the
-dashboard, the broker connections and the data sources are Market Lab's.
-
 ---
 
 # Market Lab: an NSE market dashboard you run on your own computer
@@ -536,7 +531,7 @@ At the very top of the dashboard you choose where prices come from: **Free data*
 
 Costs were checked in December 2026; brokers change them, so look at your broker's page before you pay for anything.
 
-**About "Tested":** only FYERS (free plan) has run on a real account in Panchasutra: login, live stream and past candles. Angel One's stream ran on one in Market Lab, which this app is built on. The other connections are built from each broker's official documentation and checked with recorded or made-up data: expect problems. If yours works, or does not, please [tell us](https://github.com/kaalvakraa/panchasutra/issues) with the message shown in the app. **Never paste your keys or login codes there.**
+**About "Tested":** only FYERS (free plan) has run on a real account in Panchasutra: login, live stream and past candles. Angel One's stream ran on one in an earlier version of this code. The other connections are built from each broker's official documentation and checked with recorded or made-up data: expect problems. If yours works, or does not, please [tell us](https://github.com/kaalvakraa/panchasutra/issues) with the message shown in the app. **Never paste your keys or login codes there.**
 
 **Brokers that ask for a login every day:** Zerodha, FYERS, Shoonya, Flattrade and Paytm Money end the session each day; that is their rule. Press the blue **Log in** button at the top, log in on the broker's own page, and you come back to Market Lab. If the browser does not come back by itself, copy the address it shows and paste it in the box in the panel.
 
@@ -856,7 +851,7 @@ You need **Python 3.10 or newer** ([python.org/downloads](https://www.python.org
 
 **Mac / Linux**
 ```bash
-git clone https://github.com/heysanjeevv/market-lab.git   # or: Code > Download ZIP
+git clone https://github.com/kaalvakraa/panchasutra.git   # or: Code > Download ZIP
 cd market-lab
 bash install.sh
 ```

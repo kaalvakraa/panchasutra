@@ -142,7 +142,7 @@ class _AboutCardState extends State<AboutCard> {
                 context: context,
                 applicationName: 'Panchasutra',
                 applicationVersion: _version,
-                applicationLegalese: 'MIT licence. Built on Market Lab (MIT).',
+                applicationLegalese: 'MIT licence.',
               ),
               child: const Text('App licences'),
             ),

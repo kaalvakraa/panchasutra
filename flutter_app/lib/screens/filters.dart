@@ -186,7 +186,7 @@ class _FiltersScreenState extends State<FiltersScreen> {
       children: [
         ScreenHeader(
           icon: Icons.filter_alt,
-          title: 'The 28 filters',
+          title: 'The Check Post',
           info: filters.isEmpty
               ? null
               : '$on of ${filters.length} switched on. The Panchasutra screeners from Chartink, as the rules this app checks'

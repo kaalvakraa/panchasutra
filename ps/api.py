@@ -197,6 +197,8 @@ def removed_list():
 
 
 def _cond_text(c):
+    if "expr" in c:
+        return c["expr"]
     if c.get("op") in E.CROSS or c.get("op") == "==":
         r = E.describe(c["ref"]) if isinstance(c["ref"], str) else f"{c['ref']:g}"
         m = f"{c['mult']:g} x " if c.get("mult") else ""

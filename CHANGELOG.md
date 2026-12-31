@@ -26,6 +26,9 @@
 - **Pine Script version 6 scripts of nearly any kind can be saved and drawn:** `switch`, arrays, maps, matrices, types, methods and enums,
   functions with default values, `for ... in`, lines, labels, boxes, tables, fills, `request.security`, and many more `str.*`, time and
   `ta.*` functions. A script asked for on another timeframe never shows a price that was not known yet.
+- **Paste any Chartink scan:** Ichimoku, Parabolic SAR, Heikin Ashi, pivots and over 200 other indicator names, maths between them,
+  nested "or" groups, count and count streak, any time frame (45 minute, 2 hour, quarterly, yearly). Simple conditions become rows; the
+  rest are kept as written. Company data (market cap, PE and the like) is not available. The "28 filters" menu is now The Check Post.
 - **Any time frame on any chart:** type it in the box beside the time-frame buttons (7m, 45m, 3h, 2D, 3W, 6M), or just type a number
   on the chart. Minute candles start again at 09:15 each day. The last few typed ones stay as buttons.
 - **Pick a Nifty index on Intraday and End of day:** 75 of NSE's indices. The screeners then look at that index's stocks, outside the

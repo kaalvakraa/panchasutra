@@ -47,12 +47,9 @@ def test_scan_and_universe_follow_the_clause():
 
 
 @pytest.mark.parametrize("text,want", [
-    ("latest close > latest parabolic sar( 0.02 , 0.02 , 0.2 )", "parabolic sar"),
-    ("latest close - latest open > 5", "adding or subtracting"),
-    ("latest close > 2 minute close", "2 minute candles are not offered"),
+    ("latest market cap > 500", "company data"),
     ("latest close", "expected a comparison"),
-    ("( latest close > 5 or latest close < 2 ) and ( latest rsi( 14 ) > 50 or latest rsi( 14 ) < 20 )", "only one group of 'or'"),
-    ("latest sma( latest rsi( 14 ) , 5 ) > 50", "not supported"),
+    ("latest banana( 3 ) > 1", "did not understand"),
     ("latest close > [1] 15 minute close", "latest candle or earlier"),
 ])
 def test_what_the_reader_cannot_take_is_named(text, want):

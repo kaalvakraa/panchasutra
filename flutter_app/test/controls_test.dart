@@ -88,7 +88,7 @@ void main() {
       }
       return null;
     });
-    await go(t, '28 filters');
+    await go(t, 'The Check Post');
     final f = (fixture('ps_filters')['filters'] as List).firstWhere((f) => f['scan'] == 'intraday') as Map;
     await t.enterText(find.widgetWithText(TextField, 'Search filters'), '${f['title']}');
     await t.pumpAndSettle();
@@ -205,7 +205,7 @@ void main() {
   // ---- the QA round of 24 December 2026
   testWidgets('a pasted clause is read before it is tried or saved', (t) async {
     final (_, fake) = await pump(t, (r) async => null);
-    await go(t, '28 filters');
+    await go(t, 'The Check Post');
     await t.tap(find.text('Add screener'));
     await t.pumpAndSettle();
     await t.enterText(find.widgetWithText(TextField, 'Name of the screener'), 'My volume scan');
@@ -514,7 +514,7 @@ void main() {
     await pump(t, (r) async => null);
     t.view.physicalSize = const Size(880, 480);
     await t.pumpAndSettle();
-    for (final s in ['Top 10', 'Intraday', 'End of day', 'AI models', 'Paper trading', '28 filters', 'Connectors', 'Health', 'Settings']) {
+    for (final s in ['Top 10', 'Intraday', 'End of day', 'AI models', 'Paper trading', 'The Check Post', 'Connectors', 'Health', 'Settings']) {
       await t.ensureVisible(find.text(s).first);
       await go(t, s);
       expect(t.takeException(), isNull, reason: s);
@@ -660,7 +660,7 @@ void main() {
 
   testWidgets("a condition's number boxes show the numbers it uses", (t) async {
     final (_, fake) = await pump(t, (r) async => null);
-    await go(t, '28 filters');
+    await go(t, 'The Check Post');
     await t.tap(find.text('Add screener'));
     await t.pumpAndSettle();
     expect(find.widgetWithText(TextField, '14'), findsOneWidget);                      // RSI(14)

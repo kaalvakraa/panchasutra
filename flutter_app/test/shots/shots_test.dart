@@ -39,7 +39,7 @@ void main() {
     ('End of day', 'eod'),
     ('AI models', 'models'),
     ('Paper trading', 'paper'),
-    ('28 filters', 'filters'),
+    ('The Check Post', 'filters'),
     ('Connectors', 'connectors'),
     ('Health', 'health'),
     ('Settings', 'settings'),

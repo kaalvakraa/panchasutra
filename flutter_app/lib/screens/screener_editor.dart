@@ -35,7 +35,7 @@ class Operand {
 }
 
 class CondRow {
-  CondRow({Operand? left, this.op = '>', this.rightIsNumber = true, this.number = 0, Operand? right, this.mult, this.any = false})
+  CondRow({Operand? left, this.op = '>', this.rightIsNumber = true, this.number = 0, Operand? right, this.mult, this.any = false, this.expr})
     : left = left ?? Operand(),
       right = right ?? Operand();
   Operand left, right;
@@ -44,6 +44,9 @@ class CondRow {
   double number;
   double? mult;
   bool any;
+
+  /// A condition the rows cannot hold, kept as written in Chartink's words.
+  final String? expr;
 }
 
 class ScreenerEditor extends StatefulWidget {
@@ -115,8 +118,12 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
     rows.clear();
     for (final r in (v['rows'] as List? ?? const [])) {
       final m = Map<String, dynamic>.from(r as Map);
-      if (m['left'] == null) continue;
       final raw = m['raw'] as Map;
+      if (raw['expr'] != null) {
+        rows.add(CondRow(expr: '${raw['expr']}', any: m['any'] == true));
+        continue;
+      }
+      if (m['left'] == null) continue;
       final ref = raw['ref'];
       rows.add(
         CondRow(
@@ -187,7 +194,7 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
   }
 
   Map<String, dynamic> definition() {
-    Map<String, dynamic> cond(CondRow r) => {
+    Map<String, dynamic> cond(CondRow r) => r.expr != null ? {'expr': r.expr} : {
       'field': ref(r.left),
       'op': r.op,
       'ref': r.rightIsNumber ? r.number : ref(r.right),
@@ -406,7 +413,7 @@ class _ScreenerEditorState extends State<ScreenerEditor> {
   }
 
   List<Widget> _pastePart(ThemeData t) => [
-    Text('Paste a Chartink scan clause. It is read into rows you can check and change before saving.', style: t.textTheme.bodySmall),
+    Text('Paste a Chartink scan clause (or conditions written like it). Simple ones become rows you can change; the rest are kept as written.', style: t.textTheme.bodySmall),
     const SizedBox(height: Gap.sm),
     TextField(
       controller: paste,
@@ -463,6 +470,18 @@ class _RowEditor extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     final ops = (editor.cat!['ops'] as List).cast<Map>();
+    if (row.expr != null) {
+      return Card(
+        margin: const EdgeInsets.only(bottom: Gap.sm),
+        child: Padding(
+          padding: const EdgeInsets.all(Gap.md),
+          child: Row(children: [
+            Expanded(child: SelectableText('${row.any ? 'one of: ' : ''}${row.expr}', style: const TextStyle(fontFamily: 'monospace', fontSize: 13))),
+            IconButton(tooltip: 'Remove this condition', onPressed: onRemove, icon: const Icon(Icons.delete_outline)),
+          ]),
+        ),
+      );
+    }
     return Card(
       margin: const EdgeInsets.only(bottom: Gap.sm),
       child: Padding(

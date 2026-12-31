@@ -44,7 +44,7 @@ void main() {
     await pumpFor(tester, const Duration(seconds: 1));
 
     // ---- a screener is removed and brought back
-    await tester.tap(find.text('28 filters').first);
+    await tester.tap(find.text('The Check Post').first);
     final arrows = find.descendant(of: find.byType(FiltersScreen), matching: find.byIcon(Icons.expand_more));
     expect(await shows(arrows), isTrue, reason: 'the filters did not open');
     await tester.tap(arrows.first);      // the first filter opens

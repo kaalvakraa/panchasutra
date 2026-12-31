@@ -400,7 +400,7 @@ class _ScanScreenState extends State<ScanScreen> {
   }
 
   String get _noneLeft => 'Every ${widget.kind == 'eod' ? 'end-of-day' : 'intraday'} screener was removed, so there is nothing to scan for. '
-      'Bring one back in the 28 filters section, under "Removed screeners", or add your own.';
+      'Bring one back in The Check Post, under "Removed screeners", or add your own.';
 
   /// " · next scan 10:25" for intraday while the market is open.
   String _next(BuildContext context) {
