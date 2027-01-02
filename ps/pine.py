@@ -2421,24 +2421,24 @@ def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None, data=Non
         r = Run(tree, bars, tf)
         r.lazy = version(src) >= 6
         r.over = inputs if isinstance(inputs, dict) else {}
-        choice = r.over.get("__tz") if r.over.get("__tz") in MORE.TZ_CHOICES else "Automatic"
+        choice = r.over.get("__tz") if r.over.get("__tz") in MORE.TZ_CHOICES else MORE.TZ_CHOICES[0]
         r.tz_auto = choice == "Automatic"
         r.data = (data or PD.Data(sym, tf, PS.TF_MINUTES.get(tf))).over(bars["time"])
         if is_strategy(src):
             r.book = PS.Book(bars, tf, smart, cost)
             ends = r.close_time(r.n - 1)
             r.book.forming = now is not None and ends is not None and now < ends
-        held = MORE.INDIAN.set(choice == "Indian market time")
-        swapped = MORE.auto_swap(src, list(bars["time"])) if r.tz_auto else frozenset()
+        # the default: every zone the script names is read as India's (the clock of a candle, sessions, and dates built in that zone);
+        # an instant converted to a zone stays what it is. "Automatic" does so only for zones whose session never meets NSE hours.
+        swapped = MORE.named_zones(src) if choice == MORE.TZ_CHOICES[0] else MORE.auto_swap(src, list(bars["time"])) if r.tz_auto else frozenset()
         held2 = MORE.SWAP.set((swapped, frozenset(int(round(float(t) * 1000)) for t in bars["time"]) if swapped else frozenset()))
-        if swapped:
+        if swapped and r.tz_auto:
             r.warn(f'{", ".join(sorted(swapped))}: the session the script gives never falls in NSE hours, so this zone is read as Indian time. '
                    'To read it as written, choose "As written" under Time zones in the settings')
         try:
             r.execute()
         finally:
             MORE.SWAP.reset(held2)
-            MORE.INDIAN.reset(held)
     except PineError as e:
         return {"ok": False, "error": e.text()}
     except RecursionError:
@@ -2464,7 +2464,7 @@ def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None, data=Non
         r.warn(f'The script reads the clock in {", ".join(zones)}, which is not NSE time. If it should follow Indian market hours, choose '
                '"Indian market time" under Time zones in the script\'s settings')
     if MORE.FOREIGN.search(src):                   # a zone outside India is named: how to read it can be chosen in the settings
-        r.inputs["__tz"] = {"title": "Time zones in the script", "key": "__tz", "type": "string", "value": "Automatic", "options": MORE.TZ_CHOICES,
+        r.inputs["__tz"] = {"title": "Time zones in the script", "key": "__tz", "type": "string", "value": MORE.TZ_CHOICES[0], "options": MORE.TZ_CHOICES,
                             **({"now": choice} if "__tz" in r.over else {})}
     if r.book is None and not plots and not r.shapes and not r.hlines and not r.bg and not r.barc and not drawings and not r.candles and not any(latest or s["kind"] == "alert" for s in r.signals.values()):
         if not _calls(tree, "plotshape", "plotchar", "plotarrow", "plotcandle", "plotbar", "hline", *MORE.DRAWS):

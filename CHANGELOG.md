@@ -26,6 +26,10 @@
 - **Pine Script version 6 scripts of nearly any kind can be saved and drawn:** `switch`, arrays, maps, matrices, types, methods and enums,
   functions with default values, `for ... in`, lines, labels, boxes, tables, fills, `request.security`, and many more `str.*`, time and
   `ta.*` functions. A script asked for on another timeframe never shows a price that was not known yet.
+- **Scripts written for other time zones run on NSE stocks with no change:** by default every zone a script names (America/New_York,
+  Europe/London, Asia/Tokyo, UTC...) is read as Indian market time: the clock of a candle, sessions, and dates built in that zone.
+  An instant converted to a zone keeps its real clock. "Automatic" (only zones whose session never meets NSE hours) and
+  "As written" are still in the script's settings under Time zones.
 - **Checked hard:** 6,000 random and odd scans (nothing crashed), 54 indicators against textbook maths (all equal), and stock lists
   against Chartink's own on 505 stocks. Fixed: text the reader did not know (a stray %, brackets, foreign letters, invisible marks)
   was silently ignored and could change what a scan meant; it is now refused or, for harmless copy noise, removed. "1.5 day ago" is

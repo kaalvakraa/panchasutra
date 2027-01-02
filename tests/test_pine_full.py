@@ -38,7 +38,7 @@ def test_no_built_in_is_unknown():
 def test_time_zones_by_name_follow_their_summer_time():
     got = last('plot(hour(timestamp("2026-01-15 12:00 +0000"), "America/New_York"))\nplot(hour(timestamp("2026-07-15 12:00 +0000"), "America/New_York"))\n'
                'plot(hour(timestamp("Europe/London", 2026, 7, 1, 12, 0), "UTC"))\nplot(hour(timestamp("2026-07-15 12:00 +0000"), "GMT+5:30"))\n'
-               'plot(na(time(timeframe.period, "0930-1600", "America/New_York")) ? 0 : 1)')
+               'plot(na(time(timeframe.period, "0930-1600", "America/New_York")) ? 0 : 1)', inputs={"__tz": "As written"})
     assert got[:4] == [7, 8, 11, 17] and got[4] in (0, 1)
     assert "is not a time zone" in run('plot(hour(time, "Mars/Base"))')["error"]
 

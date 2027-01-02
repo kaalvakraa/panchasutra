@@ -83,36 +83,58 @@ def test_fetching_stops_when_nse_does_not_answer(tmp_path, monkeypatch):
 
 # five-minute candles of one NSE day
 DAY = [{"time": 1798602300 + i * 300, "open": 10, "high": 11, "low": 9, "close": 10, "volume": 1} for i in range(75)]
+AUTO, WRITTEN = {"__tz": "Automatic"}, {"__tz": "As written"}
 SRC = '//@version=6\nindicator("x")\nplot(na(time(timeframe.period, "0930-1600", "America/New_York")) ? 0 : 1)\nplot(na(time(timeframe.period, "0915-0930", "Asia/Kolkata")) ? 0 : 1)'
 
 
-def test_a_new_york_session_works_on_indian_stocks_without_changing_the_script():
+def test_by_default_every_zone_a_script_names_is_read_as_india():
     r = P.run(SRC, DAY, "5m")
-    assert r["ok"] and sum(r["plots"][0]["data"]) == 72 and sum(r["plots"][1]["data"]) == 3          # read as 09:30 to 16:00 India
-    assert any("read as Indian time" in w for w in r["warnings"])
+    assert r["ok"] and sum(r["plots"][0]["data"]) == 72 and sum(r["plots"][1]["data"]) == 3 and not r["warnings"]      # 09:30 to 16:00 India
     row = next(q for q in r["inputs"] if q["key"] == "__tz")
-    assert row["options"] == ["Automatic", "As written", "Indian market time"]
-    as_written = P.run(SRC, DAY, "5m", inputs={"__tz": "As written"})
-    assert sum(as_written["plots"][0]["data"]) == 0 and sum(as_written["plots"][1]["data"]) == 3
-    indian = P.run(SRC + '\nplot(hour(time, "America/New_York"))', DAY, "5m", inputs={"__tz": "Indian market time"})
-    assert sum(indian["plots"][0]["data"]) == 72 and indian["plots"][2]["data"][0] == 9
+    assert row["options"] == ["Indian market time", "Automatic", "As written"] and row["value"] == "Indian market time"
+    assert sum(P.run(SRC, DAY, "5m", inputs=WRITTEN)["plots"][0]["data"]) == 0          # New York's 09:30 is never an NSE candle
+    auto = P.run(SRC, DAY, "5m", inputs=AUTO)
+    assert sum(auto["plots"][0]["data"]) == 72 and any("read as Indian time" in w for w in auto["warnings"])
     assert P.run('//@version=6\nindicator("x")\nplot(close)', DAY, "5m")["inputs"] == []
 
 
-def test_a_foreign_session_that_does_meet_nse_hours_is_left_as_written():
-    r = P.run('//@version=6\nindicator("x")\nplot(na(time(timeframe.period, "0800-1700", "Europe/London")) ? 0 : 1)', DAY, "5m")
+def test_several_zones_are_all_read_as_india_and_the_script_runs():
+    src = ('//@version=6\nindicator("x")\nplot(hour(time, "America/New_York"))\nplot(hour(time, "Europe/London"))\nplot(hour(time, "Asia/Tokyo"))\n'
+           'plot(na(time(timeframe.period, "0800-1700", "Europe/London")) ? 0 : 1)')
+    r = P.run(src, DAY, "5m")
+    assert r["ok"] and not r["warnings"]
+    assert [p["data"][0] for p in r["plots"][:3]] == [9, 9, 9] and [p["data"][-1] for p in r["plots"][:3]] == [15, 15, 15] and sum(r["plots"][3]["data"]) == 75
+    written = P.run(src, DAY, "5m", inputs=WRITTEN)
+    assert [p["data"][0] for p in written["plots"][:3]] == [22, 3, 12]                   # each in its own clock
+
+
+def test_a_foreign_session_that_does_meet_nse_hours_is_left_as_written_in_automatic():
+    r = P.run('//@version=6\nindicator("x")\nplot(na(time(timeframe.period, "0800-1700", "Europe/London")) ? 0 : 1)', DAY, "5m", inputs=AUTO)
     assert r["ok"] and not r["warnings"] and 0 < sum(r["plots"][0]["data"]) < 75          # London opens at 13:30 India
 
 
+def test_an_instant_converted_to_a_zone_is_not_moved():
+    r = P.run('//@version=6\nindicator("x")\nplot(hour(timestamp("2026-01-15 12:00 +0000"), "America/New_York"))', DAY, "5m")
+    assert r["ok"] and r["plots"][0]["data"][-1] == 7
+
+
 def test_a_zone_the_script_means_as_market_hours_is_read_as_india_everywhere():
-    """time() with a New York session never meets NSE hours, so hour() and the other clocks in that zone read Indian time too."""
+    """time() with a New York session, and hour() and dayofweek() in that zone, all read Indian time."""
     src = ('//@version=6\nindicator("x")\ninS = not na(time(timeframe.period, "0930-1600", "America/New_York"))\n'
            'plot(inS ? 1 : 0)\nplot(hour(time, "America/New_York"))\nplot(dayofweek(time, "America/New_York"))')
-    r = P.run(src, DAY, "5m")
-    assert r["ok"] and sum(r["plots"][0]["data"]) == 72 and r["plots"][1]["data"][0] == 9 and r["plots"][1]["data"][-1] == 15
-    assert any("America/New_York" in w and "Indian time" in w for w in r["warnings"])
-    asw = P.run(src, DAY, "5m", inputs={"__tz": "As written"})
+    for inputs in (None, AUTO):
+        r = P.run(src, DAY, "5m", inputs=inputs)
+        assert r["ok"] and sum(r["plots"][0]["data"]) == 72 and r["plots"][1]["data"][0] == 9 and r["plots"][1]["data"][-1] == 15
+    asw = P.run(src, DAY, "5m", inputs=WRITTEN)
     assert sum(asw["plots"][0]["data"]) == 0 and asw["plots"][1]["data"][0] != 9 and not asw["warnings"]
+
+
+def test_a_script_reading_only_a_foreign_clock_works_by_default_and_is_warned_in_automatic():
+    src = '//@version=6\nindicator("x")\nplot(hour(time, "America/New_York") == 9 ? 1 : 0)'
+    r = P.run(src, DAY, "5m")
+    assert r["ok"] and sum(r["plots"][0]["data"]) == 9 and not r["warnings"]               # 09:15 to 09:55 is the hour 9
+    auto = P.run(src, DAY, "5m", inputs=AUTO)
+    assert sum(auto["plots"][0]["data"]) == 0 and any("America/New_York" in w and "Indian market time" in w for w in auto["warnings"])
 
 
 def test_figures_with_a_missing_quarter_or_no_history_are_not_guessed(figures):
@@ -123,7 +145,6 @@ def test_figures_with_a_missing_quarter_or_no_history_are_not_guessed(figures):
     assert value(figures, "2 quarter ago net sales") is None
     assert value(figures, "1 day ago market cap") is None and value(figures, "weekly market cap") is None
 
-
 def test_the_figures_of_a_stock_in_an_hourly_screener_use_its_own_latest_close(tmp_path, monkeypatch):
     monkeypatch.setattr(D, "DIR", tmp_path)
     monkeypatch.setattr(FU, "_MEM", {"AAA": {"fetched": time.time(), "shares": 1e8, "price": 50.0, "pe": 10.0, "quarters": []}})
@@ -131,7 +152,6 @@ def test_the_figures_of_a_stock_in_an_hourly_screener_use_its_own_latest_close(t
     h.attrs["sym"] = "AAA"
     got = X.check({"h1": h}, "[0] 1 hour market cap > -1")["values"]["lhs"]
     assert got == round(1e8 * float(h.close.iloc[-1]) / 1e7, 2)
-
 
 def test_preview_says_what_sales_means(figures, monkeypatch):
     monkeypatch.setattr(D, "universe", lambda *a, **k: {"fno": ["AAA"], "cash": ["AAA"], "all": ["AAA"]})
@@ -141,11 +161,3 @@ def test_preview_says_what_sales_means(figures, monkeypatch):
     assert r["count"] == 1
     r2 = UF.preview(UF.from_chartink("quarterly net sales > 1", "T"), symbols=["AAA"])
     assert "total income" in (r2["note"] or "")
-
-
-def test_a_script_reading_only_a_foreign_clock_is_warned_and_can_be_switched():
-    src = '//@version=6\nindicator("x")\nplot(hour(time, "America/New_York") == 9 ? 1 : 0)'
-    r = P.run(src, DAY, "5m")
-    assert r["ok"] and sum(r["plots"][0]["data"]) == 0 and any("America/New_York" in w and "Indian market time" in w for w in r["warnings"])
-    fixed = P.run(src, DAY, "5m", inputs={"__tz": "Indian market time"})
-    assert sum(fixed["plots"][0]["data"]) == 9 and not fixed["warnings"]          # 09:15 to 09:55 is the hour 9

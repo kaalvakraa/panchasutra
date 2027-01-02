@@ -78,8 +78,9 @@ CASES = [
 
 @pytest.mark.parametrize("name,body,want", CASES, ids=[c[0] for c in CASES])
 def test_the_language(five, name, body, want):
-    """The last value of each plot(), or what the message says."""
-    r = run(body, five)
+    """The last value of each plot(), or what the message says. Time zones are read as written here: this is the language's own
+    arithmetic (the app reads every named zone as Indian time by default, tested in test_fundamentals.py)."""
+    r = run(body, five, inputs={"__tz": "As written"})
     if isinstance(want, str):
         return pytest.fail("it ran") if r["ok"] else None if want in r["error"] else pytest.fail(r["error"])
     assert r["ok"], r.get("error")
