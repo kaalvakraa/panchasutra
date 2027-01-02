@@ -141,3 +141,11 @@ def test_preview_says_what_sales_means(figures, monkeypatch):
     assert r["count"] == 1
     r2 = UF.preview(UF.from_chartink("quarterly net sales > 1", "T"), symbols=["AAA"])
     assert "total income" in (r2["note"] or "")
+
+
+def test_a_script_reading_only_a_foreign_clock_is_warned_and_can_be_switched():
+    src = '//@version=6\nindicator("x")\nplot(hour(time, "America/New_York") == 9 ? 1 : 0)'
+    r = P.run(src, DAY, "5m")
+    assert r["ok"] and sum(r["plots"][0]["data"]) == 0 and any("America/New_York" in w and "Indian market time" in w for w in r["warnings"])
+    fixed = P.run(src, DAY, "5m", inputs={"__tz": "Indian market time"})
+    assert sum(fixed["plots"][0]["data"]) == 9 and not fixed["warnings"]          # 09:15 to 09:55 is the hour 9

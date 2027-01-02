@@ -2458,6 +2458,11 @@ def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None, data=Non
         p.pop("line", None)
         plots.append(p)
     drawings = MORE.drawings(r)
+    zones = sorted({m.strip("\"'") for m in MORE.FOREIGN.findall(src)} - {m.group(4) for m in MORE.TIME_CALL.finditer(src)} - set(swapped)) \
+        if choice == "Automatic" else []                  # a zone given with a session was judged by that session: no warning
+    if zones:
+        r.warn(f'The script reads the clock in {", ".join(zones)}, which is not NSE time. If it should follow Indian market hours, choose '
+               '"Indian market time" under Time zones in the script\'s settings')
     if MORE.FOREIGN.search(src):                   # a zone outside India is named: how to read it can be chosen in the settings
         r.inputs["__tz"] = {"title": "Time zones in the script", "key": "__tz", "type": "string", "value": "Automatic", "options": MORE.TZ_CHOICES,
                             **({"now": choice} if "__tz" in r.over else {})}
