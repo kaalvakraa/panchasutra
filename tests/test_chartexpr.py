@@ -125,3 +125,48 @@ def test_expression_conditions_are_saved_shown_and_checked(tmp_path, monkeypatch
     with pytest.raises(ValueError, match="did not understand"):
         UF.save({"title": "y", "all": [{"expr": "latest banana > 1"}]})
     assert s["scan"] == "intraday"
+
+
+@pytest.mark.parametrize("text", ["latest close > 5%", "latest close > 5 %", "latest close > 5 ] [", "latest close > 5 ~", "latest close > 5 \x00", "\u0935\u0939 close > 5",
+                                  "latest close > 1.5 day ago close", "latest close > '5'", "latest close > 5 foo", "latest close > 5 #"])
+def test_nothing_unread_is_dropped_silently(text):
+    with pytest.raises(ValueError):
+        UF.from_chartink(text, "x")
+
+
+@pytest.mark.parametrize("text", ["latest close > 5;", "latest\u00a0close > 5", "latest close > 5\u200b", "\u202elatest close > 5", "latest close \u2265 5", "LATEST CLOSE > 5", "latest  close\t>\n5"])
+def test_copied_text_noise_is_harmless(text):
+    assert UF.from_chartink(text, "x")["all"] == [{"field": "d.close", "op": ">" if "\u2265" not in text else ">=", "ref": 5.0}]
+
+
+def test_small_numbers_are_not_shown_as_zero(frames):
+    assert X.check(fresh(frames), "latest close > 0.0000123")["values"]["rhs"] == 1.23e-05
+
+
+def test_parabolic_sar_follows_wilders_steps(frames):
+    """Start 0.02, step 0.02, top 0.2: the SAR moves toward the extreme by af, af grows on each new extreme, and the trend flips
+    when price crosses it."""
+    t = frames["d"]
+    h, l = t.high.to_numpy(float), t.low.to_numpy(float)
+    up, sar, ep, af = True, l[0], h[0], .02
+    for i in range(1, len(h)):
+        sar += af * (ep - sar)
+        if up and l[i] < sar:
+            up, sar, ep, af = False, ep, l[i], .02
+        elif not up and h[i] > sar:
+            up, sar, ep, af = True, ep, h[i], .02
+        elif up and h[i] > ep:
+            ep, af = h[i], min(af + .02, .2)
+        elif not up and l[i] < ep:
+            ep, af = l[i], min(af + .02, .2)
+    assert X.check(fresh(frames), "latest parabolic sar( 0.02 , 0.02 , 0.2 ) > -1000000")["values"]["lhs"] == round(float(sar), 2)
+
+
+def test_a_long_scan_is_kept_whole_and_too_long_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(UF, "FILE", tmp_path / "s.json")
+    long_text = " and ".join(["latest close > 1"] * 6 + ["latest rsi( 14 ) > latest sma( latest close , 20 ) + " + " + ".join(["1"] * 700)])
+    assert len(long_text) > 2000
+    s = UF.save({"title": "big", "all": [{"expr": long_text}]})
+    assert UF.load()[0]["all"][0]["expr"] == long_text and s
+    with pytest.raises(ValueError, match="longer than"):
+        UF.save({"title": "huge", "all": [{"expr": "latest close > " + " + ".join(["1"] * 12000)}]})

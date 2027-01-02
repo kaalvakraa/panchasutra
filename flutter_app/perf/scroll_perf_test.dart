@@ -174,7 +174,7 @@ void main() {
     await open(t, 'Intraday');
     await binding.watchPerformance(() => flingThrough(t), reportKey: 'intraday_list');
 
-    await open(t, '28 filters');
+    await open(t, 'The Check Post');
     await binding.watchPerformance(() => flingThrough(t, times: 4), reportKey: 'filters_list');
 
     await open(t, 'Top 10');
@@ -182,7 +182,7 @@ void main() {
 
     await binding.watchPerformance(() async {
       for (var round = 0; round < 3; round++) {
-        for (final s in ['Top 10', 'Intraday', 'End of day', 'Paper trading', '28 filters', 'Health', 'Settings']) {
+        for (final s in ['Top 10', 'Intraday', 'End of day', 'Paper trading', 'The Check Post', 'Health', 'Settings']) {
           await open(t, s);
         }
       }

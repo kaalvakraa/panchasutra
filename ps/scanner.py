@@ -202,6 +202,14 @@ def tag(kind, index=""):
     return f"{kind}@{index}" if index else kind
 
 
+def extras_for(kind, u):
+    """What is still to download for the stocks outside the app's own list that this kind of scan's screeners ask for."""
+    fl = [f for f in filters() if f["scan"] == kind and f.get("universe") == "nse_all"]
+    if not fl:
+        return []
+    return D.extras_wanted(u, D.members(u, "nse_all"), set().union(*(E.timeframes(f) for f in fl)))
+
+
 def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, symbols=None, need_today=False, now=None, index="", members=None):
     """Run one scan. frames_fn(sym, tfs) -> {tf: indicator table}; defaults to the stored and live bars.
     need_today (end of day): refuse to save a scan while fewer than eod_fresh_pct percent of the stocks have a
@@ -245,16 +253,9 @@ def scan(kind, frames_fn=None, universe=None, today=None, source="", save=True, 
         wanting = sorted(s for s, v in by_sym.items() if any(E.company_figures(f) for f in v))
         if wanting:
             from . import fundamentals as FU
-            if kind == "eod":
-                FU.prefetch(wanting, log=lambda m: print(m, flush=True))    # the first time takes some minutes
-            else:
-                FU.in_background(wanting, log=lambda m: print(m, flush=True))     # never holds up the live scans
+            FU.in_background(wanting, log=lambda m: print(m, flush=True))        # never holds a scan up: the stocks whose figures are in by then are read
     if real:
-        todo = D.extras_wanted(u, by_sym, set().union(*(E.timeframes(f) for f in fl)) if fl else set())
-        if todo and kind == "eod":
-            D.fetch_extras(todo, log=lambda m: print(m, flush=True))        # the evening work may take its time
-        elif todo:
-            D.extras_in_background(todo, log=lambda m: print(m, flush=True))    # never holds up the live scans
+        D.extras_in_background(extras_for(kind, u), log=lambda m: print(m, flush=True))       # a scan never waits for downloads: the evening refresh brings them
     prog = PROGRESS.get(kind, {})
     prog.update(done=0, total=len(by_sym))
     from . import cpu
@@ -601,6 +602,8 @@ def run_now(kind, log=print, refresh=True, session=None):
                 with RT.kind("eod"):             # the evening work has its own part of the broker's request allowance
                     # a retry downloads only the stocks still missing today's candle, not all of them again
                     D.refresh_eod({**u, "cash": EOD_WAIT["missing"]} if again else u, log=log)
+                    if not again:
+                        D.fetch_extras(extras_for("eod", u), log=log)          # the other NSE stocks that a screener of "all NSE stocks" reads
                 from . import heal as HEAL
                 HEAL.check_eod(sorted(set(u["cash"])), now.date())
             if need:                             # cheap first: is enough of today's closing data in yet?

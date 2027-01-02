@@ -2,6 +2,7 @@
 growth. Kept a week for each stock. Fetched only for the screeners that ask for them, one stock at a time.
 
 NSE gives no dependable return on equity, book value, debt, dividend or promoter holding, so those are not offered."""
+import datetime as dt
 import json
 import threading
 import time
@@ -11,6 +12,7 @@ from . import files
 
 KEEP = 7 * 86400
 PAUSE = 0.35
+WORKERS = 3
 STATE = {"running": False, "done": 0, "total": 0}
 _MEM, _LOCK = {}, threading.Lock()
 
@@ -66,17 +68,25 @@ def prefetch(symbols, log=print, fetch_fn=None):
             return 0
         STATE.update(running=True, done=0, total=len(todo))
     got = fails = 0
-    try:
-        for s in todo:
-            try:
-                (fetch_fn or fetch)(s)
+    guard = threading.Lock()
+
+    def one(s):
+        nonlocal got, fails
+        if fails >= 8:                               # NSE or the internet is not answering: the rest is left for another time
+            return
+        try:
+            (fetch_fn or fetch)(s)
+            with guard:
                 got, fails = got + 1, 0
-            except Exception:
+        except Exception:
+            with guard:
                 fails += 1
-                if fails >= 8:                       # NSE or the internet is not answering: try another time
-                    break
-            STATE["done"] += 1
-            time.sleep(PAUSE)
+        STATE["done"] += 1
+        time.sleep(PAUSE)
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(WORKERS) as ex:
+            list(ex.map(one, todo))
     finally:
         STATE["running"] = False
     log(f"company figures: {got} of {len(todo)} stocks fetched")
@@ -88,16 +98,30 @@ def in_background(symbols, log=print):
         threading.Thread(target=prefetch, args=(list(symbols), log), daemon=True, name="ps:fundamentals").start()
 
 
+def _run_of(q, end, n):
+    """The n quarters ending just before index `end`, if each follows the one before by about three months (NSE may lack one)."""
+    if end < n or end > len(q):
+        return None
+    part = q[end - n:end]
+    try:
+        days = [(dt.date.fromisoformat(b["date"]) - dt.date.fromisoformat(a["date"])).days for a, b in zip(part, part[1:])]
+    except (KeyError, ValueError):
+        return None
+    return part if all(80 <= x <= 100 for x in days) else None
+
+
 def _quarter(d, key, ago):
+    """One quarter, `ago` quarters before the newest; None if a quarter between is missing from NSE's filings."""
     q = d.get("quarters") or []
-    return q[-1 - ago][key] if ago < len(q) else None
+    run = _run_of(q, len(q), ago + 1)
+    return run[0][key] if run and ago < len(q) else None
 
 
 def _year(d, key, ago):
     """The four quarters ending `ago` years before the newest."""
     q = d.get("quarters") or []
-    end = len(q) - 4 * ago
-    part = [x[key] for x in q[end - 4:end]] if end >= 4 else []
+    run = _run_of(q, len(q) - 4 * ago, 4)
+    part = [x[key] for x in run] if run else []
     return sum(part) if len(part) == 4 and None not in part else None
 
 
@@ -118,7 +142,8 @@ def value(sym, kind, per, ago, close):
         else:                                   # NSE often has only seven quarters: the latest ones against the same ones a year before
             q = d.get("quarters") or []
             end = len(q) - 4 * ago
-            pairs = [(q[end - 1 - i][key], q[end - 5 - i][key]) for i in range(4) if end - 5 - i >= 0]
+            ok = lambda i: _run_of(q, end - i, 5) is not None                          # the quarter and the one a year before, nothing missing between
+            pairs = [(q[end - 1 - i][key], q[end - 5 - i][key]) for i in range(4) if end - 5 - i >= 0 and ok(i)]
             pairs = [(a, b) for a, b in pairs if a is not None and b is not None]
             now, then = (sum(a for a, _ in pairs), sum(b for _, b in pairs)) if len(pairs) >= 3 else (None, None)
         return (now / then - 1) * 100 if now is not None and then and then > 0 else None
