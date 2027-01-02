@@ -2429,9 +2429,15 @@ def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None, data=Non
             ends = r.close_time(r.n - 1)
             r.book.forming = now is not None and ends is not None and now < ends
         held = MORE.INDIAN.set(choice == "Indian market time")
+        swapped = MORE.auto_swap(src, list(bars["time"])) if r.tz_auto else frozenset()
+        held2 = MORE.SWAP.set((swapped, frozenset(int(round(float(t) * 1000)) for t in bars["time"]) if swapped else frozenset()))
+        if swapped:
+            r.warn(f'{", ".join(sorted(swapped))}: the session the script gives never falls in NSE hours, so this zone is read as Indian time. '
+                   'To read it as written, choose "As written" under Time zones in the settings')
         try:
             r.execute()
         finally:
+            MORE.SWAP.reset(held2)
             MORE.INDIAN.reset(held)
     except PineError as e:
         return {"ok": False, "error": e.text()}
@@ -2452,6 +2458,11 @@ def run(src, candles, tf="", sym="", smart=True, cost=0.0, inputs=None, data=Non
         p.pop("line", None)
         plots.append(p)
     drawings = MORE.drawings(r)
+    zones = sorted({m.strip("\"'") for m in MORE.FOREIGN.findall(src)} - {m.group(4) for m in MORE.TIME_CALL.finditer(src)} - set(swapped)) \
+        if choice == "Automatic" else []                  # a zone given with a session was judged by that session: no warning
+    if zones:
+        r.warn(f'The script reads the clock in {", ".join(zones)}, which is not NSE time. If it should follow Indian market hours, choose '
+               '"Indian market time" under Time zones in the script\'s settings')
     if MORE.FOREIGN.search(src):                   # a zone outside India is named: how to read it can be chosen in the settings
         r.inputs["__tz"] = {"title": "Time zones in the script", "key": "__tz", "type": "string", "value": "Automatic", "options": MORE.TZ_CHOICES,
                             **({"now": choice} if "__tz" in r.over else {})}

@@ -342,7 +342,7 @@ GitHub token is never in the app: it lives only on the relay the maker runs (`to
 with an address and key injected at build time, never committed to this repository. A build with no relay does not share.
 
 ### Your own screeners
-**28 filters > Add screener** builds one the Chartink way:
+**The Check Post > Add screener** builds one the Chartink way:
 - **Rows:** timeframe (5, 15 or 30 minutes, 1 hour, daily, weekly, monthly), which candle (latest or up to 10
   back), a price or an indicator with your own settings (SMA, EMA, WMA of any price; RSI, MACD line, signal and
   histogram, ADX, +DI, -DI, Supertrend, Bollinger bands, ATR, CCI, MFI, Williams %R, Stochastic %K and %D, rate of
@@ -350,8 +350,12 @@ with an address and key injected at build time, never committed to this reposito
   equals, **crossed above**, **crossed below**), then a number or another indicator (with a multiplier). Rows marked
   "one of" need only one of them to hold (Chartink's "or").
 - **Paste from Chartink:** a scan clause such as `( {cash} ( latest close > latest sma( latest close , 200 ) and
-  latest rsi( 14 ) crossed above 60 ) )` is read into the same rows; `{cash}` picks NSE cash, other segments F&O.
-  What it cannot read (Parabolic SAR, arithmetic between indicators, fundamentals) is named, never dropped.
+  latest rsi( 14 ) crossed above 60 ) )` is read into the same rows; `{cash}` means every NSE share (about 2,500), other
+  segments F&O. What the rows cannot hold (maths between indicators, Ichimoku, Parabolic SAR, several "or" groups, counting,
+  any time frame from 1 minute to a year) is kept as written and worked out from the candles: over 200 indicator names,
+  and company figures (market cap, PE, EPS, sales, profit and their growth, from NSE). The prices of stocks outside the
+  Nifty 500 and F&O are downloaded when a screener needs them. What NSE gives no dependable figure for (ROE, debt, book
+  value, dividend, promoter holding) is named, never dropped or guessed.
 - **Try it now** runs it on the latest prices and lists the stocks it finds (each opens its chart); **Save** adds
   it to the scans: intraday if it has a 5-minute to 1-hour condition, end of day otherwise. It stays out of the
   Top 10 score unless you switch "Count it in the Top 10 score" on. Kept in `data/ps/my_screeners.json`.

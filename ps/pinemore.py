@@ -1057,6 +1057,31 @@ INDIAN = contextvars.ContextVar("pine_indian_time", default=False)        # ever
 FOREIGN = re.compile(r"""["'](?:(?:America|Europe|Australia|Pacific|Africa|US|Atlantic)/[A-Za-z_/]+|Asia/(?!Kolkata|Calcutta)[A-Za-z_]+|UTC[+-]?[0-9:]*|GMT(?![+]0?5:?30)[+-]?[0-9:]*)["']""")
 
 
+# (zones, candle times in ms): zones read as India's because the script's sessions in them never meet NSE hours. Only the clock of a
+# candle (hour(time, zone)) and the timestamps the script builds in that zone are moved: an instant converted to that zone is not.
+SWAP = contextvars.ContextVar("pine_swapped_zones", default=(frozenset(), frozenset()))
+TIME_CALL = re.compile(r"""\btime(?:_close)?\s*\([^()]*?,\s*(["'])([^"']*)\1\s*,\s*(["'])([^"']+)\3""")
+
+
+def auto_swap(src, times):
+    """The foreign zones a script names in time(..., "session", "zone") whose session never falls in NSE hours on any of these
+    candles' days. The script means its market's hours, so that zone (in hour(), dayofweek() and the rest too) is read as India's."""
+    if not times:
+        return frozenset()
+    days = {times[0], times[len(times) // 2], times[-1]}
+    out = set()
+    for m in TIME_CALL.finditer(src):
+        session, zone = m.group(2), m.group(4)
+        if session in ("regular", "extended", "") or not FOREIGN.search(f'"{zone}"'):
+            continue
+        try:
+            if _zone(zone) != ZONE and all(_never_in_market_hours(t, session, zone) for t in days):
+                out.add(zone)
+        except PineError:
+            pass
+    return frozenset(out)
+
+
 def _never_in_market_hours(t, session, zone):
     """Is there no minute of NSE's day (09:15 to 15:30) inside the session, read in that zone, on the date of `t`?"""
     day = (int(t) + IST) // 86400 * 86400 - IST
@@ -1083,7 +1108,8 @@ def _zone(z):
 def _when(ms, z=None):
     """The clock's reading in a time zone at a moment (milliseconds)."""
     utc = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(milliseconds=float(ms))
-    return utc.astimezone(_zone(z))
+    zones, bars = SWAP.get()
+    return utc.astimezone(ZONE if z in zones and int(round(float(ms))) in bars else _zone(z))
 
 
 def stamp(ms, f, z):
@@ -1397,7 +1423,7 @@ def _timestamp(*a):
     y, mo, d, h, mi, s = (whole(q) if q is not None else w for q, w in zip((*a, None), (0, 1, 1, 0, 0, 0)))
     try:
         local = datetime.datetime(y + (mo - 1) // 12, (mo - 1) % 12 + 1, 1) + datetime.timedelta(days=d - 1, hours=h, minutes=mi, seconds=s)
-        return int(local.replace(tzinfo=_zone(z)).timestamp() * 1000)
+        return int(local.replace(tzinfo=ZONE if z in SWAP.get()[0] else _zone(z)).timestamp() * 1000)
     except (ValueError, OverflowError, OSError):
         raise PineError("that date does not exist") from None
 

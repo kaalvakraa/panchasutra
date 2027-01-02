@@ -34,6 +34,7 @@ ChartinkError = X.ChartinkError
 TF_SCAN = {"m1": "1m", "m3": "3m", "m5": "5m", "m10": "10m", "m15": "15m", "m30": "30m", "h1": "1h", "d": "1d", "w": "1wk", "mo": "1mo"}
 INTRADAY = ("m1", "m3", "m5", "m10", "m15", "m30", "h1")
 TF_ORDER = ["m1", "m3", "m5", "m10", "m15", "m30", "h1", "d", "w", "mo"]
+MAX_EXPR = 20000                                  # characters in one condition (and in the text kept of a pasted scan)
 UNIVERSES = {"fno_stocks": "F&O stocks", "nse_cash": "NSE cash (Nifty 500 + F&O)", "nse_all": "All NSE stocks (about 2,500)"}
 
 
@@ -167,7 +168,10 @@ def normalize(body):
             errs.append("a condition is not an object")
             continue
         if "expr" in c:
-            clean.append({"expr": str(c["expr"])[:2000]})
+            if len(str(c["expr"])) > MAX_EXPR:
+                errs.append(f"one condition is longer than {MAX_EXPR} characters: split it into several")
+                continue
+            clean.append({"expr": str(c["expr"])})
             continue
         if "sequence" in c:
             clean.append({"sequence": str(c["sequence"]), "from": int(c.get("from", 0)), "steps": int(c.get("steps", 1)),
@@ -200,7 +204,7 @@ def normalize(body):
     uni = body.get("universe") if body.get("universe") in UNIVERSES else "fno_stocks"
     defn.update(timeframe=TF_SCAN[tf], scan="intraday" if tf in INTRADAY else "eod", bias=bias, universe=uni, market=[],
                 rank_by="rvol", in_score=bool(body.get("in_score", False)), family="custom", custom=True,
-                note=str(body.get("note") or "")[:300] or None, chartink=str(body.get("chartink") or "")[:4000] or None)
+                note=str(body.get("note") or "")[:300] or None, chartink=str(body.get("chartink") or "")[:MAX_EXPR] or None)
     return defn
 
 
@@ -528,6 +532,8 @@ def preview(defn, limit=60, symbols=None, frames_fn=None):
             D.extras_in_background(todo)
             note = ((note + " ") if note else "") + (f"Prices of {len(todo)} stocks outside the Nifty 500 and F&O are still downloading (some minutes the first time, "
                                                      "then a short top-up each time). Those not downloaded yet are not listed: try again shortly.")
+    if E.company_figures(defn) and any(re.search(r"\b(net sales|gross sales|sales|revenue)\b", c.get("expr", "")) for c in list(defn["all"]) + list(defn.get("any") or [])):
+        note = ((note + " ") if note else "") + "Sales here are NSE's total income, which includes other income: a little higher than Chartink's net sales."
     today = M.now_ist().date()
     from . import scanner as SC                          # the same candles as the scan: finished ones, unless early mode is on
     closed_by = None if SC.settings().get("early_forming") else SC._ist(M.now_ist()) - pd.Timedelta(seconds=SC.seal_grace())

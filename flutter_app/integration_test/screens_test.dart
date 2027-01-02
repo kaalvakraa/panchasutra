@@ -152,7 +152,18 @@ void main() {
     await pumpFor(tester, const Duration(seconds: 2));
     await tester.tap(find.text('Paste from Chartink'));
     await pumpFor(tester, const Duration(seconds: 1));
-    await tester.enterText(find.byType(TextField).last, '( {cash} ( latest close > 0 ) )');
+    // a long clause from Chartink (ten conditions, Ichimoku, three time frames) is read in full, and it asks for all NSE stocks
+    await tester.enterText(find.byType(TextField).last,
+        '( {cash} (  [0] 1 hour close >  [0] 1 hour ichimoku cloud top ( 9 , 26 , 52 ) and  [0] 1 hour close >  [0] 1 hour open and  [0] 1 hour close >  [0] 1 hour high -  (  [0] 1 hour high -  [0] 1 hour low ) *  0.25 and  [-1] 1 hour close <=  [-1] 1 hour ichimoku cloud top ( 9 , 26 , 52 ) and  [0] 1 hour rsi ( 14 ) >  60 and  [-1] 1 hour rsi ( 14 ) <  60 and  [0] 1 hour ichimoku span a ( 9 , 26 , 52 ) >  [0] 1 hour ichimoku span b ( 9 , 26 , 52 ) and  [0] 1 hour volume >  [-1] 1 hour sma (  [0] 1 hour volume , 5 ) and  [0] 1 hour adx di positive ( 14 ) >  [0] 1 hour adx di negative ( 14 ) and  [0] 1 hour adx di positive ( 14 ) >  [-1] 1 hour adx di positive ( 14 ) ) )');
+    await tester.tap(find.text('Read it'));
+    await pumpFor(tester, const Duration(seconds: 3));
+    expect(find.textContaining('Read 10 conditions'), findsWidgets, reason: 'the long Chartink clause was not read in full');
+    expect(find.textContaining('All NSE stocks'), findsWidgets, reason: "{cash} did not become all NSE stocks");
+    expect(tester.takeException(), isNull);
+    await saveShot(tester, find.textContaining('Read 10 conditions').first, 'chartink-long-clause.png');
+    await tester.tap(find.text('Paste from Chartink'));
+    await pumpFor(tester, const Duration(seconds: 1));
+    await tester.enterText(find.byType(TextField).last, '( {fno} ( latest close > 0 ) )');
     await tester.tap(find.text('Read it'));
     await pumpFor(tester, const Duration(seconds: 3));
     expect(find.textContaining('Read 1 condition'), findsWidgets, reason: 'the pasted clause was not read');

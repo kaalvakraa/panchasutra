@@ -3,7 +3,6 @@ screener asks for them."""
 import os
 import time
 
-import pytest
 
 from lab import bars as B
 from ps import data as D

@@ -26,6 +26,13 @@
 - **Pine Script version 6 scripts of nearly any kind can be saved and drawn:** `switch`, arrays, maps, matrices, types, methods and enums,
   functions with default values, `for ... in`, lines, labels, boxes, tables, fills, `request.security`, and many more `str.*`, time and
   `ta.*` functions. A script asked for on another timeframe never shows a price that was not known yet.
+- **Checked hard:** 6,000 random and odd scans (nothing crashed), 54 indicators against textbook maths (all equal), and stock lists
+  against Chartink's own on 505 stocks. Fixed: text the reader did not know (a stray %, brackets, foreign letters, invisible marks)
+  was silently ignored and could change what a scan meant; it is now refused or, for harmless copy noise, removed. "1.5 day ago" is
+  refused. Small numbers are not shown as 0.0. Parabolic SAR now follows the reading that agrees with Chartink on 91% of stocks
+  (it was 87%). Company figures refuse a quarter missing from NSE's filings, and a price-moved market cap uses the newest close.
+  A script that names a New York session now reads every clock of that zone as India's (hour(time, ...)), not only time().
+  A pasted scan of any length up to 20,000 characters is kept whole (it was cut at 2,000).
 - **"{cash}" in a pasted Chartink scan now means every NSE share (about 2,500), as on Chartink. The prices of the stocks outside
   the Nifty 500 and F&O are downloaded when a screener asks for them (some minutes the first time, a short top-up after).
 - **Paste any Chartink scan:** Ichimoku, Parabolic SAR, Heikin Ashi, pivots and over 200 other indicator names, maths between them,

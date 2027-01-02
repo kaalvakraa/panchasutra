@@ -632,7 +632,7 @@ def catalog():
     for f in SC.filters(all_=True):
         tfs, own, na = E.timeframes(f), bool(f.get("custom")), None
         if E.validate(f, SC.FIELDS):
-            na = "It has a mistake in it: open it in the 28 filters section."
+            na = "It has a mistake in it: open it in The Check Post section."
         elif tfs - {"d", "w", "mo"}:
             na = "It reads candles within the day, and NSE's daily file has one candle a day."
         elif "mo" in tfs:
@@ -689,6 +689,7 @@ class _Stock:
             if tf not in self._tables:
                 d = self.daily.set_axis(self.daily.index.tz_localize(None).normalize())
                 self._tables[tf] = I.build(d if tf == "d" else D._period(d, "W-FRI"), False)
+                self._tables[tf].attrs["sym"] = self.sym
         return self._tables
 
     def rows(self):

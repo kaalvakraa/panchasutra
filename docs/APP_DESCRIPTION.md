@@ -224,7 +224,7 @@ order, the last Market Lab page and whether the stock window fills the app.
 **First run:** four steps: connect a broker (optional), set capital and risk, the stock list and history download,
 and what the freshness tags mean. Again from Settings > Appearance.
 
-**Sidebar:** the logo's mark (the bull's head in its gold ring), Market Lab, Top 10, Intraday, End of day, Paper trading, 28 filters, Connectors, Health, Settings.
+**Sidebar:** the logo's mark (the bull's head in its gold ring), Market Lab, Top 10, Intraday, End of day, Paper trading, The Check Post, Connectors, Health, Settings.
 
 - **Market Lab:** the full Market Lab dashboard; Back, Forward, Home, Reload and "Open in browser" (through the
   one-time sign-in code). Opens on the last page used. Suspended (no timers, streams or drawing) while another
@@ -259,7 +259,7 @@ and what the freshness tags mean. Again from Settings > Appearance.
   targets checked every second. Nothing fills while the market is shut. Intraday trades close at 15:20, and one left
   open because the app was not running is closed later at that day's 15:20 price and marked so; a waiting intraday
   order lapses at 15:15. An open trade's stop can be moved past its entry to lock in a profit.
-- **28 filters:** every filter with conditions, timeframe, universe, family, Chartink match (recall and precision,
+- **The Check Post:** every filter with conditions, timeframe, universe, family, Chartink match (recall and precision,
   with the reason on hover), last hit time and an on/off switch; Add screener (rows or a pasted Chartink clause),
   try on today's stocks, save.
 - **Connectors:** NSE data servers (experimental, untested), tool lists, "Use for daily prices".
